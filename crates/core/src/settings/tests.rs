@@ -1,0 +1,501 @@
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use proptest::prelude::*;
+
+use crate::DirectoryError;
+use crate::catalog::Source;
+use crate::fixture::{add, any_settings_edits, machine, record, settings_edits};
+use crate::installed::{Command, DataDirError};
+use crate::settings::{
+    AddedBrowser, BrowserId, Geometry, Position, Settings, SettingsEdit, SettingsError, Size,
+    Theme, UnreadableBrowser, added_sources,
+};
+use crate::table::Family;
+
+fn applied(edits: &[SettingsEdit]) -> Settings {
+    edits.iter().fold(Settings::default(), |settings, edit| {
+        settings.apply(edit).unwrap()
+    })
+}
+
+fn refusal(settings: &Settings, edit: &SettingsEdit) -> SettingsError {
+    settings.apply(edit).unwrap_err()
+}
+
+fn added(id: u64, name: &str, executable: &Path, data_dir: &Path) -> AddedBrowser {
+    AddedBrowser {
+        id: BrowserId(id),
+        name: name.to_owned(),
+        executable: executable.to_path_buf(),
+        data_dir: data_dir.to_path_buf(),
+    }
+}
+
+fn ids(settings: &Settings) -> Vec<u64> {
+    settings.added.iter().map(|browser| browser.id.0).collect()
+}
+
+#[test]
+fn new_settings_follow_the_system_theme_stay_open_after_a_launch_and_hold_no_geometry_or_browser() {
+    assert_eq!(
+        Settings::default(),
+        Settings {
+            theme: Theme::System,
+            close_after_launch: false,
+            geometry: None,
+            added: Vec::new(),
+        }
+    );
+}
+
+#[test]
+fn choosing_a_theme_replaces_the_one_chosen_before() {
+    let settings = applied(&[
+        SettingsEdit::ChooseTheme(Theme::Light),
+        SettingsEdit::ChooseTheme(Theme::Dark),
+    ]);
+
+    assert_eq!(settings.theme, Theme::Dark);
+}
+
+#[test]
+fn closing_after_a_launch_can_be_turned_on() {
+    let settings = applied(&[SettingsEdit::SetCloseAfterLaunch(true)]);
+
+    assert!(settings.close_after_launch);
+}
+
+#[test]
+fn closing_after_a_launch_can_be_turned_back_off() {
+    let settings = applied(&[
+        SettingsEdit::SetCloseAfterLaunch(true),
+        SettingsEdit::SetCloseAfterLaunch(false),
+    ]);
+
+    assert!(!settings.close_after_launch);
+}
+
+#[test]
+fn a_recorded_geometry_keeps_its_position_even_when_negative_and_its_size() {
+    let settings = applied(&[record(-1440, -32, 1180, 760)]);
+
+    let geometry = settings.geometry.unwrap();
+    assert_eq!(
+        (
+            geometry.position,
+            geometry.size.width(),
+            geometry.size.height()
+        ),
+        (Position { x: -1440, y: -32 }, 1180, 760)
+    );
+}
+
+#[test]
+fn a_recorded_geometry_replaces_the_one_recorded_before() {
+    let settings = applied(&[record(40, 60, 900, 640), record(15, 25, 1024, 700)]);
+
+    assert_eq!(
+        settings.geometry,
+        Some(Geometry {
+            position: Position { x: 15, y: 25 },
+            size: Size::new(1024, 700).unwrap(),
+        })
+    );
+}
+
+#[test]
+fn a_window_one_pixel_wide_and_high_is_recorded() {
+    let settings = applied(&[record(0, 0, 1, 1)]);
+
+    assert_eq!(
+        settings
+            .geometry
+            .map(|geometry| (geometry.size.width(), geometry.size.height())),
+        Some((1, 1))
+    );
+}
+
+#[test]
+fn a_window_of_no_width_is_refused() {
+    let settings = applied(&[record(40, 60, 900, 640)]);
+
+    let refused = refusal(&settings, &record(10, 10, 0, 480));
+
+    assert!(
+        matches!(
+            refused,
+            SettingsError::InvalidSize {
+                width: 0,
+                height: 480
+            }
+        ),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_window_of_negative_height_is_refused() {
+    let refused = refusal(&Settings::default(), &record(10, 10, 640, -3));
+
+    assert!(
+        matches!(
+            refused,
+            SettingsError::InvalidSize {
+                width: 640,
+                height: -3
+            }
+        ),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn an_added_browser_is_named_after_its_executable_and_numbered_one() {
+    let machine = machine();
+
+    let settings = applied(&[add(&machine.heronwick, &machine.tidewater)]);
+
+    assert_eq!(
+        settings.added,
+        vec![added(
+            1,
+            "heronwick",
+            &machine.root.path().join("heronwick.AppImage"),
+            &machine.root.path().join("Tidewater")
+        )]
+    );
+}
+
+#[test]
+fn a_browser_with_a_firefox_family_data_folder_is_added() {
+    let machine = machine();
+
+    let settings = applied(&[add(&machine.ospreyton, &machine.kiln)]);
+
+    assert_eq!(
+        settings.added,
+        vec![added(1, "ospreyton", &machine.ospreyton, &machine.kiln)]
+    );
+}
+
+#[test]
+fn added_browsers_are_kept_in_the_order_added() {
+    let machine = machine();
+
+    let settings = applied(&[
+        add(&machine.ospreyton, &machine.kiln),
+        add(&machine.heronwick, &machine.tidewater),
+    ]);
+
+    assert_eq!(
+        settings.added,
+        vec![
+            added(1, "ospreyton", &machine.ospreyton, &machine.kiln),
+            added(2, "heronwick", &machine.heronwick, &machine.tidewater),
+        ]
+    );
+}
+
+#[test]
+fn an_added_browser_is_numbered_one_above_the_highest_number_kept() {
+    let machine = machine();
+
+    let settings = applied(&[
+        add(&machine.heronwick, &machine.tidewater),
+        add(&machine.heronwick, &machine.kiln),
+        add(&machine.ospreyton, &machine.kiln),
+        SettingsEdit::RemoveBrowser(BrowserId(3)),
+        SettingsEdit::RemoveBrowser(BrowserId(1)),
+        add(&machine.ospreyton, &machine.tidewater),
+    ]);
+
+    assert_eq!(ids(&settings), [2, 3]);
+}
+
+#[test]
+fn one_executable_is_added_once_for_each_data_folder() {
+    let machine = machine();
+
+    let settings = applied(&[
+        add(&machine.heronwick, &machine.tidewater),
+        add(&machine.heronwick, &machine.kiln),
+    ]);
+
+    assert_eq!(ids(&settings), [1, 2]);
+}
+
+#[test]
+fn an_executable_given_by_a_relative_path_is_refused() {
+    let machine = machine();
+    assert!(Path::new("Cargo.toml").is_file());
+
+    let refused = refusal(
+        &Settings::default(),
+        &add(Path::new("Cargo.toml"), &machine.tidewater),
+    );
+
+    assert!(
+        matches!(&refused, SettingsError::NotAnExecutable { executable } if *executable == Path::new("Cargo.toml")),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn an_executable_that_does_not_exist_is_refused() {
+    let machine = machine();
+    let missing = machine.root.path().join("marrowby");
+
+    let refused = refusal(&Settings::default(), &add(&missing, &machine.tidewater));
+
+    assert!(
+        matches!(&refused, SettingsError::NotAnExecutable { executable } if *executable == machine.root.path().join("marrowby")),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_folder_given_as_the_executable_is_refused() {
+    let machine = machine();
+
+    let refused = refusal(
+        &Settings::default(),
+        &add(&machine.kiln, &machine.tidewater),
+    );
+
+    assert!(
+        matches!(&refused, SettingsError::NotAnExecutable { executable } if *executable == machine.root.path().join("Kiln")),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_data_folder_that_does_not_exist_is_refused_as_missing() {
+    let machine = machine();
+    let missing = machine.root.path().join("Harbour");
+
+    let refused = refusal(&Settings::default(), &add(&machine.heronwick, &missing));
+
+    assert!(
+        matches!(
+            &refused,
+            SettingsError::DataDir(DataDirError::Directory(DirectoryError::Missing { path }))
+                if *path == machine.root.path().join("Harbour")
+        ),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_file_given_as_the_data_folder_is_refused_as_not_a_folder() {
+    let machine = machine();
+
+    let refused = refusal(
+        &Settings::default(),
+        &add(&machine.heronwick, &machine.ospreyton),
+    );
+
+    assert!(
+        matches!(
+            &refused,
+            SettingsError::DataDir(DataDirError::Directory(DirectoryError::NotADirectory { path }))
+                if *path == machine.root.path().join("ospreyton")
+        ),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_data_folder_holding_no_profile_file_is_refused_as_not_a_browser_folder() {
+    let machine = machine();
+    let empty = machine.root.path().join("Harbour");
+    fs::create_dir(&empty).unwrap();
+
+    let refused = refusal(&Settings::default(), &add(&machine.heronwick, &empty));
+
+    assert!(
+        matches!(
+            &refused,
+            SettingsError::DataDir(DataDirError::NotABrowserFolder { data_dir })
+                if *data_dir == machine.root.path().join("Harbour")
+        ),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn an_executable_and_data_folder_already_added_are_refused() {
+    let machine = machine();
+    let settings = applied(&[
+        add(&machine.heronwick, &machine.tidewater),
+        add(&machine.ospreyton, &machine.kiln),
+    ]);
+
+    let refused = refusal(&settings, &add(&machine.heronwick, &machine.tidewater));
+
+    assert!(
+        matches!(
+            &refused,
+            SettingsError::AlreadyAdded { executable, data_dir }
+                if *executable == machine.root.path().join("heronwick.AppImage")
+                    && *data_dir == machine.root.path().join("Tidewater")
+        ),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn removing_a_browser_keeps_the_others_in_order() {
+    let machine = machine();
+
+    let settings = applied(&[
+        add(&machine.heronwick, &machine.tidewater),
+        add(&machine.ospreyton, &machine.kiln),
+        add(&machine.ospreyton, &machine.tidewater),
+        SettingsEdit::RemoveBrowser(BrowserId(2)),
+    ]);
+
+    assert_eq!(ids(&settings), [1, 3]);
+}
+
+#[test]
+fn removing_a_browser_that_is_not_there_is_refused() {
+    let machine = machine();
+    let settings = applied(&[add(&machine.heronwick, &machine.tidewater)]);
+
+    let refused = refusal(&settings, &SettingsEdit::RemoveBrowser(BrowserId(2)));
+
+    assert!(
+        matches!(
+            refused,
+            SettingsError::NoSuchBrowser {
+                browser: BrowserId(2)
+            }
+        ),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn each_added_browser_is_read_through_its_folders_family_with_its_executable_alone() {
+    let machine = machine();
+    let settings = applied(&[
+        add(&machine.heronwick, &machine.tidewater),
+        add(&machine.ospreyton, &machine.kiln),
+    ]);
+
+    let found = added_sources(&settings.added);
+
+    assert_eq!(
+        found.sources,
+        vec![
+            Source {
+                browser: "heronwick".to_owned(),
+                family: Family::Chromium,
+                command: Command {
+                    program: machine.root.path().join("heronwick.AppImage"),
+                    leading_arguments: Vec::new(),
+                },
+                data_dir: machine.root.path().join("Tidewater"),
+            },
+            Source {
+                browser: "ospreyton".to_owned(),
+                family: Family::Firefox,
+                command: Command {
+                    program: machine.root.path().join("ospreyton"),
+                    leading_arguments: Vec::new(),
+                },
+                data_dir: machine.root.path().join("Kiln"),
+            },
+        ]
+    );
+    assert!(found.unreadable.is_empty(), "{:?}", found.unreadable);
+}
+
+#[test]
+fn an_added_browser_whose_folder_is_gone_is_reported_and_the_others_still_read() {
+    let machine = machine();
+    let settings = applied(&[
+        add(&machine.heronwick, &machine.tidewater),
+        add(&machine.ospreyton, &machine.kiln),
+    ]);
+    fs::remove_dir_all(&machine.tidewater).unwrap();
+
+    let found = added_sources(&settings.added);
+
+    assert_eq!(
+        found
+            .sources
+            .iter()
+            .map(|source| &source.data_dir)
+            .collect::<Vec<_>>(),
+        [&machine.root.path().join("Kiln")]
+    );
+    assert!(
+        matches!(
+            found.unreadable.as_slice(),
+            [UnreadableBrowser {
+                browser: BrowserId(1),
+                name,
+                reason: DataDirError::Directory(DirectoryError::Missing { path }),
+            }] if name == "heronwick" && *path == machine.root.path().join("Tidewater")
+        ),
+        "{:?}",
+        found.unreadable
+    );
+}
+
+#[test]
+fn an_added_browser_whose_folder_lost_its_profile_file_is_reported() {
+    let machine = machine();
+    let settings = applied(&[add(&machine.ospreyton, &machine.kiln)]);
+    fs::remove_file(machine.kiln.join("profiles.ini")).unwrap();
+
+    let found = added_sources(&settings.added);
+
+    assert!(found.sources.is_empty(), "{:?}", found.sources);
+    assert!(
+        matches!(
+            found.unreadable.as_slice(),
+            [UnreadableBrowser {
+                browser: BrowserId(1),
+                name,
+                reason: DataDirError::NotABrowserFolder { data_dir },
+            }] if name == "ospreyton" && *data_dir == machine.root.path().join("Kiln")
+        ),
+        "{:?}",
+        found.unreadable
+    );
+}
+
+fn assert_rules(settings: &Settings) {
+    let ids = ids(settings);
+    let pairs: HashSet<(&PathBuf, &PathBuf)> = settings
+        .added
+        .iter()
+        .map(|browser| (&browser.executable, &browser.data_dir))
+        .collect();
+    assert!(ids.is_sorted_by(|a, b| a < b), "{settings:?}");
+    assert_eq!(pairs.len(), settings.added.len(), "{settings:?}");
+    assert!(
+        settings
+            .geometry
+            .is_none_or(|geometry| geometry.size.width() > 0 && geometry.size.height() > 0),
+        "{settings:?}"
+    );
+}
+
+proptest! {
+    #[test]
+    fn any_sequence_of_edits_keeps_the_rules_of_the_settings(steps in any_settings_edits()) {
+        let machine = machine();
+        let mut settings = Settings::default();
+        for edit in settings_edits(&machine, &steps) {
+            if let Ok(edited) = settings.apply(&edit) {
+                settings = edited;
+            }
+            assert_rules(&settings);
+        }
+    }
+}

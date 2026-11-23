@@ -79,20 +79,24 @@ impl Directories for LinuxDirectories {
 mod tests {
     use std::collections::BTreeSet;
     use std::ffi::{OsStr, OsString};
+    use std::fs::{self, Permissions};
     use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
+    use browser_launcher_core::DirectoryError;
     use browser_launcher_core::catalog::ProfileId;
-    use browser_launcher_core::installed::Identifier;
+    use browser_launcher_core::installed::{DataDirError, Identifier};
     use browser_launcher_core::layout::{Edit, FolderId};
     use browser_launcher_core::locate::Directories;
+    use browser_launcher_core::settings::{Settings, SettingsEdit, SettingsError};
     use browser_launcher_core::store::{EditError, Store};
     use browser_launcher_core::table::{
         BrowserEntry, Linux, LinuxBase, Location, Native, Package, Sandbox,
     };
 
     use super::{LauncherDirError, LinuxDirectories};
-    use crate::fixture::{self, folders};
+    use crate::fixture::{self, chromium_dir, file, folders};
 
     const THROUGH_PATH: Identifier = Identifier::ExecutableName("quillmere");
 
@@ -356,7 +360,7 @@ mod tests {
         ];
         let catalog = BTreeSet::from(unstorable.clone());
         store
-            .edit(&Edit::CreateFolder("Tidewater".to_owned()), &catalog)
+            .edit_layout(&Edit::CreateFolder("Tidewater".to_owned()), &catalog)
             .unwrap();
 
         for profile in unstorable {
@@ -369,13 +373,94 @@ mod tests {
                 },
                 Edit::Unfile(profile.clone()),
             ] {
-                let refused = store.edit(&edit, &catalog);
+                let refused = store.edit_layout(&edit, &catalog);
 
                 assert!(
-                    matches!(&refused, Err(EditError::NotUnicode { profile: named }) if *named == profile),
+                    matches!(&refused, Err(EditError::ProfileNotUnicode { profile: named }) if *named == profile),
                     "{edit:?}: {refused:?}"
                 );
             }
         }
+    }
+
+    #[test]
+    fn adding_a_browser_whose_executable_or_data_folder_is_not_unicode_is_refused() {
+        let home = folders(&[]);
+        let machine = folders(&[]);
+        let mut store = Store::open(&with_home(Some(home.path().into())));
+        let executable = machine.path().join("heronwick");
+        let data_dir = machine.path().join("Tidewater");
+        let unstorable_executable = machine.path().join(OsStr::from_bytes(b"heron\xffwick"));
+        let unstorable_data_dir = machine.path().join(OsStr::from_bytes(b"Tide\xfewater"));
+        for path in [&executable, &unstorable_executable] {
+            file(path, "");
+        }
+        for dir in [&data_dir, &unstorable_data_dir] {
+            chromium_dir(dir);
+        }
+
+        for (executable, data_dir, unstorable) in [
+            (&unstorable_executable, &data_dir, &unstorable_executable),
+            (&executable, &unstorable_data_dir, &unstorable_data_dir),
+        ] {
+            let refused = store.edit_settings(&SettingsEdit::AddBrowser {
+                executable: executable.clone(),
+                data_dir: data_dir.clone(),
+            });
+
+            assert!(
+                matches!(&refused, Err(EditError::PathNotUnicode { path }) if path == unstorable),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(store.settings().added, []);
+    }
+
+    fn adding_with_folder_closed(data_dir: &Path, closed: &Path) -> SettingsError {
+        let machine = folders(&[]);
+        let executable = machine.path().join("heronwick");
+        file(&executable, "");
+        chromium_dir(data_dir);
+        fs::set_permissions(closed, Permissions::from_mode(0o000)).unwrap();
+        let refused = Settings::default().apply(&SettingsEdit::AddBrowser {
+            executable,
+            data_dir: data_dir.to_path_buf(),
+        });
+        fs::set_permissions(closed, Permissions::from_mode(0o755)).unwrap();
+        refused.unwrap_err()
+    }
+
+    #[test]
+    fn a_data_folder_that_cannot_be_opened_is_refused_as_inaccessible() {
+        let root = folders(&[]);
+        let data_dir = root.path().join("Tidewater");
+
+        let refused = adding_with_folder_closed(&data_dir, &data_dir);
+
+        assert!(
+            matches!(
+                &refused,
+                SettingsError::DataDir(DataDirError::Directory(DirectoryError::Inaccessible { path, .. }))
+                    if *path == data_dir
+            ),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn a_data_folder_inside_a_folder_that_cannot_be_entered_is_refused_as_inaccessible() {
+        let root = folders(&[]);
+        let data_dir = root.path().join("Harbour").join("Tidewater");
+
+        let refused = adding_with_folder_closed(&data_dir, &root.path().join("Harbour"));
+
+        assert!(
+            matches!(
+                &refused,
+                SettingsError::DataDir(DataDirError::Directory(DirectoryError::Inaccessible { path, .. }))
+                    if *path == data_dir
+            ),
+            "{refused:?}"
+        );
     }
 }

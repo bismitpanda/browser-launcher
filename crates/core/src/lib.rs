@@ -7,6 +7,7 @@ mod fixture;
 pub mod installed;
 pub mod layout;
 pub mod locate;
+pub mod settings;
 pub mod store;
 pub mod table;
 

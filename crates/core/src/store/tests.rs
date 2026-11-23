@@ -3,15 +3,22 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{fs, io};
 
+use proptest::prelude::*;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, TableHandle};
 use tempfile::TempDir;
 
 use crate::catalog::{Order, ProfileId};
-use crate::fixture::{catalog, profile};
+use crate::fixture::{
+    Machine, add, any_settings_edits, catalog, machine, profile, record, settings_edits,
+};
 use crate::installed::Identifier;
 use crate::layout::{Edit, Folder, FolderId, Layout, LayoutError};
 use crate::locate::Directories;
+use crate::settings::{
+    AddedBrowser, BrowserId, Geometry, Position, Settings, SettingsEdit, SettingsError, Size, Theme,
+};
 use crate::store::layout_tables::ORDER;
+use crate::store::settings_tables::{THEME, WINDOW};
 use crate::store::{DATABASE_FILE, EditError, SCHEMA, Store, StoreError};
 use crate::table::BrowserEntry;
 
@@ -61,7 +68,7 @@ fn the_catalog() -> BTreeSet<ProfileId> {
 
 fn edited(store: &mut Store, edits: &[Edit]) -> Layout {
     for edit in edits {
-        store.edit(edit, &the_catalog()).unwrap();
+        store.edit_layout(edit, &the_catalog()).unwrap();
     }
     store.layout().clone()
 }
@@ -85,14 +92,27 @@ fn every_edit() -> [Edit; 8] {
     ]
 }
 
+fn every_settings_edit(machine: &Machine) -> [SettingsEdit; 5] {
+    [
+        SettingsEdit::ChooseTheme(Theme::Dark),
+        SettingsEdit::SetCloseAfterLaunch(true),
+        record(30, 45, 1100, 700),
+        add(&machine.heronwick, &machine.tidewater),
+        SettingsEdit::RemoveBrowser(BrowserId(1)),
+    ]
+}
+
 fn assert_every_edit_refused_with_the_failure(store: &mut Store) {
     let failure = Arc::clone(store.failure().unwrap());
+    let refused_with_the_failure = |refused: &Result<_, EditError>| matches!(refused, Err(EditError::Unavailable(kept)) if Arc::ptr_eq(kept, &failure));
     for edit in every_edit() {
-        let refused = store.edit(&edit, &the_catalog());
-        assert!(
-            matches!(&refused, Err(EditError::Unavailable(kept)) if Arc::ptr_eq(kept, &failure)),
-            "{edit:?}: {refused:?}"
-        );
+        let refused = store.edit_layout(&edit, &the_catalog()).map(drop);
+        assert!(refused_with_the_failure(&refused), "{edit:?}: {refused:?}");
+    }
+    let machine = machine();
+    for edit in every_settings_edit(&machine) {
+        let refused = store.edit_settings(&edit).map(drop);
+        assert!(refused_with_the_failure(&refused), "{edit:?}: {refused:?}");
     }
 }
 
@@ -106,18 +126,28 @@ fn failure_leaving_the_file_as_it_was(launcher_dir: &Path) -> Arc<StoreError> {
     let before = fs::read(database_path(launcher_dir)).unwrap();
     let mut store = open(launcher_dir);
     let failure = Arc::clone(store.failure().unwrap());
-    assert_eq!(store.layout(), &Layout::default());
+    assert_eq!(
+        (store.layout(), store.settings()),
+        (&Layout::default(), &Settings::default())
+    );
     assert_every_edit_refused_with_the_failure(&mut store);
     drop(store);
     assert_eq!(fs::read(database_path(launcher_dir)).unwrap(), before);
     failure
 }
 
-fn after_a_session(database: &[u8], edits: &[Edit]) -> Vec<u8> {
+fn after_a_session(database: &[u8], session: impl FnOnce(&mut Store)) -> Vec<u8> {
     let launcher_dir = tempfile::tempdir().unwrap();
     fs::write(database_path(launcher_dir.path()), database).unwrap();
-    edited(&mut open(launcher_dir.path()), edits);
+    session(&mut open(launcher_dir.path()));
     fs::read(database_path(launcher_dir.path())).unwrap()
+}
+
+fn with_settings(store: &mut Store, edits: &[SettingsEdit]) -> Settings {
+    for edit in edits {
+        store.edit_settings(edit).unwrap();
+    }
+    store.settings().clone()
 }
 
 fn with_database(launcher_dir: &Path, write: impl FnOnce(&redb::WriteTransaction)) {
@@ -127,41 +157,24 @@ fn with_database(launcher_dir: &Path, write: impl FnOnce(&redb::WriteTransaction
     transaction.commit().unwrap();
 }
 
+fn launcher_dir_with_row<V: redb::Value + 'static>(
+    table: TableDefinition<(), V>,
+    value: V::SelfType<'_>,
+) -> TempDir {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    with_database(launcher_dir.path(), |transaction| {
+        transaction
+            .open_table(table)
+            .unwrap()
+            .insert((), value)
+            .unwrap();
+    });
+    launcher_dir
+}
+
 fn launcher_dir_with_order_table_of_another_shape() -> TempDir {
-    let launcher_dir = tempfile::tempdir().unwrap();
-    with_database(launcher_dir.path(), |transaction| {
-        let reshaped: TableDefinition<(), u64> = TableDefinition::new(ORDER.name());
-        transaction
-            .open_table(reshaped)
-            .unwrap()
-            .insert((), 1)
-            .unwrap();
-    });
-    launcher_dir
-}
-
-fn launcher_dir_with_order_code(code: u8) -> TempDir {
-    let launcher_dir = tempfile::tempdir().unwrap();
-    with_database(launcher_dir.path(), |transaction| {
-        transaction
-            .open_table(ORDER)
-            .unwrap()
-            .insert((), code)
-            .unwrap();
-    });
-    launcher_dir
-}
-
-fn launcher_dir_with_schema(version: u64) -> TempDir {
-    let launcher_dir = tempfile::tempdir().unwrap();
-    with_database(launcher_dir.path(), |transaction| {
-        transaction
-            .open_table(SCHEMA)
-            .unwrap()
-            .insert((), version)
-            .unwrap();
-    });
-    launcher_dir
+    let reshaped: TableDefinition<(), u64> = TableDefinition::new(ORDER.name());
+    launcher_dir_with_row(reshaped, 1)
 }
 
 #[test]
@@ -180,7 +193,7 @@ fn an_edit_returns_the_layout_it_made() {
     let mut store = open(launcher_dir.path());
 
     let layout = store
-        .edit(&Edit::Pin(profile("p2")), &the_catalog())
+        .edit_layout(&Edit::Pin(profile("p2")), &the_catalog())
         .unwrap()
         .clone();
 
@@ -268,12 +281,14 @@ fn an_edit_that_changes_nothing_writes_nothing() {
     edited(&mut open(launcher_dir.path()), &[Edit::Pin(profile("p1"))]);
     let database = fs::read(database_path(launcher_dir.path())).unwrap();
 
-    let unchanged = after_a_session(
-        &database,
-        &[Edit::Pin(profile("p1")), Edit::Unpin(profile("p2"))],
-    );
+    let unchanged = after_a_session(&database, |store| {
+        edited(
+            store,
+            &[Edit::Pin(profile("p1")), Edit::Unpin(profile("p2"))],
+        );
+    });
 
-    assert_eq!(unchanged, after_a_session(&database, &[]));
+    assert_eq!(unchanged, after_a_session(&database, |_| ()));
 }
 
 #[test]
@@ -297,12 +312,12 @@ fn a_refused_edit_leaves_the_layout_as_it_was() {
     let mut store = open(launcher_dir.path());
     let layout = edited(&mut store, &[Edit::Pin(profile("p1"))]);
 
-    let refused = store.edit(&Edit::Pin(profile("p9")), &the_catalog());
+    let refused = store.edit_layout(&Edit::Pin(profile("p9")), &the_catalog());
 
     assert!(
         matches!(
             &refused,
-            Err(EditError::Refused(LayoutError::NoSuchProfile { profile: named }))
+            Err(EditError::Layout(LayoutError::NoSuchProfile { profile: named }))
                 if *named == profile("p9")
         ),
         "{refused:?}"
@@ -328,7 +343,7 @@ fn an_edit_drops_from_the_database_the_keys_of_profiles_gone_from_the_catalog() 
     );
 
     store
-        .edit(&Edit::ChooseOrder(Order::Name), &catalog(&["p3"]))
+        .edit_layout(&Edit::ChooseOrder(Order::Name), &catalog(&["p3"]))
         .unwrap();
     drop(store);
 
@@ -377,7 +392,7 @@ fn a_file_that_is_not_a_database_is_reported_refuses_every_edit_and_is_left_as_i
 
 #[test]
 fn a_database_of_a_newer_schema_is_reported_refuses_every_edit_and_is_left_as_it_was() {
-    let launcher_dir = launcher_dir_with_schema(2);
+    let launcher_dir = launcher_dir_with_row(SCHEMA, 2);
 
     let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
 
@@ -392,7 +407,7 @@ fn a_database_of_a_newer_schema_is_reported_refuses_every_edit_and_is_left_as_it
 
 #[test]
 fn an_unclean_database_of_a_newer_schema_is_reported_refuses_every_edit_and_is_left_as_it_was() {
-    let launcher_dir = launcher_dir_with_schema(2);
+    let launcher_dir = launcher_dir_with_row(SCHEMA, 2);
     left_unclean(launcher_dir.path());
 
     let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
@@ -405,7 +420,7 @@ fn an_unclean_database_of_a_newer_schema_is_reported_refuses_every_edit_and_is_l
 
 #[test]
 fn a_database_of_the_current_schema_opens() {
-    let launcher_dir = launcher_dir_with_schema(1);
+    let launcher_dir = launcher_dir_with_row(SCHEMA, 1);
 
     let store = open(launcher_dir.path());
 
@@ -573,7 +588,7 @@ fn an_unclean_database_with_a_table_of_another_shape_is_unreadable_and_left_as_i
 
 #[test]
 fn an_ordering_this_version_does_not_know_is_reported_and_the_database_left_as_it_was() {
-    let launcher_dir = launcher_dir_with_order_code(9);
+    let launcher_dir = launcher_dir_with_row(ORDER, 9);
 
     let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
 
@@ -585,7 +600,7 @@ fn an_ordering_this_version_does_not_know_is_reported_and_the_database_left_as_i
 
 #[test]
 fn an_unclean_database_with_an_ordering_this_version_does_not_know_is_left_as_it_was() {
-    let launcher_dir = launcher_dir_with_order_code(9);
+    let launcher_dir = launcher_dir_with_row(ORDER, 9);
     left_unclean(launcher_dir.path());
 
     let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
@@ -594,4 +609,247 @@ fn an_unclean_database_with_an_ordering_this_version_does_not_know_is_left_as_it
         matches!(&*failure, StoreError::UnknownOrder { code: 9, .. }),
         "{failure:?}"
     );
+}
+
+#[test]
+fn a_settings_edit_returns_the_settings_it_made() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut store = open(launcher_dir.path());
+
+    let settings = store
+        .edit_settings(&SettingsEdit::SetCloseAfterLaunch(true))
+        .unwrap()
+        .clone();
+
+    assert_eq!(
+        settings,
+        Settings {
+            close_after_launch: true,
+            ..Settings::default()
+        }
+    );
+}
+
+#[test]
+fn every_setting_and_every_added_browser_survive_a_reopen() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let machine = machine();
+    with_settings(
+        &mut open(launcher_dir.path()),
+        &[
+            SettingsEdit::ChooseTheme(Theme::Dark),
+            SettingsEdit::SetCloseAfterLaunch(true),
+            record(-1280, 64, 1366, 742),
+            add(&machine.ospreyton, &machine.kiln),
+            add(&machine.heronwick, &machine.kiln),
+            add(&machine.heronwick, &machine.tidewater),
+            SettingsEdit::RemoveBrowser(BrowserId(2)),
+        ],
+    );
+
+    let reopened = open(launcher_dir.path());
+
+    assert_eq!(
+        reopened.settings(),
+        &Settings {
+            theme: Theme::Dark,
+            close_after_launch: true,
+            geometry: Some(Geometry {
+                position: Position { x: -1280, y: 64 },
+                size: Size::new(1366, 742).unwrap(),
+            }),
+            added: vec![
+                AddedBrowser {
+                    id: BrowserId(1),
+                    name: "ospreyton".to_owned(),
+                    executable: machine.root.path().join("ospreyton"),
+                    data_dir: machine.root.path().join("Kiln"),
+                },
+                AddedBrowser {
+                    id: BrowserId(3),
+                    name: "heronwick".to_owned(),
+                    executable: machine.root.path().join("heronwick.AppImage"),
+                    data_dir: machine.root.path().join("Tidewater"),
+                },
+            ],
+        }
+    );
+}
+
+#[test]
+fn every_theme_survives_a_reopen() {
+    for theme in [Theme::System, Theme::Light, Theme::Dark] {
+        let launcher_dir = tempfile::tempdir().unwrap();
+        with_settings(
+            &mut open(launcher_dir.path()),
+            &[
+                SettingsEdit::SetCloseAfterLaunch(true),
+                SettingsEdit::ChooseTheme(theme),
+            ],
+        );
+
+        assert_eq!(open(launcher_dir.path()).settings().theme, theme);
+    }
+}
+
+#[test]
+fn closing_after_a_launch_turned_back_off_survives_a_reopen() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    with_settings(
+        &mut open(launcher_dir.path()),
+        &[
+            SettingsEdit::SetCloseAfterLaunch(true),
+            SettingsEdit::SetCloseAfterLaunch(false),
+        ],
+    );
+
+    assert!(!open(launcher_dir.path()).settings().close_after_launch);
+}
+
+#[test]
+fn a_settings_edit_that_changes_nothing_writes_nothing() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    with_settings(
+        &mut open(launcher_dir.path()),
+        &[
+            SettingsEdit::ChooseTheme(Theme::Light),
+            SettingsEdit::SetCloseAfterLaunch(true),
+            record(30, 45, 1100, 700),
+        ],
+    );
+    let database = fs::read(database_path(launcher_dir.path())).unwrap();
+
+    let unchanged = after_a_session(&database, |store| {
+        with_settings(
+            store,
+            &[
+                SettingsEdit::ChooseTheme(Theme::Light),
+                SettingsEdit::SetCloseAfterLaunch(true),
+                record(30, 45, 1100, 700),
+            ],
+        );
+    });
+
+    assert_eq!(unchanged, after_a_session(&database, |_| ()));
+}
+
+#[test]
+fn a_refused_settings_edit_leaves_the_settings_and_the_database_as_they_were() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let machine = machine();
+    let mut store = open(launcher_dir.path());
+    let settings = with_settings(
+        &mut store,
+        &[
+            SettingsEdit::ChooseTheme(Theme::Light),
+            add(&machine.heronwick, &machine.tidewater),
+        ],
+    );
+
+    let refused = store.edit_settings(&add(&machine.heronwick, &machine.tidewater));
+    assert!(
+        matches!(
+            &refused,
+            Err(EditError::Settings(SettingsError::AlreadyAdded { .. }))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(store.settings(), &settings);
+    drop(store);
+    assert_eq!(open(launcher_dir.path()).settings(), &settings);
+}
+
+#[test]
+fn a_layout_edit_leaves_the_settings_as_they_were_after_a_reopen() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let machine = machine();
+    let mut store = open(launcher_dir.path());
+    let settings = with_settings(
+        &mut store,
+        &[
+            SettingsEdit::ChooseTheme(Theme::Dark),
+            add(&machine.ospreyton, &machine.kiln),
+        ],
+    );
+
+    edited(
+        &mut store,
+        &[
+            Edit::CreateFolder("Tidewater".to_owned()),
+            Edit::Pin(profile("p1")),
+        ],
+    );
+    drop(store);
+
+    assert_eq!(open(launcher_dir.path()).settings(), &settings);
+}
+
+#[test]
+fn a_settings_edit_leaves_the_layout_as_it_was_after_a_reopen() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let machine = machine();
+    let mut store = open(launcher_dir.path());
+    let layout = edited(
+        &mut store,
+        &[
+            Edit::CreateFolder("Tidewater".to_owned()),
+            Edit::Pin(profile("p1")),
+            Edit::ChooseOrder(Order::Recent),
+        ],
+    );
+
+    with_settings(
+        &mut store,
+        &[
+            SettingsEdit::ChooseTheme(Theme::Dark),
+            add(&machine.ospreyton, &machine.kiln),
+        ],
+    );
+    drop(store);
+
+    assert_eq!(open(launcher_dir.path()).layout(), &layout);
+}
+
+#[test]
+fn a_theme_this_version_does_not_know_is_reported_and_the_database_left_as_it_was() {
+    let launcher_dir = launcher_dir_with_row(THEME, 7);
+
+    let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
+
+    assert!(
+        matches!(
+            &*failure,
+            StoreError::UnknownTheme { path, code: 7 } if *path == database_path(launcher_dir.path())
+        ),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn a_stored_window_of_no_height_reads_back_as_no_geometry() {
+    let launcher_dir = launcher_dir_with_row(WINDOW, (20, 35, 960, 0));
+
+    let store = open(launcher_dir.path());
+
+    assert!(store.failure().is_none(), "{:?}", store.failure());
+    assert_eq!(store.settings().geometry, None);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    #[test]
+    fn any_sequence_of_settings_edits_reads_back_equal_after_a_reopen(steps in any_settings_edits()) {
+        let launcher_dir = tempfile::tempdir().unwrap();
+        let machine = machine();
+        let mut store = open(launcher_dir.path());
+        for edit in settings_edits(&machine, &steps) {
+            let _ = store.edit_settings(&edit);
+        }
+        let settings = store.settings().clone();
+        drop(store);
+
+        let reopened = open(launcher_dir.path());
+        prop_assert_eq!(reopened.settings(), &settings);
+    }
 }

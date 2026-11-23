@@ -1,4 +1,5 @@
 mod layout_tables;
+mod settings_tables;
 #[cfg(test)]
 mod tests;
 
@@ -16,7 +17,9 @@ use redb::{
 use crate::catalog::ProfileId;
 use crate::layout::{Edit, Layout, LayoutError, reconcile};
 use crate::locate::Directories;
+use crate::settings::{Settings, SettingsEdit, SettingsError};
 use crate::store::layout_tables::UnknownOrder;
+use crate::store::settings_tables::UnknownTheme;
 
 const DATABASE_FILE: &str = "launcher.redb";
 
@@ -63,6 +66,11 @@ pub enum StoreError {
         path.display()
     )]
     UnknownOrder { path: PathBuf, code: u8 },
+    #[error(
+        "{} holds a theme, numbered {code}, that this version does not know",
+        path.display()
+    )]
+    UnknownTheme { path: PathBuf, code: u8 },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -70,13 +78,20 @@ pub enum EditError {
     #[error("The launcher's database is unavailable")]
     Unavailable(#[source] Arc<StoreError>),
     #[error(transparent)]
-    Refused(#[from] LayoutError),
+    Layout(#[from] LayoutError),
+    #[error(transparent)]
+    Settings(#[from] SettingsError),
     #[error(
         "The profile {} of the browser data in {} has a folder path or a key that is not valid Unicode, so it cannot be kept",
         profile.selector.display(),
         profile.data_dir.display()
     )]
-    NotUnicode { profile: ProfileId },
+    ProfileNotUnicode { profile: ProfileId },
+    #[error(
+        "The path {} of a browser added by hand is not valid Unicode, so it cannot be kept",
+        path.display()
+    )]
+    PathNotUnicode { path: PathBuf },
     #[error("The change cannot be saved to {}", path.display())]
     Write {
         path: PathBuf,
@@ -91,22 +106,34 @@ enum State {
     Failed(Arc<StoreError>),
 }
 
+impl State {
+    fn open(&self) -> Result<(&Database, &Path), EditError> {
+        match self {
+            Self::Open { database, path } => Ok((database, path)),
+            Self::Failed(failure) => Err(EditError::Unavailable(Arc::clone(failure))),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Store {
     state: State,
     layout: Layout,
+    settings: Settings,
 }
 
 impl Store {
     pub fn open(directories: &impl Directories) -> Self {
         match open_database(directories) {
-            Ok((database, path, layout)) => Self {
+            Ok((database, path, Kept { layout, settings })) => Self {
                 state: State::Open { database, path },
                 layout,
+                settings,
             },
             Err(failure) => Self {
                 state: State::Failed(Arc::new(failure)),
                 layout: Layout::default(),
+                settings: Settings::default(),
             },
         }
     }
@@ -114,6 +141,11 @@ impl Store {
     #[must_use]
     pub const fn layout(&self) -> &Layout {
         &self.layout
+    }
+
+    #[must_use]
+    pub const fn settings(&self) -> &Settings {
+        &self.settings
     }
 
     #[must_use]
@@ -128,44 +160,56 @@ impl Store {
         self.layout = reconcile(&self.layout, catalog);
     }
 
-    pub fn edit(
+    pub fn edit_layout(
         &mut self,
         edit: &Edit,
         catalog: &BTreeSet<ProfileId>,
     ) -> Result<&Layout, EditError> {
-        let (database, path) = match &self.state {
-            State::Open { database, path } => (database, path),
-            State::Failed(failure) => return Err(EditError::Unavailable(Arc::clone(failure))),
-        };
+        let (database, path) = self.state.open()?;
         if let Some(profile) = edit.profile() {
-            layout_tables::key(profile).ok_or_else(|| not_unicode(profile))?;
+            layout_tables::key(profile).ok_or_else(|| profile_not_unicode(profile))?;
         }
         let reconciled = reconcile(&self.layout, catalog);
         let edited = reconciled.apply(edit, catalog)?;
         if edited != reconciled {
-            let encoded = layout_tables::encode(&edited).map_err(not_unicode)?;
-            transact(database, |transaction| {
+            let encoded = layout_tables::encode(&edited).map_err(profile_not_unicode)?;
+            save(database, path, |transaction| {
                 layout_tables::write(transaction, &encoded)
-            })
-            .map_err(|source| EditError::Write {
-                path: path.clone(),
-                source,
             })?;
         }
         self.layout = edited;
         Ok(&self.layout)
     }
+
+    pub fn edit_settings(&mut self, edit: &SettingsEdit) -> Result<&Settings, EditError> {
+        let (database, path) = self.state.open()?;
+        let edited = self.settings.apply(edit)?;
+        if edited != self.settings {
+            let encoded =
+                settings_tables::encode(&edited).map_err(|path| EditError::PathNotUnicode {
+                    path: path.to_path_buf(),
+                })?;
+            save(database, path, |transaction| {
+                settings_tables::write(transaction, &encoded)
+            })?;
+        }
+        self.settings = edited;
+        Ok(&self.settings)
+    }
 }
 
-fn not_unicode(profile: &ProfileId) -> EditError {
-    EditError::NotUnicode {
+fn profile_not_unicode(profile: &ProfileId) -> EditError {
+    EditError::ProfileNotUnicode {
         profile: profile.clone(),
     }
 }
 
-fn open_database(
-    directories: &impl Directories,
-) -> Result<(Database, PathBuf, Layout), StoreError> {
+struct Kept {
+    layout: Layout,
+    settings: Settings,
+}
+
+fn open_database(directories: &impl Directories) -> Result<(Database, PathBuf, Kept), StoreError> {
     let launcher_dir =
         directories
             .launcher_dir()
@@ -189,11 +233,11 @@ fn open_database(
         Err(error) => return Err(uncopyable(&path, error)),
     }
     let database = Database::create(&path).map_err(|error| open_failure(&path, error))?;
-    let layout = load(&database, &path)?;
-    Ok((database, path, layout))
+    let kept = load(&database, &path)?;
+    Ok((database, path, kept))
 }
 
-fn check(copy: &Path, path: &Path) -> Result<Layout, StoreError> {
+fn check(copy: &Path, path: &Path) -> Result<Kept, StoreError> {
     let database = Builder::new()
         .set_check_integrity_on_open(true)
         .open(copy)
@@ -230,7 +274,7 @@ fn open_failure(path: &Path, error: DatabaseError) -> StoreError {
     }
 }
 
-fn load(database: &Database, path: &Path) -> Result<Layout, StoreError> {
+fn load(database: &Database, path: &Path) -> Result<Kept, StoreError> {
     let unreadable = |source| StoreError::Unreadable {
         path: path.to_path_buf(),
         source,
@@ -246,12 +290,19 @@ fn load(database: &Database, path: &Path) -> Result<Layout, StoreError> {
             version,
         });
     }
-    layout_tables::read(&transaction)
+    let layout = layout_tables::read(&transaction)
         .map_err(unreadable)?
         .map_err(|UnknownOrder(code)| StoreError::UnknownOrder {
             path: path.to_path_buf(),
             code,
-        })
+        })?;
+    let settings = settings_tables::read(&transaction)
+        .map_err(unreadable)?
+        .map_err(|UnknownTheme(code)| StoreError::UnknownTheme {
+            path: path.to_path_buf(),
+            code,
+        })?;
+    Ok(Kept { layout, settings })
 }
 
 fn schema_version(transaction: &ReadTransaction) -> Result<Option<u64>, redb::Error> {
@@ -272,13 +323,20 @@ fn existing<K: Key + 'static, V: Value + 'static>(
     }
 }
 
-fn transact(
+fn save(
     database: &Database,
+    path: &Path,
     write: impl FnOnce(&WriteTransaction) -> Result<(), redb::Error>,
-) -> Result<(), redb::Error> {
-    let transaction = database.begin_write()?;
-    transaction.open_table(SCHEMA)?.insert((), SCHEMA_VERSION)?;
-    write(&transaction)?;
-    transaction.commit()?;
-    Ok(())
+) -> Result<(), EditError> {
+    let transact = || {
+        let transaction = database.begin_write()?;
+        transaction.open_table(SCHEMA)?.insert((), SCHEMA_VERSION)?;
+        write(&transaction)?;
+        transaction.commit()?;
+        Ok(())
+    };
+    transact().map_err(|source| EditError::Write {
+        path: path.to_path_buf(),
+        source,
+    })
 }

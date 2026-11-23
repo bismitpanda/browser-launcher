@@ -1,8 +1,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use browser_launcher_core::chromium::UserDataError;
+use browser_launcher_core::firefox::BrowserDirError;
 use browser_launcher_core::installed::{
-    Command, Identifier, Installation, Listing, Match, Registration, family_of, installations,
+    Command, DataDirError, Identifier, Installation, Listing, Match, Registration, data_dir_family,
+    family_of, installations,
 };
 use browser_launcher_core::table::{
     BrowserEntry, Family, LaunchArguments, Linux, Macos, Native, ProfileSelector, Windows,
@@ -154,6 +157,86 @@ fn a_directory_with_both_files_has_the_chromium_shape() {
     firefox_dir(root.path(), "Tidewater");
 
     assert_eq!(family_of(&dir), Some(Family::Chromium));
+}
+
+const NO_PROFILE_LIST: &str = r#"{ "browser": { "last_redirect_origin": "wrenfold" } }"#;
+
+const NO_PROFILE_SECTION: &str = "StartWithLastProfile=0\nName=Wrenfold\n";
+
+fn dir_holding(root: &Path, files: &[(&str, &str)]) -> PathBuf {
+    let dir = root.join("Harbour");
+    fs::create_dir_all(&dir).unwrap();
+    for (name, contents) in files {
+        fs::write(dir.join(name), contents).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn a_data_folder_whose_chromium_profile_file_lists_no_profiles_is_refused_with_that_reason() {
+    let root = TempDir::new().unwrap();
+    let dir = dir_holding(root.path(), &[("Local State", NO_PROFILE_LIST)]);
+
+    let refused = data_dir_family(&dir);
+
+    assert!(
+        matches!(
+            &refused,
+            Err(DataDirError::Chromium(UserDataError::Refused { path, .. }))
+                if *path == root.path().join("Harbour").join("Local State")
+        ),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_data_folder_whose_firefox_profile_file_holds_no_profile_is_refused_with_that_reason() {
+    let root = TempDir::new().unwrap();
+    let dir = dir_holding(root.path(), &[("profiles.ini", NO_PROFILE_SECTION)]);
+
+    let refused = data_dir_family(&dir);
+
+    assert!(
+        matches!(
+            &refused,
+            Err(DataDirError::Firefox(BrowserDirError::Refused { path, .. }))
+                if *path == root.path().join("Harbour").join("profiles.ini")
+        ),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_data_folder_whose_two_profile_files_are_both_refused_is_refused_with_the_chromium_reason() {
+    let root = TempDir::new().unwrap();
+    let dir = dir_holding(
+        root.path(),
+        &[
+            ("Local State", NO_PROFILE_LIST),
+            ("profiles.ini", NO_PROFILE_SECTION),
+        ],
+    );
+
+    let refused = data_dir_family(&dir);
+
+    assert!(
+        matches!(
+            &refused,
+            Err(DataDirError::Chromium(UserDataError::Refused { .. }))
+        ),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_data_folder_whose_chromium_file_lists_no_profiles_but_whose_firefox_file_does_is_firefoxs() {
+    let root = TempDir::new().unwrap();
+    let dir = firefox_dir(root.path(), "Harbour");
+    fs::write(dir.join("Local State"), NO_PROFILE_LIST).unwrap();
+
+    let family = data_dir_family(&dir);
+
+    assert!(matches!(family, Ok(Family::Firefox)), "{family:?}");
 }
 
 #[test]

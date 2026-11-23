@@ -1,0 +1,39 @@
+use crate::catalog::Source;
+use crate::installed::{DataDirError, data_dir_family};
+use crate::settings::model::{AddedBrowser, BrowserId};
+
+#[derive(Debug, thiserror::Error)]
+#[error("The profiles of {name}, a browser added by hand, cannot be read")]
+pub struct UnreadableBrowser {
+    pub browser: BrowserId,
+    pub name: String,
+    #[source]
+    pub reason: DataDirError,
+}
+
+#[derive(Debug, Default)]
+pub struct AddedSources {
+    pub sources: Vec<Source>,
+    pub unreadable: Vec<UnreadableBrowser>,
+}
+
+#[must_use]
+pub fn added_sources(added: &[AddedBrowser]) -> AddedSources {
+    let mut found = AddedSources::default();
+    for browser in added {
+        match data_dir_family(&browser.data_dir) {
+            Ok(family) => found.sources.push(Source {
+                browser: browser.name.clone(),
+                family,
+                command: browser.command(),
+                data_dir: browser.data_dir.clone(),
+            }),
+            Err(reason) => found.unreadable.push(UnreadableBrowser {
+                browser: browser.id,
+                name: browser.name.clone(),
+                reason,
+            }),
+        }
+    }
+    found
+}
