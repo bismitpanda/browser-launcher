@@ -11,13 +11,24 @@ mod windows;
 compile_error!("browser-launcher builds for Linux, macOS and Windows only");
 
 #[cfg(target_os = "linux")]
-pub use linux::{LauncherDirError, LinuxDirectories as SystemDirectories};
+pub use linux::{
+    LauncherDirError, LinuxBrowsers as SystemBrowsers, LinuxDirectories as SystemDirectories,
+};
 #[cfg(target_os = "macos")]
-pub use macos::{LauncherDirError, MacosDirectories as SystemDirectories};
+pub use macos::{
+    LauncherDirError, MacosBrowsers as SystemBrowsers, MacosDirectories as SystemDirectories,
+};
 #[cfg(target_os = "windows")]
-pub use windows::{LauncherDirError, WindowsDirectories as SystemDirectories};
+pub use windows::{
+    LauncherDirError, WindowsBrowsers as SystemBrowsers, WindowsDirectories as SystemDirectories,
+};
 
 #[must_use]
 pub fn directories() -> SystemDirectories {
     SystemDirectories::read()
+}
+
+#[must_use]
+pub fn installed_browsers() -> SystemBrowsers {
+    SystemBrowsers::read()
 }

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use crate::directory::{DirectoryError, ReadFailure, check_directory, file_read_failure};
-use crate::firefox::profile::FirefoxProfiles;
+use crate::firefox::profile::{FirefoxProfile, FirefoxProfiles};
 use crate::firefox::profile_groups::read_profile_groups;
 use crate::firefox::profiles_ini::{ProfilesIniError, parse_profiles_ini};
 
@@ -29,6 +29,11 @@ pub enum BrowserDirError {
 }
 
 pub fn read_browser_dir(browser_dir: &Path) -> Result<FirefoxProfiles, BrowserDirError> {
+    let listed = read_listed_profiles(browser_dir)?;
+    Ok(read_profile_groups(browser_dir, listed))
+}
+
+pub fn read_listed_profiles(browser_dir: &Path) -> Result<Vec<FirefoxProfile>, BrowserDirError> {
     check_directory(browser_dir)?;
 
     let path = browser_dir.join(PROFILES_INI_FILE);
@@ -46,7 +51,6 @@ pub fn read_browser_dir(browser_dir: &Path) -> Result<FirefoxProfiles, BrowserDi
             });
         }
     };
-    let listed = parse_profiles_ini(&bytes, browser_dir)
-        .map_err(|source| BrowserDirError::Refused { path, source })?;
-    Ok(read_profile_groups(browser_dir, listed))
+    parse_profiles_ini(&bytes, browser_dir)
+        .map_err(|source| BrowserDirError::Refused { path, source })
 }

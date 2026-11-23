@@ -19,10 +19,7 @@ pub fn existing_dirs<Base: Copy>(
 ) -> Vec<PathBuf> {
     locations
         .iter()
-        .filter_map(|location| {
-            let mut path = base_path(location.base)?;
-            path.extend(location.relative);
-            path.is_dir().then_some(path)
-        })
+        .filter_map(|location| location.path(&base_path))
+        .filter(|path| path.is_dir())
         .collect()
 }

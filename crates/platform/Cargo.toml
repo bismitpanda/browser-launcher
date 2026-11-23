@@ -14,6 +14,10 @@ thiserror = "2.0.21"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 known-folders = "1.4.2"
+windows-registry = "0.6.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = { version = "1.10.4", default-features = false }
 
 [dev-dependencies]
 tempfile = "3.27.0"

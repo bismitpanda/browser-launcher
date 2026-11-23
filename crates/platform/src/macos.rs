@@ -1,8 +1,12 @@
+mod browsers;
+
 use std::env;
 use std::path::{Path, PathBuf};
 
 use browser_launcher_core::locate::{Directories, LAUNCHER_DIR, existing_dirs};
 use browser_launcher_core::table::{BrowserEntry, MacosBase};
+
+pub use self::browsers::MacosBrowsers;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LauncherDirError {

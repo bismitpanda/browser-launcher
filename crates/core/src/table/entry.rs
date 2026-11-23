@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Family {
     Chromium,
@@ -31,6 +33,14 @@ pub struct Location<Base> {
     pub relative: &'static [&'static str],
 }
 
+impl<Base: Copy> Location<Base> {
+    pub fn path(&self, base_path: impl FnOnce(Base) -> Option<PathBuf>) -> Option<PathBuf> {
+        let mut path = base_path(self.base)?;
+        path.extend(self.relative);
+        Some(path)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Linux {
     pub data_dirs: &'static [Location<LinuxBase>],
@@ -49,6 +59,7 @@ pub struct Macos {
 pub struct Windows {
     pub data_dirs: &'static [Location<WindowsBase>],
     pub executables: &'static [Location<WindowsBase>],
+    pub executable_name: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

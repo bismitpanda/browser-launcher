@@ -1,9 +1,11 @@
 use std::collections::HashSet;
 use std::hash::Hash;
+use std::path::{Path, PathBuf};
 
 use browser_launcher_core::table::{
     BrowserEntry, Family, LinuxBase, Location, MacosBase, ProfileSelector, WindowsBase, browser,
-    browser_for_bundle_id, browser_for_desktop_id, browsers,
+    browser_at, browser_for_bundle_id, browser_for_desktop_id, browser_for_windows_executable_name,
+    browsers,
 };
 use proptest::prelude::*;
 
@@ -193,7 +195,7 @@ fn every_entry_is_found_by_each_of_its_desktop_ids() {
         for desktop_id in entry.linux.desktop_ids {
             assert_eq!(
                 browser_for_desktop_id(desktop_id),
-                Some(entry),
+                Some((entry, *desktop_id)),
                 "{desktop_id}"
             );
         }
@@ -204,7 +206,11 @@ fn every_entry_is_found_by_each_of_its_desktop_ids() {
 fn every_entry_is_found_by_each_of_its_bundle_ids() {
     for entry in browsers() {
         for bundle_id in entry.macos.bundle_ids {
-            assert_eq!(browser_for_bundle_id(bundle_id), Some(entry), "{bundle_id}");
+            assert_eq!(
+                browser_for_bundle_id(bundle_id),
+                Some((entry, *bundle_id)),
+                "{bundle_id}"
+            );
         }
     }
 }
@@ -337,6 +343,146 @@ proptest! {
         (entry, bundle_id) in any_bundle_id(),
         flips in proptest::collection::vec(any::<bool>(), 0..64),
     ) {
-        prop_assert_eq!(browser_for_bundle_id(&with_case_flipped(bundle_id, &flips)), Some(entry));
+        prop_assert_eq!(
+            browser_for_bundle_id(&with_case_flipped(bundle_id, &flips)),
+            Some((entry, bundle_id))
+        );
+    }
+}
+
+fn under_srv(base: MacosBase) -> Option<PathBuf> {
+    match base {
+        MacosBase::Applications => Some(PathBuf::from("/srv/Apps")),
+        MacosBase::Home | MacosBase::ApplicationSupport => None,
+    }
+}
+
+#[test]
+fn every_windows_executable_name_held_by_one_entry_finds_that_entry() {
+    for entry in browsers() {
+        let Some(name) = entry.windows.executable_name else {
+            continue;
+        };
+        let holders = browsers()
+            .iter()
+            .filter(|other| other.windows.executable_name == Some(name))
+            .count();
+        if holders == 1 {
+            assert_eq!(
+                browser_for_windows_executable_name(name),
+                Some((entry, name)),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_windows_executable_name_in_capitals_finds_its_entry() {
+    assert_eq!(
+        browser_for_windows_executable_name("FIREFOX.EXE").map(|(entry, name)| (entry.id, name)),
+        Some(("firefox", "firefox.exe"))
+    );
+}
+
+#[test]
+fn a_windows_executable_name_held_by_two_entries_finds_no_entry() {
+    assert_eq!(browser_for_windows_executable_name("chrome.exe"), None);
+}
+
+#[test]
+fn a_windows_executable_name_the_table_does_not_hold_finds_no_entry() {
+    assert_eq!(browser_for_windows_executable_name("quillmere.exe"), None);
+}
+
+#[test]
+fn an_executable_at_a_resolved_table_location_finds_that_entry() {
+    let found = browser_at(
+        Path::new("/srv/Apps/Zen.app/Contents/MacOS/zen"),
+        |entry| entry.macos.executables,
+        under_srv,
+        |left, right| left == right,
+    );
+
+    assert_eq!(
+        found.map(|(entry, location)| (entry.id, location.relative)),
+        Some(("zen", &["Zen.app", "Contents", "MacOS", "zen"][..]))
+    );
+}
+
+#[test]
+fn an_executable_in_other_capitals_finds_its_entry_under_a_case_blind_comparison() {
+    let found = browser_at(
+        Path::new("/SRV/APPS/ZEN.APP/CONTENTS/MACOS/ZEN"),
+        |entry| entry.macos.executables,
+        under_srv,
+        |left, right| left.as_os_str().eq_ignore_ascii_case(right),
+    );
+
+    assert_eq!(
+        found.map(|(entry, location)| (entry.id, location.relative)),
+        Some(("zen", &["Zen.app", "Contents", "MacOS", "zen"][..]))
+    );
+}
+
+#[test]
+fn an_executable_in_other_capitals_finds_no_entry_under_an_exact_comparison() {
+    let found = browser_at(
+        Path::new("/SRV/APPS/ZEN.APP/CONTENTS/MACOS/ZEN"),
+        |entry| entry.macos.executables,
+        under_srv,
+        |left, right| left == right,
+    );
+
+    assert_eq!(found, None);
+}
+
+#[test]
+fn an_executable_under_an_unresolved_base_finds_no_entry() {
+    let found = browser_at(
+        Path::new("/srv/Apps/Zen.app/Contents/MacOS/zen"),
+        |entry| entry.macos.executables,
+        |_| None,
+        |left, right| left == right,
+    );
+
+    assert_eq!(found, None);
+}
+
+#[test]
+fn every_macos_executable_location_finds_its_entry() {
+    for entry in browsers() {
+        for location in entry.macos.executables {
+            let base_path = |base: MacosBase| Some(PathBuf::from(format!("/srv/{base:?}")));
+            let executable = location.path(base_path).unwrap();
+
+            let found = browser_at(
+                &executable,
+                |entry| entry.macos.executables,
+                base_path,
+                |left, right| left == right,
+            );
+
+            assert_eq!(found, Some((entry, *location)), "{}", executable.display());
+        }
+    }
+}
+
+#[test]
+fn every_windows_executable_location_finds_its_entry() {
+    for entry in browsers() {
+        for location in entry.windows.executables {
+            let base_path = |base: WindowsBase| Some(PathBuf::from(format!("/srv/{base:?}")));
+            let executable = location.path(base_path).unwrap();
+
+            let found = browser_at(
+                &executable,
+                |entry| entry.windows.executables,
+                base_path,
+                |left, right| left == right,
+            );
+
+            assert_eq!(found, Some((entry, *location)), "{}", executable.display());
+        }
     }
 }

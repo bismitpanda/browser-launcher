@@ -1,9 +1,14 @@
+mod browsers;
+mod desktop_entry;
+
 use std::env;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use browser_launcher_core::locate::{Directories, LAUNCHER_DIR, existing_dirs};
 use browser_launcher_core::table::{BrowserEntry, LinuxBase};
+
+pub use self::browsers::LinuxBrowsers;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LauncherDirError {
@@ -37,6 +42,10 @@ impl LinuxDirectories {
             .or_else(|| self.home().map(|home| home.join(under_home)))
     }
 
+    fn data_home(&self) -> Option<PathBuf> {
+        self.xdg_dir(self.xdg_data_home.as_ref(), ".local/share")
+    }
+
     fn base(&self, base: LinuxBase) -> Option<PathBuf> {
         match base {
             LinuxBase::Home => self.home().map(Path::to_path_buf),
@@ -57,7 +66,7 @@ impl Directories for LinuxDirectories {
     }
 
     fn launcher_dir(&self) -> Result<PathBuf, LauncherDirError> {
-        self.xdg_dir(self.xdg_data_home.as_ref(), ".local/share")
+        self.data_home()
             .map(|data_home| data_home.join(LAUNCHER_DIR))
             .ok_or(LauncherDirError::NoDataHome)
     }
