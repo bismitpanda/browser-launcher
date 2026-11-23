@@ -1,38 +1,11 @@
-use std::path::PathBuf;
-
-use browser_launcher_core::catalog::{FirefoxPicture, Picture, Profile, ProfileId};
+use browser_launcher_core::catalog::{FirefoxPicture, Picture, Profile};
 use browser_launcher_core::chromium::{self, ArgbColor, ProfilePicture};
-use browser_launcher_core::installed::Command;
-use browser_launcher_core::table::Family;
 use gpui_kit::Rgba;
 
 use super::{Face, Mark, MarkColours, colour, face};
+use crate::fixture::profile;
 
 const PICTURE: [u8; 6] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A];
-
-fn profile(name: &str, picture: Picture) -> Profile {
-    Profile {
-        id: ProfileId {
-            data_dir: PathBuf::from("/srv/wren/.quillmere"),
-            selector: "Profile 7".into(),
-        },
-        source: 2,
-        browser: "Quillmere".to_owned(),
-        family: Family::Firefox,
-        launch: Family::Firefox.launch_arguments(),
-        command: Command {
-            program: PathBuf::from("/opt/quillmere/quillmere"),
-            leading_arguments: Vec::new(),
-        },
-        name: name.to_owned(),
-        account: Some("ossian.vale@larchmere.example".to_owned()),
-        account_name: Some("Ossian Vale".to_owned()),
-        picture,
-        last_used: None,
-        browser_order: 4,
-        is_managed: true,
-    }
-}
 
 fn themed(foreground: Option<&str>, background: Option<&str>) -> Profile {
     profile(

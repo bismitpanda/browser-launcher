@@ -2,10 +2,11 @@ use std::io;
 use std::path::PathBuf;
 
 use browser_launcher_core::launch::StartError;
+use browser_launcher_core::layout::{FolderId, LayoutError};
 use browser_launcher_core::session::SessionError;
-use browser_launcher_core::store::StoreError;
+use browser_launcher_core::store::{EditError, StoreError};
 
-use super::{explained, start_line, store_line};
+use super::{edit_line, explained, start_line, store_line};
 
 fn refused(cause: &str) -> StartError {
     StartError::Refused {
@@ -61,5 +62,17 @@ fn a_start_that_failed_names_the_profile_and_its_browser() {
         start_line("Saltmarsh Ledger", "Quillmere", &error),
         "Saltmarsh Ledger in Quillmere did not start. \
          No program file can be found at /opt/quillmere/quillmere."
+    );
+}
+
+#[test]
+fn a_refused_edit_says_the_change_was_not_kept_and_why() {
+    let error = SessionError::Edit(EditError::Layout(LayoutError::NoSuchFolder {
+        folder: FolderId(7),
+    }));
+
+    assert_eq!(
+        edit_line(&error),
+        "The change was not kept. There is no folder with the id 7."
     );
 }

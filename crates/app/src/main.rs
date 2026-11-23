@@ -1,13 +1,21 @@
+mod action;
 mod card;
 mod face;
+mod filter_row;
+#[cfg(test)]
+mod fixture;
+mod grid;
 mod notice;
+mod ordering;
 mod picker;
 mod theme;
+mod toolbar;
 
 use std::process;
 
 use browser_launcher_core::session::Session;
 use browser_launcher_platform::{directories, installed_browsers, starter};
+use gpui_kit::assets::Assets;
 use gpui_kit::{App, AppContext as _, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 
 use crate::picker::{Picker, SystemSession};
@@ -17,7 +25,7 @@ const APP_ID: &str = "browser-launcher";
 
 fn main() {
     let session = Session::start(directories(), installed_browsers(), starter());
-    gpui_kit::application().run(move |cx| {
+    gpui_kit::application().with_assets(Assets).run(move |cx| {
         gpui_kit::init(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         if let Err(error) = open(session, cx) {

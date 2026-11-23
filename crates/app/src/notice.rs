@@ -28,6 +28,11 @@ pub fn start_line(name: &str, browser: &str, error: &SessionError) -> String {
     format!("{name} in {browser} did not start. {}", explained(error))
 }
 
+#[must_use]
+pub fn edit_line(error: &SessionError) -> String {
+    format!("The change was not kept. {}", explained(error))
+}
+
 fn sentence(message: &str) -> String {
     let mut letters = message.trim_end_matches('.').chars();
     letters.next().map_or_else(String::new, |first| {
