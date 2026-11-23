@@ -1,0 +1,55 @@
+# browser-launcher
+
+A picker for browser profiles, for Linux, macOS and Windows.
+
+> **Status: scaffold.** The workspace builds and the launcher does nothing yet. Everything under "What it is built to do" is the design, and none of it is implemented.
+
+Each browser shows its own profiles in its own picker, in a fixed order, with no search and no grouping, and no picker knows about another browser's profiles. browser-launcher reads the profiles of every browser on the machine and shows them as one grid.
+
+A browser's files are only ever read. The arrangement lives in a file of the launcher's own.
+
+## What it is built to do
+
+- Find the browsers installed on the machine without being told where they are, and take any it misses as an executable and a data directory.
+- Show every profile of every browser in one grid, with the name and picture the browser itself shows.
+- Search by name or account, file profiles into folders, and pin the ones used most.
+- Start a browser in the chosen profile, or in a private window of it.
+- Act as the system's web browser: a link opened anywhere asks which profile it goes to.
+- Raise the window that is already open when it is started a second time.
+
+## Browsers
+
+| Family   | Browsers                               |
+| -------- | -------------------------------------- |
+| Chromium | Chrome, Chromium, Brave, Edge, Vivaldi |
+| Firefox  | Firefox, Zen, LibreWolf, Floorp        |
+
+A derivative outside this list is read through its family when its data directory has that family's shape.
+
+## Building and running
+
+[rustup](https://rustup.rs) is the only requirement. `rust-toolchain.toml` pins the nightly the project builds on, which rustup installs on first use.
+
+```bash
+cargo run -p browser-launcher-app                        # run it
+cargo test --workspace                                   # tests
+cargo clippy --workspace --all-targets -- -D warnings    # lints
+cargo fmt --all                                          # format
+cargo deny check                                         # licences and advisories
+```
+
+`cargo deny` is [cargo-deny](https://github.com/EmbarkStudios/cargo-deny): `cargo install --locked cargo-deny`.
+
+## Layout
+
+| Path              | Holds                                                         |
+| ----------------- | ------------------------------------------------------------- |
+| `crates/core`     | Profile models, parsers, the catalog and the launcher's files |
+| `crates/platform` | What Linux, macOS and Windows each do differently             |
+| `crates/app`      | The window, and the `browser-launcher` binary                 |
+
+`AGENTS.md` holds the rules every change follows: the invariants, the style, testing and commits.
+
+## License
+
+GPL-3.0-or-later, in `LICENSE`.
