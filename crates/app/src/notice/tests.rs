@@ -1,12 +1,15 @@
 use std::io;
 use std::path::PathBuf;
 
+use browser_launcher_core::instance::ClaimError;
 use browser_launcher_core::launch::StartError;
 use browser_launcher_core::layout::{FolderId, LayoutError};
 use browser_launcher_core::session::SessionError;
 use browser_launcher_core::store::{EditError, StoreError};
 
-use super::{chooser_line, edit_line, explained, start_line, store_line, unchangeable_line};
+use super::{
+    chooser_line, edit_line, explained, start_line, store_line, unchangeable_line, unclaimed_line,
+};
 
 fn refused(cause: &str) -> StartError {
     StartError::Refused {
@@ -98,5 +101,20 @@ fn a_file_chooser_that_did_not_open_says_so_and_why() {
     assert_eq!(
         chooser_line(&error),
         "The file chooser did not open. No portal answers."
+    );
+}
+
+#[test]
+fn a_launcher_that_cannot_claim_the_window_says_a_second_start_opens_another_and_why() {
+    let error = ClaimError::Unwritable {
+        path: PathBuf::from("/srv/wren/.local/share/browser-launcher/instance.port"),
+        source: io::Error::other("read-only file system"),
+    };
+
+    assert_eq!(
+        unclaimed_line(&error),
+        "Starting the launcher again opens a second window instead of bringing back this one. \
+         /srv/wren/.local/share/browser-launcher/instance.port cannot be written to tell a second \
+         start where to reach this one. Read-only file system."
     );
 }

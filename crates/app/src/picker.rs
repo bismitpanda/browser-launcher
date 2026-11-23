@@ -1,15 +1,18 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::error::Error;
+use std::mem;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use browser_launcher_core::catalog::{Order, Profile, ProfileId};
+use browser_launcher_core::instance::ClaimError;
 use browser_launcher_core::launch::LaunchRequest;
 use browser_launcher_core::layout::{Edit, FolderId, Layout};
 use browser_launcher_core::session::{Filter, Session, Shown, View, view};
 use browser_launcher_core::settings::{BrowserId, SettingsEdit, Theme};
+use browser_launcher_core::window::{Activations, Frame, SETTLING, Settle, settle};
 use browser_launcher_platform::{SystemBrowsers, SystemDirectories, SystemStarter};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::dialog::Dialog;
@@ -20,7 +23,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, ClickEvent, Context, Div, Entity, Hsla, Image, ImageFormat,
     InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Point, Render,
-    ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
 };
 
 use crate::action::{CardAction, Choice, menu};
@@ -31,7 +34,8 @@ use crate::filter_row::{entries, surviving};
 use crate::folders::folder_refusal;
 use crate::folders_view::{FolderForm, folders_dialog};
 use crate::grid::first;
-use crate::notice::{chooser_line, edit_line, explained, start_line, store_line};
+use crate::notice::{chooser_line, edit_line, explained, start_line, store_line, unclaimed_line};
+use crate::placement::{frame, framing};
 use crate::preferences::{browser_refusal, browser_to_add};
 use crate::settings_view::{Facts, Group, PathField, SettingsForm, settings_dialog};
 use crate::theme;
@@ -54,7 +58,12 @@ pub struct Picker {
     drawn: Option<Criteria>,
     folders: FolderForm,
     settings: SettingsForm,
-    _subscriptions: [Subscription; 4],
+    unclaimed: Option<ClaimError>,
+    seen: Frame,
+    pending: Option<SettingsEdit>,
+    settling: Option<Task<()>>,
+    activations: Activations,
+    _subscriptions: [Subscription; 7],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,7 +80,12 @@ struct Chosen {
 }
 
 impl Picker {
-    pub fn new(session: SystemSession, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        session: SystemSession,
+        unclaimed: Option<ClaimError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         theme::apply(session.settings().theme, window, cx);
         let appearance = cx.observe_window_appearance(window, |picker, window, cx| {
             let chosen = picker.session.settings().theme;
@@ -106,6 +120,15 @@ impl Picker {
                     picker.save_rename(window, cx);
                 }
             });
+        let moved = cx.observe_window_bounds(window, |picker, window, cx| picker.moved(window, cx));
+        let activated = cx.observe_window_activation(window, |picker, window, cx| {
+            if picker.activations.refreshes(window.is_window_active()) {
+                picker.refresh(cx);
+            }
+        });
+        let closed = cx.on_release(|picker, _| {
+            picker.record_pending();
+        });
         Self {
             session,
             images: HashMap::new(),
@@ -117,7 +140,14 @@ impl Picker {
             drawn: None,
             folders,
             settings: SettingsForm::new(window, cx),
-            _subscriptions: [appearance, searching, adding, renaming],
+            unclaimed,
+            seen: frame(window),
+            pending: None,
+            settling: None,
+            activations: Activations::opened(window.is_window_active()),
+            _subscriptions: [
+                appearance, searching, adding, renaming, moved, activated, closed,
+            ],
         }
     }
 
@@ -172,6 +202,43 @@ impl Picker {
             self.images.clear();
             cx.notify();
         }
+    }
+
+    fn moved(&mut self, window: &Window, cx: &Context<Self>) {
+        let now = frame(window);
+        match settle(mem::replace(&mut self.seen, now), now, framing(window)) {
+            Settle::Keep => {}
+            Settle::Drop => {
+                self.pending = None;
+                self.settling = None;
+            }
+            Settle::Wait(edit) => {
+                self.pending = Some(edit);
+                let settled = cx.background_executor().timer(SETTLING);
+                self.settling = Some(cx.spawn(async move |picker, cx| {
+                    settled.await;
+                    picker
+                        .update(cx, |picker, cx| {
+                            if let Some(line) = picker.record_pending() {
+                                picker.message = Some(line);
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                }));
+            }
+        }
+    }
+
+    fn record_pending(&mut self) -> Option<String> {
+        let edit = self.pending.take()?;
+        if self.session.store_failure().is_some() {
+            return None;
+        }
+        self.session
+            .edit_settings(&edit)
+            .err()
+            .map(|error| edit_line(&error))
     }
 
     fn select(&mut self, filter: Filter, cx: &mut Context<Self>) {
@@ -461,6 +528,7 @@ impl Render for Picker {
             filter,
             scroll,
             drawn,
+            unclaimed,
             ..
         } = self;
         let layout = session.layout();
@@ -501,6 +569,7 @@ impl Render for Picker {
             .map(|failure| store_line(failure))
             .into_iter()
             .chain(session.failures().iter().map(|failure| explained(failure)))
+            .chain(unclaimed.as_ref().map(unclaimed_line))
             .map(|line| text_line(line, danger));
 
         v_flex()

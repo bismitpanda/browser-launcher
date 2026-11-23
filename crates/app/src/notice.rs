@@ -4,6 +4,7 @@ mod tests;
 use std::error::Error;
 use std::iter;
 
+use browser_launcher_core::instance::ClaimError;
 use browser_launcher_core::session::SessionError;
 use browser_launcher_core::store::StoreError;
 
@@ -27,6 +28,14 @@ pub fn store_line(error: &StoreError) -> String {
 pub fn unchangeable_line(error: &StoreError) -> String {
     format!(
         "{} Nothing can be changed until this is fixed.",
+        explained(error)
+    )
+}
+
+#[must_use]
+pub fn unclaimed_line(error: &ClaimError) -> String {
+    format!(
+        "Starting the launcher again opens a second window instead of bringing back this one. {}",
         explained(error)
     )
 }

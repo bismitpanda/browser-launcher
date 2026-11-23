@@ -41,6 +41,14 @@ impl Size {
     pub const fn height(self) -> i32 {
         self.height
     }
+
+    #[must_use]
+    pub fn within(self, bound: Self) -> Self {
+        Self {
+            width: self.width.min(bound.width),
+            height: self.height.min(bound.height),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
