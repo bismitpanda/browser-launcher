@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use browser_launcher_core::identity::PRODUCT;
 use browser_launcher_core::settings::{AddedBrowser, Settings};
 use browser_launcher_core::store::StoreError;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -151,7 +152,7 @@ pub fn settings_dialog(
                 v_flex()
                     .gap_1()
                     .text_sm()
-                    .child(format!("{} {}", crate::TITLE, env!("CARGO_PKG_VERSION")))
+                    .child(format!("{PRODUCT} {}", env!("CARGO_PKG_VERSION")))
                     .child(format!(
                         "Free software under the {} licence.",
                         env!("CARGO_PKG_LICENSE")

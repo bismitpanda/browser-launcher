@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use browser_launcher_core::identity::BUNDLE_ID;
 use browser_launcher_core::installed::{
     Command, Identifier, Installation, InstalledBrowsers, Match, Registration, installations,
 };
@@ -63,6 +64,9 @@ impl MacosBrowsers {
         info_path.extend(INFO_PLIST);
         let info = Value::from_file(info_path).ok()?;
         let info = info.as_dictionary()?;
+        if text(info, "CFBundleIdentifier").is_some_and(|id| id.eq_ignore_ascii_case(BUNDLE_ID)) {
+            return None;
+        }
         if !url_schemes(info)
             .iter()
             .any(|scheme| scheme.eq_ignore_ascii_case(HTTP_SCHEME))
@@ -576,6 +580,50 @@ mod tests {
             vec![Listing::Unlisted {
                 family: Family::Firefox,
                 data_dir,
+            }]
+        );
+    }
+
+    #[test]
+    fn the_launchers_own_bundle_is_left_out_and_the_other_browsers_are_listed() {
+        let root = TempDir::new().unwrap();
+        bundle(
+            &root
+                .path()
+                .join("Applications")
+                .join("Browser Launcher.app"),
+            &info(
+                "Browser Launcher",
+                "com.panda.browserlauncher",
+                "browser-launcher",
+            ),
+            "browser-launcher",
+        );
+        let executable = bundle(
+            &root.path().join("Applications").join("Thornbury.app"),
+            &info("Thornbury", "org.thornbury.Thornbury", "thornbury"),
+            "thornbury",
+        );
+        let support = root
+            .path()
+            .join("home")
+            .join("Library")
+            .join("Application Support");
+        chromium_dir(&support.join("Browser Launcher"));
+        let data_dir = support.join("Thornbury");
+        chromium_dir(&data_dir);
+
+        let found = on(root.path()).list();
+
+        assert_eq!(
+            found,
+            vec![Installation {
+                name: "Thornbury".to_owned(),
+                command: program_only(executable),
+                listing: Listing::Unlisted {
+                    family: Family::Chromium,
+                    data_dir,
+                },
             }]
         );
     }

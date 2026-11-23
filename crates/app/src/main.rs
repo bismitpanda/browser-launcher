@@ -1,3 +1,8 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 mod action;
 mod card;
 mod empty;
@@ -8,6 +13,7 @@ mod fixture;
 mod folders;
 mod folders_view;
 mod grid;
+mod icon;
 mod link;
 mod notice;
 mod ordering;
@@ -22,6 +28,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::{future, process};
 
+use browser_launcher_core::identity::{APP_ID, PRODUCT};
 use browser_launcher_core::instance::{Claim, ClaimError, Holder, Request, Requests, claim};
 use browser_launcher_core::session::Session;
 use browser_launcher_platform::{directories, installed_browsers, starter};
@@ -32,11 +39,8 @@ use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, TitlebarOptions, W
 use crate::link::{Arguments, Arrival, arrival, handed_over};
 use crate::picker::{Picker, SystemSession, release};
 
-const TITLE: &str = "Browser Launcher";
-const APP_ID: &str = "browser-launcher";
-
 fn main() {
-    let arrival = arrival(Arguments::parse().link.as_deref());
+    let arrival = arrival(&Arguments::parse().links);
     let directories = directories();
     let requests = Arc::new(Requests::default());
     let pushing = Arc::clone(&requests);
@@ -96,10 +100,11 @@ fn open(
         display_id,
         window_min_size: Some(placement::MIN_SIZE),
         titlebar: Some(TitlebarOptions {
-            title: Some(TITLE.into()),
+            title: Some(PRODUCT.into()),
             ..TitlebarOptions::default()
         }),
         app_id: Some(APP_ID.to_owned()),
+        icon: icon::window_icon().ok().map(Arc::new),
         ..WindowOptions::default()
     };
     gpui_kit::open_window(options, cx, |window, cx| {

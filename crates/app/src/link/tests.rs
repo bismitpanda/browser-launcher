@@ -18,13 +18,17 @@ fn opening(text: &str) -> LaunchRequest {
     }
 }
 
+fn one(text: &str) -> Vec<String> {
+    vec![text.to_owned()]
+}
+
 #[test]
 fn the_command_line_takes_no_argument() {
     assert_eq!(
         Arguments::try_parse_from(["browser-launcher"])
             .unwrap()
-            .link,
-        None
+            .links,
+        Vec::<String>::new()
     );
 }
 
@@ -33,33 +37,114 @@ fn the_command_line_takes_one_link() {
     assert_eq!(
         Arguments::try_parse_from(["browser-launcher", "https://larchmere.example/tide"])
             .unwrap()
-            .link
-            .as_deref(),
-        Some("https://larchmere.example/tide")
+            .links,
+        ["https://larchmere.example/tide"]
     );
 }
 
 #[test]
-fn the_command_line_refuses_a_second_link() {
-    assert!(
+fn the_command_line_takes_every_argument_a_split_link_became() {
+    assert_eq!(
         Arguments::try_parse_from([
             "browser-launcher",
-            "https://larchmere.example/tide",
+            "https://larchmere.example/tide\"",
             "https://larchmere.example/ledger",
         ])
-        .is_err()
+        .unwrap()
+        .links,
+        [
+            "https://larchmere.example/tide\"",
+            "https://larchmere.example/ledger"
+        ]
+    );
+}
+
+#[test]
+fn the_command_line_still_answers_help_and_version() {
+    for flag in ["--help", "--version"] {
+        let answered = Arguments::try_parse_from(["browser-launcher", flag]).unwrap_err();
+        assert!(
+            matches!(
+                answered.kind(),
+                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+            ),
+            "{flag}: {answered}"
+        );
+    }
+}
+
+fn parsed(arguments: &[&str]) -> Vec<String> {
+    Arguments::try_parse_from(std::iter::once(&"browser-launcher").chain(arguments))
+        .unwrap()
+        .links
+}
+
+#[test]
+fn a_hyphen_led_piece_after_a_link_is_taken_as_a_value() {
+    assert_eq!(
+        parsed(&["https://larchmere.example/", "--foo", ""]),
+        ["https://larchmere.example/", "--foo", ""]
+    );
+}
+
+#[test]
+fn a_version_flag_after_a_link_is_taken_as_a_value() {
+    assert_eq!(
+        parsed(&["https://larchmere.example/", "--version"]),
+        ["https://larchmere.example/", "--version"]
+    );
+}
+
+#[test]
+fn a_hyphen_led_piece_after_a_link_becomes_the_line_saying_the_link_was_not_opened() {
+    assert_eq!(
+        arrival(&parsed(&["https://larchmere.example/", "--foo", ""])),
+        Arrival::Refused(handed_refusal_line(Refusal::NotALink).to_owned())
+    );
+}
+
+#[test]
+fn a_version_flag_after_a_link_becomes_the_line_saying_the_link_was_not_opened() {
+    assert_eq!(
+        arrival(&parsed(&["https://larchmere.example/", "--version"])),
+        Arrival::Refused(handed_refusal_line(Refusal::NotALink).to_owned())
     );
 }
 
 #[test]
 fn no_argument_leaves_the_launcher_without_a_link() {
-    assert_eq!(arrival(None), Arrival::Nothing);
+    assert_eq!(arrival(&[]), Arrival::Nothing);
+}
+
+#[test]
+fn several_arguments_become_the_line_saying_the_link_was_not_opened() {
+    assert_eq!(
+        arrival(&[
+            "https://larchmere.example/tide\"".to_owned(),
+            "https://larchmere.example/ledger".to_owned(),
+        ]),
+        Arrival::Refused(
+            "A link given to the launcher was not opened, because it is not a web \
+             address. A link that opens starts with http:// or https://."
+                .to_owned()
+        )
+    );
+}
+
+#[test]
+fn several_arguments_tell_the_running_launcher_the_link_was_no_link() {
+    let several = arrival(&[
+        "https://larchmere.example/tide".to_owned(),
+        "https://larchmere.example/ledger".to_owned(),
+    ]);
+
+    assert_eq!(handed_over(&several), Request::Refused(Refusal::NotALink));
 }
 
 #[test]
 fn a_web_link_argument_becomes_the_pending_link() {
     assert_eq!(
-        arrival(Some("https://larchmere.example/ledger?week=7")),
+        arrival(&one("https://larchmere.example/ledger?week=7")),
         Arrival::Pending(link("https://larchmere.example/ledger?week=7"))
     );
 }
@@ -67,7 +152,7 @@ fn a_web_link_argument_becomes_the_pending_link() {
 #[test]
 fn a_file_link_argument_becomes_a_line_saying_it_was_not_opened_and_why() {
     assert_eq!(
-        arrival(Some("file:///srv/wren/ledger.txt")),
+        arrival(&one("file:///srv/wren/ledger.txt")),
         Arrival::Refused(
             "The link was not opened. \"file:///srv/wren/ledger.txt\" is a file address, \
              not a web address. A link that opens starts with http:// or https://."
@@ -79,7 +164,7 @@ fn a_file_link_argument_becomes_a_line_saying_it_was_not_opened_and_why() {
 #[test]
 fn an_argument_that_is_no_address_becomes_a_line_saying_it_was_not_opened_and_why() {
     assert_eq!(
-        arrival(Some("the kettle")),
+        arrival(&one("the kettle")),
         Arrival::Refused(
             "The link was not opened. \"the kettle\" is not a web address. \
              A link that opens starts with http:// or https://."
@@ -91,7 +176,7 @@ fn an_argument_that_is_no_address_becomes_a_line_saying_it_was_not_opened_and_wh
 #[test]
 fn a_long_refused_argument_is_named_shortened_in_its_line() {
     assert_eq!(
-        arrival(Some(&"tidewater ".repeat(10_000))),
+        arrival(&one(&"tidewater ".repeat(10_000))),
         Arrival::Refused(
             "The link was not opened. \"tidewater tidewater tidewater tidewater tidewater \
              tidewa…er tidewater tidewater \" is not a web address. \

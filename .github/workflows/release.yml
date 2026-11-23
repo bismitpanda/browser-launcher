@@ -1,0 +1,134 @@
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  NSIS_URL: https://downloads.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11.zip
+  NSIS_SHA256: c7d27f780ddb6cffb4730138cd1591e841f4b7edb155856901cdf5f214394fa1
+  APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+  APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+  APPIMAGE_RUNTIME_URL: https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+  APPIMAGE_RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+
+jobs:
+  package:
+    name: Package · ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            formats: deb,rpm,pacman,appimage
+          - name: macOS Apple Silicon
+            os: macos-latest
+            target: aarch64-apple-darwin
+            formats: dmg
+          - name: macOS Intel
+            os: macos-26-intel
+            target: x86_64-apple-darwin
+            formats: dmg
+          - name: Windows x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            formats: nsis
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Check that the tag names the workspace's version
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "The tag $GITHUB_REF_NAME does not name the workspace's version, $version" >&2
+            exit 1
+          fi
+      - name: Install the system libraries of the window and the packaging tools
+        if: ${{ runner.os == 'Linux' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends gcc g++ clang libfontconfig-dev libwayland-dev libwebkit2gtk-4.1-dev libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libasound2-dev vulkan-validationlayers libvulkan1 binutils rpm makepkg pacman-package-manager libarchive-tools fakeroot patchelf
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: nightly-2026-10-29
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: release-${{ matrix.os }}
+          cache-on-failure: true
+      - name: Install NSIS
+        if: ${{ runner.os == 'Windows' }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/nsis.zip" "$NSIS_URL"
+          echo "$NSIS_SHA256  $RUNNER_TEMP/nsis.zip" | sha256sum --check
+          7z x -y -o"$RUNNER_TEMP" "$RUNNER_TEMP/nsis.zip" > /dev/null
+          cygpath -w "$RUNNER_TEMP/nsis-3.11" >> "$GITHUB_PATH"
+      - name: Download the AppImage tools
+        if: ${{ runner.os == 'Linux' }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" "$APPIMAGETOOL_URL"
+          curl -fsSL -o "$RUNNER_TEMP/appimage-runtime" "$APPIMAGE_RUNTIME_URL"
+          echo "$APPIMAGETOOL_SHA256  $RUNNER_TEMP/appimagetool" | sha256sum --check
+          echo "$APPIMAGE_RUNTIME_SHA256  $RUNNER_TEMP/appimage-runtime" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/appimagetool"
+      - name: Build the release program
+        run: cargo build --release --locked -p browser-launcher-app
+      - name: Build the installers
+        run: |
+          program=target/release/browser-launcher
+          tools=()
+          if [ "$RUNNER_OS" = Windows ]; then
+            program="$program.exe"
+          fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            tools=(--appimagetool "$RUNNER_TEMP/appimagetool" --appimage-runtime "$RUNNER_TEMP/appimage-runtime")
+          fi
+          cargo run --locked -p browser-launcher-packager -- \
+            --program "$program" --target-triple "${{ matrix.target }}" --root . --out dist \
+            --formats "${{ matrix.formats }}" "${tools[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: browser-launcher-${{ matrix.target }}
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.pkg.tar.zst
+            dist/*.AppImage
+            dist/*.dmg
+            dist/*-setup.exe
+          if-no-files-found: error
+
+  draft:
+    name: Draft release
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    needs: [package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: ${{ runner.temp }}/artifacts
+          merge-multiple: true
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/artifacts"
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --repo "$GITHUB_REPOSITORY" --title "Browser Launcher ${GITHUB_REF_NAME#v}" --generate-notes \
+            ./*.deb ./*.rpm ./*.pkg.tar.zst ./*.AppImage ./*.dmg ./*-setup.exe

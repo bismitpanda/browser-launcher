@@ -35,11 +35,11 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - name: Install the system libraries of the window
+      - name: Install the system libraries of the window and the packaging tools
         if: ${{ runner.os == 'Linux' }}
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends gcc g++ clang libfontconfig-dev libwayland-dev libwebkit2gtk-4.1-dev libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libasound2-dev vulkan-validationlayers libvulkan1
+          sudo apt-get install --yes --no-install-recommends gcc g++ clang libfontconfig-dev libwayland-dev libwebkit2gtk-4.1-dev libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libasound2-dev vulkan-validationlayers libvulkan1 rpm makepkg pacman-package-manager libarchive-tools fakeroot
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: nightly-2026-10-29
@@ -61,6 +61,9 @@ jobs:
       - name: Test
         if: ${{ !cancelled() }}
         run: cargo test --workspace --no-fail-fast
+      - name: Test the rpm and pacman packages
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: cargo test -p browser-launcher-packager --no-fail-fast -- --ignored
       - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         with:

@@ -751,7 +751,9 @@ dependencies = [
  "browser-launcher-core",
  "browser-launcher-platform",
  "clap",
+ "embed-resource",
  "gpui-kit",
+ "image",
 ]
 
 [[package]]
@@ -767,6 +769,18 @@ dependencies = [
  "thiserror 2.0.21",
  "unicode-segmentation",
  "url",
+]
+
+[[package]]
+name = "browser-launcher-packager"
+version = "0.1.0"
+dependencies = [
+ "browser-launcher-core",
+ "clap",
+ "plist",
+ "proptest",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

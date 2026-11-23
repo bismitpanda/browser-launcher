@@ -4,6 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
+use browser_launcher_core::identity::APP_ID;
 use browser_launcher_core::installed::{
     Command, Identifier, Installation, InstalledBrowsers, Match, Registration, installations,
 };
@@ -64,7 +65,9 @@ impl LinuxBrowsers {
 
     fn registration(&self, file: &Path) -> Option<Registration> {
         let file_name = file.file_name()?.to_str()?;
-        let desktop_id = file_name.strip_suffix(DESKTOP_SUFFIX)?;
+        let desktop_id = file_name
+            .strip_suffix(DESKTOP_SUFFIX)
+            .filter(|desktop_id| *desktop_id != APP_ID)?;
         let handler = http_handler(&fs::read_to_string(file).ok()?)?;
         let command = Command {
             program: self.resolve(&handler.program)?,
@@ -750,6 +753,40 @@ mod tests {
                 family: Family::Chromium,
                 data_dir: config_dir,
             }]
+        );
+    }
+
+    #[test]
+    fn the_launchers_own_entry_is_left_out_and_the_other_browsers_are_listed() {
+        let root = TempDir::new().unwrap();
+        let launcher = program(&root.path().join("usr/bin/browser-launcher"));
+        let executable = program(&root.path().join("opt/thornbury/thornbury"));
+        with_entry(
+            root.path(),
+            "applications/browser-launcher.desktop",
+            &http_entry("Browser Launcher", &format!("{} %u", launcher.display())),
+        );
+        with_entry(
+            root.path(),
+            "applications/thornbury.desktop",
+            &http_entry("Thornbury", &executable.display().to_string()),
+        );
+        chromium_dir(&root.path().join("home/.config/browser-launcher"));
+        let data_dir = root.path().join("home/.config/thornbury");
+        chromium_dir(&data_dir);
+
+        let found = on(root.path(), &["applications"], &[]).list();
+
+        assert_eq!(
+            found,
+            vec![installation(
+                "Thornbury",
+                executable,
+                Listing::Unlisted {
+                    family: Family::Chromium,
+                    data_dir,
+                }
+            )]
         );
     }
 

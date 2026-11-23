@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use browser_launcher_core::identity::WINDOWS_CLIENT;
 use browser_launcher_core::installed::{
     Command, Identifier, Installation, InstalledBrowsers, Match, Registration, installations,
 };
@@ -18,6 +19,7 @@ const COMMAND_LINE_SPACE: [char; 2] = [' ', '\t'];
 
 #[derive(Debug)]
 struct StartMenuClient {
+    key: String,
     name: Option<String>,
     command: Option<String>,
 }
@@ -40,6 +42,9 @@ impl WindowsBrowsers {
     }
 
     fn registration(&self, client: &StartMenuClient) -> Option<Registration> {
+        if client.key.eq_ignore_ascii_case(WINDOWS_CLIENT) {
+            return None;
+        }
         let name = client
             .name
             .as_deref()
@@ -104,8 +109,9 @@ fn start_menu_clients(root: &Key) -> Vec<StartMenuClient> {
     let Ok(keys) = clients.keys() else {
         return Vec::new();
     };
-    keys.filter_map(|key| clients.open(key).ok())
-        .map(|client| StartMenuClient {
+    keys.filter_map(|key| Some((clients.open(&key).ok()?, key)))
+        .map(|(client, key)| StartMenuClient {
+            key,
             name: client.get_string(DEFAULT_VALUE).ok(),
             command: client
                 .open(OPEN_COMMAND)
@@ -166,6 +172,7 @@ mod tests {
 
     fn client(name: &str, executable: &Path) -> StartMenuClient {
         StartMenuClient {
+            key: name.to_owned(),
             name: Some(name.to_owned()),
             command: Some(format!("\"{}\" -- \"%1\"", executable.display())),
         }
@@ -341,6 +348,40 @@ mod tests {
     }
 
     #[test]
+    fn the_launchers_own_client_is_left_out_and_the_other_browsers_are_listed() {
+        let root = TempDir::new().unwrap();
+        let launcher = program(
+            root.path(),
+            &["Apps", "Browser Launcher", "browser-launcher.exe"],
+        );
+        let executable = program(root.path(), &["Apps", "Thornbury", "thornbury.exe"]);
+        chromium_dir(&under(
+            root.path(),
+            &["Local", "Browser Launcher", "User Data"],
+        ));
+        let data_dir = under(root.path(), &["Local", "Thornbury", "User Data"]);
+        chromium_dir(&data_dir);
+        let own = StartMenuClient {
+            key: "BrowserLauncher".to_owned(),
+            ..client("Browser Launcher", &launcher)
+        };
+
+        let found = on(root.path(), vec![own, client("Thornbury", &executable)]).list();
+
+        assert_eq!(
+            found,
+            vec![Installation {
+                name: "Thornbury".to_owned(),
+                command: program_only(executable),
+                listing: Listing::Unlisted {
+                    family: Family::Chromium,
+                    data_dir,
+                },
+            }]
+        );
+    }
+
+    #[test]
     fn an_unlisted_client_with_no_folder_of_either_shape_is_left_out() {
         let root = TempDir::new().unwrap();
         let executable = program(root.path(), &["Apps", "Thornbury", "thornbury.exe"]);
@@ -368,6 +409,7 @@ mod tests {
             ],
         );
         let without_command = StartMenuClient {
+            key: "Bracken".to_owned(),
             name: Some("Bracken".to_owned()),
             command: None,
         };

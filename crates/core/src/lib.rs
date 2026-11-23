@@ -4,6 +4,7 @@ mod directory;
 pub mod firefox;
 #[cfg(test)]
 mod fixture;
+pub mod identity;
 pub mod installed;
 pub mod instance;
 pub mod launch;
