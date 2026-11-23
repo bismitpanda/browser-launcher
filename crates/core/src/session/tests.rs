@@ -4,13 +4,14 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
 
 use tempfile::TempDir;
 
-use crate::catalog::{CatalogError, Order, Profile, ProfileId};
+use crate::catalog::{CatalogError, Profile, ProfileId};
 use crate::chromium::UserDataError;
 use crate::fixture::{
-    Folders, add, chromium_dir, executable, firefox_dir, launcher_at, write_local_state,
+    Folders, add, at, chromium_dir, executable, firefox_dir, host, launcher_at, write_local_state,
 };
 use crate::icon::{Icon, IconKind};
 use crate::installed::{
@@ -18,7 +19,7 @@ use crate::installed::{
     installations,
 };
 use crate::launch::{LaunchRequest, Link, StartError, Starter};
-use crate::layout::{Edit, FolderId, LayoutError};
+use crate::layout::{Edit, Folder, FolderIcon, FolderId, Layout, LayoutError, Site, Use};
 use crate::session::{Browser, RefreshFailure, Session, SessionError, Shown};
 use crate::settings::{BrowserId, SettingsEdit, SettingsError, Theme};
 use crate::store::{EditError, Store, StoreError};
@@ -180,12 +181,45 @@ fn named(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
+fn create(name: &str) -> Edit {
+    Edit::CreateFolder {
+        name: name.to_owned(),
+        icon: FolderIcon::Briefcase,
+    }
+}
+
+fn opening(link: &str) -> LaunchRequest {
+    LaunchRequest {
+        private_window: false,
+        link: Some(link.parse::<Link>().unwrap()),
+    }
+}
+
+fn kestrel_site(desk: &Desk, name: &str) -> Site {
+    Site {
+        host: host(name),
+        profile: kestrel(desk, "Profile 4"),
+    }
+}
+
+fn recorded(layout: &Layout) -> (BTreeMap<ProfileId, Use>, Vec<Site>, Vec<Site>) {
+    (
+        layout.uses.clone(),
+        layout.rules.clone(),
+        layout.last_opened.clone(),
+    )
+}
+
+fn nothing_recorded() -> (BTreeMap<ProfileId, Use>, Vec<Site>, Vec<Site>) {
+    (BTreeMap::new(), Vec::new(), Vec::new())
+}
+
 fn pin_and_file<I: InstalledBrowsers, S: Starter>(
     session: &mut Session<Folders, I, S>,
     profile: &ProfileId,
 ) {
     for edit in [
-        Edit::CreateFolder("Tidewater".to_owned()),
+        create("Tidewater"),
         Edit::File {
             profile: profile.clone(),
             folder: FolderId(1),
@@ -238,18 +272,21 @@ fn starting_opens_the_database_with_the_layout_it_holds() {
     {
         let mut store = desk.reopened();
         store
-            .edit_layout(
-                &Edit::ChooseOrder(Order::Recent),
-                &BTreeSet::new(),
-                &BTreeSet::new(),
-            )
+            .edit_layout(&create("Harbour"), &BTreeSet::new(), &BTreeSet::new())
             .unwrap();
     }
     let (listed, recording) = (installed(), Recording::default());
 
     let session = start(&desk, &listed, &recording);
 
-    assert_eq!(session.layout().order, Order::Recent);
+    assert_eq!(
+        session.layout().folders,
+        [Folder {
+            id: FolderId(1),
+            name: "Harbour".to_owned(),
+            icon: FolderIcon::Briefcase,
+        }]
+    );
 }
 
 #[test]
@@ -645,9 +682,7 @@ fn a_folder_that_could_not_be_read_keeps_its_pins_and_filed_profiles_through_an_
     fs::write(desk.kestrel.join("Local State"), "{ damaged").unwrap();
     session.refresh();
 
-    session
-        .edit_layout(&Edit::ChooseOrder(Order::Name))
-        .unwrap();
+    session.edit_layout(&create("Kiln")).unwrap();
     drop(session);
 
     assert_eq!(
@@ -690,9 +725,7 @@ fn a_browser_added_by_hand_that_could_not_be_read_keeps_its_pins_through_an_edit
     fs::remove_file(added_dir.join("Local State")).unwrap();
     session.refresh();
 
-    session
-        .edit_layout(&Edit::ChooseOrder(Order::Name))
-        .unwrap();
+    session.edit_layout(&create("Kiln")).unwrap();
     drop(session);
 
     assert_eq!(kept(&desk.reopened()), pinned_and_filed(&added));
@@ -716,9 +749,7 @@ fn a_browser_the_table_does_not_list_whose_profile_file_is_damaged_keeps_its_pin
     fs::write(osprey.join("Local State"), "{ damaged").unwrap();
     session.refresh();
 
-    session
-        .edit_layout(&Edit::ChooseOrder(Order::Name))
-        .unwrap();
+    session.edit_layout(&create("Kiln")).unwrap();
     drop(session);
 
     assert_eq!(kept(&desk.reopened()), pinned_and_filed(&profile));
@@ -732,9 +763,7 @@ fn a_profile_gone_from_a_folder_that_was_read_loses_its_pin_through_an_edit_and_
     write_local_state(&desk.kestrel, &[("Profile 9", "Saltmarsh")]);
     session.refresh();
 
-    session
-        .edit_layout(&Edit::ChooseOrder(Order::Name))
-        .unwrap();
+    session.edit_layout(&create("Kiln")).unwrap();
     drop(session);
 
     assert_eq!(kept(&desk.reopened()), (Vec::new(), BTreeMap::new()));
@@ -903,12 +932,30 @@ fn a_database_that_failed_to_open_refuses_every_edit_with_its_failure() {
     let failure = Arc::clone(session.store_failure().unwrap());
     let refused_with_the_failure = |refused: &Result<(), SessionError>| matches!(refused, Err(SessionError::Edit(EditError::Unavailable(kept))) if Arc::ptr_eq(kept, &failure));
 
+    let undo = Layout {
+        folders: vec![Folder {
+            id: FolderId(1),
+            name: "Harbour".to_owned(),
+            icon: FolderIcon::Star,
+        }],
+        ..Layout::default()
+    }
+    .deleting(FolderId(1))
+    .unwrap()
+    .1;
     let layout_edits = [
-        Edit::CreateFolder("Tidewater".to_owned()),
+        create("Tidewater"),
         Edit::Pin(kestrel(&desk, "Profile 4")),
-        Edit::ChooseOrder(Order::Name),
+        Edit::SetFolderIcon {
+            folder: FolderId(1),
+            icon: FolderIcon::Music,
+        },
+        Edit::RestoreFolder(undo),
+        Edit::SetRule(kestrel_site(&desk, "mail.larchmere.example")),
+        Edit::RemoveRule(host("mail.larchmere.example")),
     ]
     .map(|edit| session.edit_layout(&edit));
+    let deleted = session.delete_folder(FolderId(1)).map(drop);
     let settings_edits = [
         SettingsEdit::ChooseTheme(Theme::Dark),
         add(&desk.heronwick, &desk.added_dir()),
@@ -919,7 +966,7 @@ fn a_database_that_failed_to_open_refuses_every_edit_with_its_failure() {
         matches!(&*failure, StoreError::LauncherDirUncreatable { path, .. } if *path == desk.launcher_dir()),
         "{failure:?}"
     );
-    for refused in layout_edits.iter().chain(&settings_edits) {
+    for refused in layout_edits.iter().chain(&settings_edits).chain([&deleted]) {
         assert!(refused_with_the_failure(refused), "{refused:?}");
     }
 }
@@ -938,30 +985,43 @@ fn a_database_that_failed_to_open_leaves_the_catalog_readable() {
 }
 
 #[test]
-fn a_database_that_failed_to_open_leaves_the_catalog_launchable() {
+fn a_database_that_failed_to_open_leaves_the_catalog_launchable_and_records_nothing() {
     let (desk, listed, recording) = (desk(), installed(), Recording::default());
     block_launcher_dir(&desk);
-    let session = start(&desk, &listed, &recording);
+    let mut session = start(&desk, &listed, &recording);
 
-    session
-        .launch(&kestrel(&desk, "Profile 4"), &LaunchRequest::default())
+    let launched = session
+        .launch(
+            &kestrel(&desk, "Profile 4"),
+            &opening("https://mail.larchmere.example/inbox"),
+            at(1_700_000_000, 0),
+            true,
+        )
         .unwrap();
 
+    assert!(launched.unrecorded.is_none(), "{launched:?}");
     assert_eq!(recording.0.borrow().len(), 1);
+    assert_eq!(recorded(session.layout()), nothing_recorded());
 }
 
 #[test]
 fn a_launch_starts_the_profiles_program_with_its_argument_list() {
     let (desk, listed, recording) = (desk(), installed(), Recording::default());
-    let session = start(&desk, &listed, &recording);
+    let mut session = start(&desk, &listed, &recording);
     let request = LaunchRequest {
         private_window: true,
         link: Some("https://birchgate.example/ledger".parse::<Link>().unwrap()),
     };
 
-    session
-        .launch(&kestrel(&desk, "Profile 4"), &request)
+    let launched = session
+        .launch(
+            &kestrel(&desk, "Profile 4"),
+            &request,
+            at(1_700_000_000, 0),
+            false,
+        )
         .unwrap();
+    assert!(launched.unrecorded.is_none(), "{launched:?}");
 
     assert_eq!(
         recording.0.into_inner(),
@@ -982,9 +1042,14 @@ fn a_launch_starts_the_profiles_program_with_its_argument_list() {
 #[test]
 fn a_launch_of_a_profile_outside_the_catalog_is_refused_and_starts_nothing() {
     let (desk, listed, recording) = (desk(), installed(), Recording::default());
-    let session = start(&desk, &listed, &recording);
+    let mut session = start(&desk, &listed, &recording);
 
-    let refused = session.launch(&kestrel(&desk, "Profile 9"), &LaunchRequest::default());
+    let refused = session.launch(
+        &kestrel(&desk, "Profile 9"),
+        &LaunchRequest::default(),
+        at(1_700_000_000, 0),
+        false,
+    );
 
     assert!(
         matches!(&refused, Err(SessionError::NoSuchProfile { profile }) if *profile == kestrel(&desk, "Profile 9")),
@@ -996,9 +1061,14 @@ fn a_launch_of_a_profile_outside_the_catalog_is_refused_and_starts_nothing() {
 #[test]
 fn a_launch_whose_program_cannot_be_started_reports_the_start_failure() {
     let (desk, listed) = (desk(), installed());
-    let session = Session::start(desk.folders(), &listed, NoProgram);
+    let mut session = Session::start(desk.folders(), &listed, NoProgram);
 
-    let failed = session.launch(&kestrel(&desk, "Profile 4"), &LaunchRequest::default());
+    let failed = session.launch(
+        &kestrel(&desk, "Profile 4"),
+        &opening("https://mail.larchmere.example/inbox"),
+        at(1_700_000_000, 0),
+        true,
+    );
 
     assert!(
         matches!(
@@ -1007,4 +1077,147 @@ fn a_launch_whose_program_cannot_be_started_reports_the_start_failure() {
         ),
         "{failed:?}"
     );
+    assert_eq!(recorded(session.layout()), nothing_recorded());
+    drop(session);
+    assert_eq!(recorded(desk.reopened().layout()), nothing_recorded());
+}
+
+#[test]
+fn a_launch_that_started_records_the_use_the_host_and_the_rule_asked_for() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+
+    let launched = session
+        .launch(
+            &kestrel(&desk, "Profile 4"),
+            &opening("https://mail.larchmere.example/inbox"),
+            at(1_716_942_211, 500),
+            true,
+        )
+        .unwrap();
+    assert!(launched.unrecorded.is_none(), "{launched:?}");
+    let shown = recorded(session.layout());
+    drop(session);
+
+    let expected = (
+        BTreeMap::from([(
+            kestrel(&desk, "Profile 4"),
+            Use {
+                last: at(1_716_942_211, 500),
+                count: 1,
+            },
+        )]),
+        vec![kestrel_site(&desk, "mail.larchmere.example")],
+        vec![kestrel_site(&desk, "mail.larchmere.example")],
+    );
+    assert_eq!(
+        (shown, recorded(desk.reopened().layout())),
+        (expected.clone(), expected)
+    );
+}
+
+#[test]
+fn a_launch_with_a_link_and_without_always_records_the_host_and_no_rule() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+
+    let launched = session
+        .launch(
+            &kestrel(&desk, "Profile 4"),
+            &opening("https://docs.larchmere.example/sheet"),
+            at(1_716_942_211, 0),
+            false,
+        )
+        .unwrap();
+
+    assert!(launched.unrecorded.is_none(), "{launched:?}");
+    assert_eq!(
+        (&session.layout().rules, &session.layout().last_opened),
+        (
+            &Vec::new(),
+            &vec![kestrel_site(&desk, "docs.larchmere.example")]
+        )
+    );
+}
+
+#[test]
+fn a_launch_at_a_time_before_1970_starts_the_browser_and_reports_the_use_not_kept() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+    let before = UNIX_EPOCH - Duration::from_secs(30);
+
+    let launched = session
+        .launch(
+            &kestrel(&desk, "Profile 4"),
+            &LaunchRequest::default(),
+            before,
+            false,
+        )
+        .unwrap();
+
+    assert!(
+        matches!(&launched.unrecorded, Some(EditError::BeforeEpoch { at }) if *at == before),
+        "{launched:?}"
+    );
+    assert_eq!(recording.0.borrow().len(), 1);
+    assert_eq!(recorded(session.layout()), nothing_recorded());
+}
+
+#[test]
+fn deleting_a_folder_gives_back_a_value_that_restores_it() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+    pin_and_file(&mut session, &kestrel(&desk, "Profile 4"));
+    let before = session.layout().folders.clone();
+
+    let undo = session.delete_folder(FolderId(1)).unwrap();
+    let deleted = session.layout().clone();
+    session.edit_layout(&Edit::RestoreFolder(undo)).unwrap();
+
+    assert_eq!(
+        (
+            before,
+            deleted.folders,
+            deleted.filed,
+            session.layout().folders.clone(),
+            session.layout().filed.clone()
+        ),
+        (
+            vec![Folder {
+                id: FolderId(1),
+                name: "Tidewater".to_owned(),
+                icon: FolderIcon::Briefcase,
+            }],
+            Vec::new(),
+            BTreeMap::new(),
+            vec![Folder {
+                id: FolderId(1),
+                name: "Tidewater".to_owned(),
+                icon: FolderIcon::Briefcase,
+            }],
+            BTreeMap::from([(kestrel(&desk, "Profile 4"), FolderId(1))])
+        )
+    );
+}
+
+#[test]
+fn restoring_a_folder_after_another_of_its_name_was_made_is_refused_and_changes_nothing() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+    pin_and_file(&mut session, &kestrel(&desk, "Profile 4"));
+    let undo = session.delete_folder(FolderId(1)).unwrap();
+    session.edit_layout(&create("tidewater")).unwrap();
+    let layout = session.layout().clone();
+
+    let refused = session.edit_layout(&Edit::RestoreFolder(undo));
+
+    assert!(
+        matches!(
+            &refused,
+            Err(SessionError::Edit(EditError::Layout(LayoutError::NameReturned { name })))
+                if name == "Tidewater"
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(session.layout(), &layout);
 }

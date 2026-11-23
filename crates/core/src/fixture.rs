@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{fs, io};
 
 use proptest::prelude::*;
@@ -8,6 +9,8 @@ use tempfile::TempDir;
 
 use crate::catalog::ProfileId;
 use crate::installed::Identifier;
+use crate::launch::{Host, Link};
+use crate::layout::{Edit, FolderIcon, FolderId, Site};
 use crate::locate::Directories;
 use crate::settings::{BrowserId, Position, SettingsEdit, Theme};
 use crate::table::BrowserEntry;
@@ -25,6 +28,24 @@ pub fn profile_in(data_dir: &str, selector: &str) -> ProfileId {
 
 pub fn profile(selector: &str) -> ProfileId {
     profile_in(QUILLMERE, selector)
+}
+
+pub fn host(name: &str) -> Host {
+    format!("https://{name}/ledger")
+        .parse::<Link>()
+        .unwrap()
+        .host()
+}
+
+pub fn site(name: &str, profile: ProfileId) -> Site {
+    Site {
+        host: host(name),
+        profile,
+    }
+}
+
+pub fn at(seconds: u64, nanoseconds: u32) -> SystemTime {
+    UNIX_EPOCH + Duration::new(seconds, nanoseconds)
 }
 
 pub fn read_whole(data_dirs: &[&str]) -> BTreeSet<PathBuf> {
@@ -181,4 +202,86 @@ pub fn settings_edits(machine: &Machine, steps: &[SettingsStep]) -> Vec<Settings
             SettingsStep::Remove(id) => SettingsEdit::RemoveBrowser(BrowserId(id)),
         })
         .collect()
+}
+
+pub const SELECTORS: [&str; 4] = ["p1", "p2", "p3", "p4"];
+
+pub fn any_selector() -> impl Strategy<Value = &'static str> {
+    prop::sample::select(SELECTORS.as_slice())
+}
+
+pub fn any_name() -> impl Strategy<Value = String> {
+    prop::sample::select(
+        [
+            "Tidewater",
+            " tidewater",
+            "TIDEWATER ",
+            "Kiln",
+            "kILN",
+            "Harbour",
+            "",
+            " \t ",
+        ]
+        .as_slice(),
+    )
+    .prop_map(str::to_owned)
+}
+
+pub fn any_folder_id() -> impl Strategy<Value = FolderId> {
+    (1_u64..=5).prop_map(FolderId)
+}
+
+pub fn any_icon() -> impl Strategy<Value = FolderIcon> {
+    prop::sample::select(FolderIcon::ALL.as_slice())
+}
+
+pub const HOSTS: [&str; 4] = [
+    "mail.larchmere.example",
+    "docs.larchmere.example",
+    "larchmere.example",
+    "tide.birchgate.example",
+];
+
+pub fn any_host() -> impl Strategy<Value = Host> {
+    prop::sample::select(HOSTS.as_slice()).prop_map(host)
+}
+
+pub fn any_time() -> impl Strategy<Value = SystemTime> {
+    (0_u64..4_000_000_000, 0_u32..1_000_000_000)
+        .prop_map(|(seconds, nanoseconds)| at(seconds, nanoseconds))
+}
+
+pub fn any_edit_of(any_profile: fn() -> BoxedStrategy<ProfileId>) -> impl Strategy<Value = Edit> {
+    prop_oneof![
+        any_profile().prop_map(Edit::Pin),
+        any_profile().prop_map(Edit::Unpin),
+        (any_profile(), any_folder_id())
+            .prop_map(|(profile, folder)| Edit::File { profile, folder }),
+        any_profile().prop_map(Edit::Unfile),
+        (any_name(), any_icon()).prop_map(|(name, icon)| Edit::CreateFolder { name, icon }),
+        (any_folder_id(), any_name())
+            .prop_map(|(folder, name)| Edit::RenameFolder { folder, name }),
+        (any_folder_id(), any_icon())
+            .prop_map(|(folder, icon)| Edit::SetFolderIcon { folder, icon }),
+        any_folder_id().prop_map(Edit::DeleteFolder),
+        (any_host(), any_profile())
+            .prop_map(|(host, profile)| Edit::SetRule(Site { host, profile })),
+        any_host().prop_map(Edit::RemoveRule),
+        (
+            any_profile(),
+            any_time(),
+            prop::option::of(any_host()),
+            any::<bool>()
+        )
+            .prop_map(|(profile, at, host, always)| Edit::RecordLaunch {
+                profile,
+                at,
+                host,
+                always,
+            }),
+    ]
+}
+
+pub fn any_edit() -> impl Strategy<Value = Edit> {
+    any_edit_of(|| any_selector().prop_map(profile).boxed())
 }

@@ -17,5 +17,8 @@ pub fn reconcile(
     reconciled
         .filed
         .retain(|profile, folder| kept(profile) && layout.folder(*folder).is_some());
+    reconciled.uses.retain(|profile, _| kept(profile));
+    reconciled.rules.retain(|rule| kept(&rule.profile));
+    reconciled.last_opened.retain(|site| kept(&site.profile));
     reconciled
 }

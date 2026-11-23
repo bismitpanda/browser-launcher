@@ -4,12 +4,13 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::SystemTime;
 use std::{iter, mem};
 
-use browser_launcher_core::catalog::{Order, Profile, ProfileId};
+use browser_launcher_core::catalog::{Profile, ProfileId};
 use browser_launcher_core::instance::{ClaimError, Holder, Request, Requests};
 use browser_launcher_core::launch::{LaunchRequest, Link};
-use browser_launcher_core::layout::{Edit, FolderId, Layout};
+use browser_launcher_core::layout::{Edit, FolderIcon, FolderId, Layout};
 use browser_launcher_core::session::{Filter, Session, Shown, View, view};
 use browser_launcher_core::settings::{BrowserId, SettingsEdit, Theme};
 use browser_launcher_core::window::{Activations, Frame, SETTLING, Settle, settle};
@@ -39,12 +40,14 @@ use crate::grid::first;
 use crate::link::{
     Arrival, Closing, banner_line, closes_after_start, closing, handed_refusal_line,
 };
-use crate::notice::{chooser_line, edit_line, explained, start_line, store_line, unclaimed_line};
+use crate::notice::{
+    chooser_line, edit_line, explained, start_line, store_line, unclaimed_line, unrecorded_line,
+};
 use crate::placement::{frame, framing};
 use crate::preferences::{browser_refusal, browser_to_add};
 use crate::settings_view::{Facts, Group, PathField, SettingsForm, settings_dialog};
 use crate::theme;
-use crate::toolbar::{Actions, ChooseOrder, filter_row, search_field, top_row};
+use crate::toolbar::{Actions, filter_row, search_field, top_row};
 
 pub type SystemSession = Session<SystemDirectories, SystemBrowsers, SystemStarter>;
 
@@ -80,7 +83,6 @@ pub struct Picker {
 struct Criteria {
     query: String,
     filter: Filter,
-    order: Order,
 }
 
 struct Chosen {
@@ -196,9 +198,12 @@ impl Picker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match self.session.launch(&chosen.id, request) {
-            Ok(()) => {
-                self.message = None;
+        match self
+            .session
+            .launch(&chosen.id, request, SystemTime::now(), false)
+        {
+            Ok(launched) => {
+                self.message = launched.unrecorded.as_ref().map(unrecorded_line);
                 self.link = None;
                 if closes_after_start(request, self.session.settings().close_after_launch)
                     && self.may_close(cx)
@@ -378,7 +383,10 @@ impl Picker {
 
     pub fn add_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.folders.name.read(cx).value().to_string();
-        match self.session.edit_layout(&Edit::CreateFolder(name)) {
+        match self.session.edit_layout(&Edit::CreateFolder {
+            name,
+            icon: FolderIcon::default(),
+        }) {
             Ok(()) => {
                 self.folders.refusal = None;
                 self.folders
@@ -577,9 +585,6 @@ impl From<&Profile> for Chosen {
 
 impl Render for Picker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let choose_order: ChooseOrder = Rc::new(cx.listener(|picker, order: &Order, _, cx| {
-            picker.edit(&Edit::ChooseOrder(*order), cx);
-        }));
         let actions = Actions {
             refresh: cx.listener(|picker, _: &ClickEvent, _, cx| picker.refresh(cx)),
             folders: cx.listener(|picker, _: &ClickEvent, window, cx| {
@@ -612,7 +617,6 @@ impl Render for Picker {
             Criteria {
                 query: query.clone(),
                 filter: *filter,
-                order: layout.order,
             },
         );
         let pinned = cards("pinned", &shown.pinned, true, layout, images, cx);
@@ -655,7 +659,7 @@ impl Render for Picker {
                     .pt_4()
                     .pb_2()
                     .gap_3()
-                    .child(top_row(search, layout.order, choose_order, actions))
+                    .child(top_row(search, actions))
                     .when(!folders.is_empty(), |this| {
                         this.child(filter_row(&folders, *filter, select))
                     })

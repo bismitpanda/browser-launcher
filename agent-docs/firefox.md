@@ -36,4 +36,4 @@ Which folders are read is in [browsers.md](browsers.md), how the profiles join t
 ## Deliberate limits
 
 - **The avatar name is read and drawn nowhere**: a Firefox card shows the profile's initial on its theme colours ([window.md](window.md)).
-- **A Firefox profile has no last use**; where that puts it in the ordering by last use is in [catalog.md](catalog.md).
+- **A Firefox profile has no last use** ([catalog.md](catalog.md)).

@@ -9,6 +9,7 @@ use browser_launcher_core::store::{EditError, StoreError};
 
 use super::{
     chooser_line, edit_line, explained, start_line, store_line, unchangeable_line, unclaimed_line,
+    unrecorded_line,
 };
 
 fn refused(cause: &str) -> StartError {
@@ -116,5 +117,21 @@ fn a_launcher_that_cannot_claim_the_window_says_a_second_start_opens_another_and
         "Starting the launcher again opens a second window instead of bringing back this one. \
          /srv/wren/.local/share/browser-launcher/instance.port cannot be written to tell a second \
          start where to reach this one. Read-only file system."
+    );
+}
+
+#[test]
+fn a_start_whose_use_was_not_kept_says_the_profile_started_and_why_its_use_was_not_kept() {
+    let error = EditError::ProfileNotUnicode {
+        profile: browser_launcher_core::catalog::ProfileId {
+            data_dir: PathBuf::from("/srv/wren/.config/quillmere"),
+            selector: "Profile 3".into(),
+        },
+    };
+
+    assert_eq!(
+        unrecorded_line(&error),
+        "The profile started, but its use was not kept. \
+         The profile Profile 3 of the browser data in /srv/wren/.config/quillmere has a folder path or a key that is not valid Unicode, so it cannot be kept."
     );
 }

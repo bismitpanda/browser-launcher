@@ -1,9 +1,8 @@
-use std::cmp::Reverse;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use browser_launcher_core::catalog::{
-    FirefoxPicture, Order, Picture, Profile, ProfileId, search, sort,
+    FirefoxPicture, Picture, Profile, ProfileId, search, sort_by_name,
 };
 use browser_launcher_core::installed::Command;
 use browser_launcher_core::table::{Family, LaunchArguments, ProfileSelector};
@@ -64,8 +63,8 @@ fn searched(query: &str, profiles: &[Profile]) -> Vec<String> {
     selectors(search(query, profiles))
 }
 
-fn sorted(mut profiles: Vec<Profile>, order: Order) -> Vec<String> {
-    sort(&mut profiles, order);
+fn sorted(mut profiles: Vec<Profile>) -> Vec<String> {
+    sort_by_name(&mut profiles);
     selectors(&profiles)
 }
 
@@ -186,84 +185,7 @@ fn the_name_order_ignores_case_and_breaks_ties_by_id() {
         signed_out("p2", "Alder"),
     ];
 
-    assert_eq!(sorted(profiles, Order::Name), ["p2", "p3", "p4", "p1"]);
-}
-
-#[test]
-fn the_recent_order_puts_the_latest_use_first_and_profiles_never_used_last() {
-    let profiles = vec![
-        Profile {
-            last_used: None,
-            ..signed_out("p1", "Alder")
-        },
-        Profile {
-            last_used: Some(at(1_500_000_000)),
-            ..signed_out("p2", "Birch")
-        },
-        Profile {
-            last_used: Some(at(1_700_000_000)),
-            ..signed_out("p3", "Cedar")
-        },
-    ];
-
-    assert_eq!(sorted(profiles, Order::Recent), ["p3", "p2", "p1"]);
-}
-
-#[test]
-fn the_recent_order_breaks_ties_by_the_name_order() {
-    let profiles = vec![
-        Profile {
-            last_used: None,
-            ..signed_out("p1", "cedar")
-        },
-        Profile {
-            last_used: None,
-            ..signed_out("p2", "Birch")
-        },
-        Profile {
-            last_used: Some(at(1_500_000_000)),
-            ..signed_out("p5", "alder")
-        },
-        Profile {
-            last_used: Some(at(1_500_000_000)),
-            ..signed_out("p4", "Alder")
-        },
-    ];
-
-    assert_eq!(sorted(profiles, Order::Recent), ["p4", "p5", "p2", "p1"]);
-}
-
-#[test]
-fn the_browser_order_lists_sources_in_catalog_order_then_each_browsers_own_order() {
-    let profiles = vec![
-        Profile {
-            source: 3,
-            browser_order: 0,
-            ..signed_out("p1", "Alder")
-        },
-        Profile {
-            source: 1,
-            browser_order: 2,
-            ..signed_out("p2", "Birch")
-        },
-        Profile {
-            source: 1,
-            browser_order: 0,
-            ..signed_out("p3", "Cedar")
-        },
-        Profile {
-            source: 0,
-            browser_order: 5,
-            ..signed_out("p4", "Damson")
-        },
-    ];
-
-    assert_eq!(sorted(profiles, Order::Browser), ["p4", "p3", "p2", "p1"]);
-}
-
-#[test]
-fn the_default_order_is_the_browsers() {
-    assert_eq!(Order::default(), Order::Browser);
+    assert_eq!(sorted(profiles), ["p2", "p3", "p4", "p1"]);
 }
 
 #[test]
@@ -275,13 +197,9 @@ fn search_results_can_be_sorted_in_place() {
     ];
     let mut found = search("lights", &profiles);
 
-    sort(&mut found, Order::Name);
+    sort_by_name(&mut found);
 
     assert_eq!(selectors(found), ["p3", "p1"]);
-}
-
-fn any_order() -> impl Strategy<Value = Order> {
-    prop_oneof![Just(Order::Name), Just(Order::Recent), Just(Order::Browser)]
 }
 
 fn any_profiles() -> impl Strategy<Value = Vec<Profile>> {
@@ -324,27 +242,11 @@ fn name_key(profile: &Profile) -> (String, ProfileId) {
     (profile.name.to_lowercase(), profile.id.clone())
 }
 
-fn recent_key(profile: &Profile) -> (bool, Reverse<Option<SystemTime>>, (String, ProfileId)) {
-    (
-        profile.last_used.is_none(),
-        Reverse(profile.last_used),
-        name_key(profile),
-    )
-}
-
-const fn browser_key(profile: &Profile) -> (usize, usize) {
-    (profile.source, profile.browser_order)
-}
-
-fn sorted_with<P: Ord>(
-    mut profiles: Vec<Profile>,
-    order: Order,
-    key: impl Fn(&Profile) -> P,
-) -> bool {
-    sort(&mut profiles, order);
+fn in_name_order(mut profiles: Vec<Profile>) -> bool {
+    sort_by_name(&mut profiles);
     profiles
         .windows(2)
-        .all(|pair| key(&pair[0]) <= key(&pair[1]))
+        .all(|pair| name_key(&pair[0]) <= name_key(&pair[1]))
 }
 
 proptest! {
@@ -352,39 +254,25 @@ proptest! {
     fn every_adjacent_pair_of_the_name_order_is_ordered_by_lowercased_name_then_id(
         profiles in any_profiles(),
     ) {
-        prop_assert!(sorted_with(profiles, Order::Name, name_key));
+        prop_assert!(in_name_order(profiles));
     }
 
     #[test]
-    fn every_adjacent_pair_of_the_recent_order_is_ordered_by_latest_use_then_the_name_order(
-        profiles in any_profiles(),
-    ) {
-        prop_assert!(sorted_with(profiles, Order::Recent, recent_key));
-    }
-
-    #[test]
-    fn every_adjacent_pair_of_the_browser_order_is_ordered_by_source_then_browser_order(
-        profiles in any_profiles(),
-    ) {
-        prop_assert!(sorted_with(profiles, Order::Browser, browser_key));
-    }
-
-    #[test]
-    fn sorting_yields_a_permutation_of_its_input(profiles in any_profiles(), order in any_order()) {
+    fn sorting_yields_a_permutation_of_its_input(profiles in any_profiles()) {
         let mut sorted = profiles.clone();
 
-        sort(&mut sorted, order);
+        sort_by_name(&mut sorted);
 
         prop_assert_eq!(multiset(&sorted), multiset(&profiles));
     }
 
     #[test]
-    fn sorting_twice_equals_sorting_once(profiles in any_profiles(), order in any_order()) {
+    fn sorting_twice_equals_sorting_once(profiles in any_profiles()) {
         let mut once = profiles;
-        sort(&mut once, order);
+        sort_by_name(&mut once);
         let mut twice = once.clone();
 
-        sort(&mut twice, order);
+        sort_by_name(&mut twice);
 
         prop_assert_eq!(twice, once);
     }

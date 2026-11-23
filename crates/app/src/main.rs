@@ -16,7 +16,6 @@ mod grid;
 mod icon;
 mod link;
 mod notice;
-mod ordering;
 mod picker;
 mod placement;
 mod preferences;

@@ -31,4 +31,4 @@ Which folders are read is in [browsers.md](browsers.md), how the profiles join t
 ## Deliberate limits
 
 - **Only `Local State` and the two picture files are read**; nothing else under a profile's folder is opened.
-- **`is_managed` and the document's `last_used` are read and drawn nowhere.** Each profile's `active_time` is what the ordering by last use reads ([catalog.md](catalog.md)).
+- **`is_managed`, the document's `last_used` and each profile's `active_time` are read and drawn nowhere**; `active_time` becomes the profile's `last_used` ([catalog.md](catalog.md)).

@@ -2,11 +2,13 @@ mod layout_tables;
 mod settings_tables;
 #[cfg(test)]
 mod tests;
+mod version_one;
 
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 use std::{env, fs, io};
 
 use redb::{
@@ -15,15 +17,15 @@ use redb::{
 };
 
 use crate::catalog::ProfileId;
-use crate::layout::{Edit, Layout, LayoutError, reconcile};
+use crate::layout::{DeletedFolder, Edit, FolderId, Layout, LayoutError, reconcile};
 use crate::locate::Directories;
 use crate::settings::{Settings, SettingsEdit, SettingsError};
-use crate::store::layout_tables::UnknownOrder;
+use crate::store::layout_tables::Unknown;
 use crate::store::settings_tables::UnknownTheme;
 
 const DATABASE_FILE: &str = "launcher.redb";
 
-const SCHEMA_VERSION: u64 = 1;
+const SCHEMA_VERSION: u64 = 2;
 
 const SCHEMA: TableDefinition<(), u64> = TableDefinition::new("schema");
 
@@ -62,10 +64,25 @@ pub enum StoreError {
         source: redb::Error,
     },
     #[error(
-        "{} holds an ordering of profiles, numbered {code}, that this version does not know",
+        "{} was written by an earlier version of the launcher, with schema version {version}, and cannot be brought up to date",
         path.display()
     )]
-    UnknownOrder { path: PathBuf, code: u8 },
+    Unmigratable {
+        path: PathBuf,
+        version: u64,
+        #[source]
+        source: redb::Error,
+    },
+    #[error(
+        "{} holds a folder icon, numbered {code}, that this version does not know",
+        path.display()
+    )]
+    UnknownFolderIcon { path: PathBuf, code: u8 },
+    #[error(
+        "{} holds a time {seconds} seconds after 1970, which this system cannot hold",
+        path.display()
+    )]
+    TimeOutOfRange { path: PathBuf, seconds: u64 },
     #[error(
         "{} holds a theme, numbered {code}, that this version does not know",
         path.display()
@@ -92,6 +109,8 @@ pub enum EditError {
         path.display()
     )]
     PathNotUnicode { path: PathBuf },
+    #[error("The system clock is set before 1970, so this use cannot be kept")]
+    BeforeEpoch { at: SystemTime },
     #[error("The change cannot be saved to {}", path.display())]
     Write {
         path: PathBuf,
@@ -186,20 +205,43 @@ impl Store {
         catalog: &BTreeSet<ProfileId>,
         read_whole: &BTreeSet<PathBuf>,
     ) -> Result<&Layout, EditError> {
+        self.change_layout(catalog, read_whole, |layout| {
+            if let Some(profile) = edit.profile() {
+                layout_tables::key(profile).ok_or_else(|| EditError::ProfileNotUnicode {
+                    profile: profile.clone(),
+                })?;
+            }
+            Ok((layout.apply(edit, catalog)?, ()))
+        })?;
+        Ok(&self.layout)
+    }
+
+    pub fn delete_folder(
+        &mut self,
+        folder: FolderId,
+        catalog: &BTreeSet<ProfileId>,
+        read_whole: &BTreeSet<PathBuf>,
+    ) -> Result<DeletedFolder, EditError> {
+        self.change_layout(catalog, read_whole, |layout| Ok(layout.deleting(folder)?))
+    }
+
+    fn change_layout<T>(
+        &mut self,
+        catalog: &BTreeSet<ProfileId>,
+        read_whole: &BTreeSet<PathBuf>,
+        step: impl FnOnce(&Layout) -> Result<(Layout, T), EditError>,
+    ) -> Result<T, EditError> {
         let (database, path) = self.state.open()?;
-        if let Some(profile) = edit.profile() {
-            layout_tables::key(profile).ok_or_else(|| profile_not_unicode(profile))?;
-        }
         let reconciled = reconcile(&self.layout, catalog, read_whole);
-        let edited = reconciled.apply(edit, catalog)?;
+        let (edited, made) = step(&reconciled)?;
         if edited != reconciled {
-            let encoded = layout_tables::encode(&edited).map_err(profile_not_unicode)?;
-            save(database, path, |transaction| {
+            let encoded = layout_tables::encode(&edited)?;
+            save_edit(database, path, |transaction| {
                 layout_tables::write(transaction, &encoded)
             })?;
         }
         self.layout = edited;
-        Ok(&self.layout)
+        Ok(made)
     }
 
     pub fn edit_settings(&mut self, edit: &SettingsEdit) -> Result<&Settings, EditError> {
@@ -210,18 +252,12 @@ impl Store {
                 settings_tables::encode(&edited).map_err(|path| EditError::PathNotUnicode {
                     path: path.to_path_buf(),
                 })?;
-            save(database, path, |transaction| {
+            save_edit(database, path, |transaction| {
                 settings_tables::write(transaction, &encoded)
             })?;
         }
         self.settings = edited;
         Ok(&self.settings)
-    }
-}
-
-fn profile_not_unicode(profile: &ProfileId) -> EditError {
-    EditError::ProfileNotUnicode {
-        profile: profile.clone(),
     }
 }
 
@@ -248,6 +284,7 @@ fn open_database(launcher_dir: &Path) -> Result<(Database, PathBuf, Kept), Store
         Err(error) => return Err(uncopyable(&path, error)),
     }
     let database = Database::create(&path).map_err(|error| open_failure(&path, error))?;
+    upgrade(&database, &path)?;
     let kept = load(&database, &path)?;
     Ok((database, path, kept))
 }
@@ -257,7 +294,33 @@ fn check(copy: &Path, path: &Path) -> Result<Kept, StoreError> {
         .set_check_integrity_on_open(true)
         .open(copy)
         .map_err(|error| open_failure(path, error))?;
+    upgrade(&database, path)?;
     load(&database, path)
+}
+
+fn upgrade(database: &Database, path: &Path) -> Result<(), StoreError> {
+    let version = database
+        .begin_read()
+        .map_err(redb::Error::from)
+        .and_then(|transaction| schema_version(&transaction))
+        .map_err(|source| StoreError::Unreadable {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    match version {
+        Some(version) if version > SCHEMA_VERSION => Err(StoreError::NewerSchema {
+            path: path.to_path_buf(),
+            version,
+        }),
+        Some(version_one::VERSION) => {
+            save(database, version_one::migrate).map_err(|source| StoreError::Unmigratable {
+                path: path.to_path_buf(),
+                version: version_one::VERSION,
+                source,
+            })
+        }
+        _ => Ok(()),
+    }
 }
 
 fn uncopyable(path: &Path, error: io::Error) -> StoreError {
@@ -297,19 +360,17 @@ fn load(database: &Database, path: &Path) -> Result<Kept, StoreError> {
     let transaction = database
         .begin_read()
         .map_err(|error| unreadable(error.into()))?;
-    if let Some(version) = schema_version(&transaction).map_err(unreadable)?
-        && version > SCHEMA_VERSION
-    {
-        return Err(StoreError::NewerSchema {
-            path: path.to_path_buf(),
-            version,
-        });
-    }
     let layout = layout_tables::read(&transaction)
         .map_err(unreadable)?
-        .map_err(|UnknownOrder(code)| StoreError::UnknownOrder {
-            path: path.to_path_buf(),
-            code,
+        .map_err(|unknown| match unknown {
+            Unknown::FolderIcon(code) => StoreError::UnknownFolderIcon {
+                path: path.to_path_buf(),
+                code,
+            },
+            Unknown::Time(seconds) => StoreError::TimeOutOfRange {
+                path: path.to_path_buf(),
+                seconds,
+            },
         })?;
     let settings = settings_tables::read(&transaction)
         .map_err(unreadable)?
@@ -340,17 +401,21 @@ fn existing<K: Key + 'static, V: Value + 'static>(
 
 fn save(
     database: &Database,
+    write: impl FnOnce(&WriteTransaction) -> Result<(), redb::Error>,
+) -> Result<(), redb::Error> {
+    let transaction = database.begin_write()?;
+    transaction.open_table(SCHEMA)?.insert((), SCHEMA_VERSION)?;
+    write(&transaction)?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn save_edit(
+    database: &Database,
     path: &Path,
     write: impl FnOnce(&WriteTransaction) -> Result<(), redb::Error>,
 ) -> Result<(), EditError> {
-    let transact = || {
-        let transaction = database.begin_write()?;
-        transaction.open_table(SCHEMA)?.insert((), SCHEMA_VERSION)?;
-        write(&transaction)?;
-        transaction.commit()?;
-        Ok(())
-    };
-    transact().map_err(|source| EditError::Write {
+    save(database, write).map_err(|source| EditError::Write {
         path: path.to_path_buf(),
         source,
     })

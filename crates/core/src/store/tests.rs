@@ -1,26 +1,30 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
 use std::{fs, io};
 
 use proptest::prelude::*;
-use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, TableHandle};
+use redb::{
+    Database, ReadableDatabase, ReadableTable, TableDefinition, TableError, TableHandle,
+    WriteTransaction,
+};
 use tempfile::TempDir;
 
-use crate::catalog::{Order, ProfileId};
+use crate::catalog::ProfileId;
 use crate::fixture::{
-    KESTREL, Machine, QUILLMERE, add, any_settings_edits, catalog, launcher_at, machine, profile,
-    profile_in, read_whole, record, settings_edits,
+    KESTREL, Machine, QUILLMERE, add, any_edit, any_settings_edits, at, catalog, host, launcher_at,
+    machine, profile, profile_in, read_whole, record, settings_edits, site,
 };
 use crate::installed::Identifier;
-use crate::layout::{Edit, Folder, FolderId, Layout, LayoutError};
+use crate::layout::{DeletedFolder, Edit, Folder, FolderIcon, FolderId, Layout, LayoutError, Use};
 use crate::locate::Directories;
 use crate::settings::{
     AddedBrowser, BrowserId, Geometry, Position, Settings, SettingsEdit, SettingsError, Size, Theme,
 };
-use crate::store::layout_tables::ORDER;
-use crate::store::settings_tables::{THEME, WINDOW};
-use crate::store::{DATABASE_FILE, EditError, SCHEMA, Store, StoreError};
+use crate::store::layout_tables::{FILED, FOLDERS, PINNED, USES};
+use crate::store::settings_tables::{ADDED, CLOSE_AFTER_LAUNCH, THEME, WINDOW};
+use crate::store::{DATABASE_FILE, EditError, SCHEMA, Store, StoreError, version_one};
 use crate::table::BrowserEntry;
 
 const UNCLEAN_FLAG_BYTE: usize = 9;
@@ -62,7 +66,36 @@ fn edited(store: &mut Store, edits: &[Edit]) -> Layout {
     store.layout().clone()
 }
 
-fn every_edit() -> [Edit; 8] {
+fn create(name: &str, icon: FolderIcon) -> Edit {
+    Edit::CreateFolder {
+        name: name.to_owned(),
+        icon,
+    }
+}
+
+fn launch(selector: &str, seconds: u64, link_host: Option<&str>, always: bool) -> Edit {
+    Edit::RecordLaunch {
+        profile: profile(selector),
+        at: at(seconds, 125_000_007),
+        host: link_host.map(host),
+        always,
+    }
+}
+
+fn undo_of_harbour() -> DeletedFolder {
+    let layout = Layout {
+        folders: vec![Folder {
+            id: FolderId(1),
+            name: "Harbour".to_owned(),
+            icon: FolderIcon::Landmark,
+        }],
+        filed: BTreeMap::from([(profile("p2"), FolderId(1))]),
+        ..Layout::default()
+    };
+    layout.deleting(FolderId(1)).unwrap().1
+}
+
+fn every_edit() -> [Edit; 13] {
     [
         Edit::Pin(profile("p1")),
         Edit::Unpin(profile("p1")),
@@ -71,13 +104,21 @@ fn every_edit() -> [Edit; 8] {
             folder: FolderId(1),
         },
         Edit::Unfile(profile("p1")),
-        Edit::CreateFolder("Tidewater".to_owned()),
+        create("Tidewater", FolderIcon::Coffee),
         Edit::RenameFolder {
             folder: FolderId(1),
             name: "Kiln".to_owned(),
         },
+        Edit::SetFolderIcon {
+            folder: FolderId(1),
+            icon: FolderIcon::Plane,
+        },
         Edit::DeleteFolder(FolderId(1)),
-        Edit::ChooseOrder(Order::Name),
+        Edit::RestoreFolder(undo_of_harbour()),
+        Edit::SetRule(site("mail.larchmere.example", profile("p1"))),
+        Edit::RemoveRule(host("mail.larchmere.example")),
+        launch("p1", 1_700_000_000, None, false),
+        launch("p2", 1_700_000_000, Some("docs.larchmere.example"), true),
     ]
 }
 
@@ -100,6 +141,10 @@ fn assert_every_edit_refused_with_the_failure(store: &mut Store) {
             .map(drop);
         assert!(refused_with_the_failure(&refused), "{edit:?}: {refused:?}");
     }
+    let deleted = store
+        .delete_folder(FolderId(1), &the_catalog(), &BTreeSet::new())
+        .map(drop);
+    assert!(refused_with_the_failure(&deleted), "{deleted:?}");
     let machine = machine();
     for edit in every_settings_edit(&machine) {
         let refused = store.edit_settings(&edit).map(drop);
@@ -163,9 +208,116 @@ fn launcher_dir_with_row<V: redb::Value + 'static>(
     launcher_dir
 }
 
-fn launcher_dir_with_order_table_of_another_shape() -> TempDir {
-    let reshaped: TableDefinition<(), u64> = TableDefinition::new(ORDER.name());
-    launcher_dir_with_row(reshaped, 1)
+fn launcher_dir_with_folders_table_of_another_shape() -> TempDir {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    with_database(launcher_dir.path(), |transaction| {
+        let reshaped: TableDefinition<u64, u64> = TableDefinition::new(FOLDERS.name());
+        transaction
+            .open_table(reshaped)
+            .unwrap()
+            .insert(0, 1)
+            .unwrap();
+    });
+    launcher_dir
+}
+
+fn schema_version_of(launcher_dir: &Path) -> Option<u64> {
+    let database = Database::create(database_path(launcher_dir)).unwrap();
+    let transaction = database.begin_read().unwrap();
+    transaction
+        .open_table(SCHEMA)
+        .unwrap()
+        .get(())
+        .unwrap()
+        .map(|version| version.value())
+}
+
+fn write_version_one(transaction: &WriteTransaction) {
+    transaction
+        .open_table(SCHEMA)
+        .unwrap()
+        .insert((), version_one::VERSION)
+        .unwrap();
+    let mut folders = transaction.open_table(version_one::FOLDERS).unwrap();
+    folders.insert(0, (1, "Tidewater")).unwrap();
+    folders.insert(1, (3, "Harbour")).unwrap();
+    let mut filed = transaction.open_table(FILED).unwrap();
+    filed.insert((QUILLMERE, "p1"), 3).unwrap();
+    filed.insert((QUILLMERE, "p2"), 1).unwrap();
+    let mut pinned = transaction.open_table(PINNED).unwrap();
+    pinned.insert(0, (QUILLMERE, "p3")).unwrap();
+    pinned.insert(1, (QUILLMERE, "p1")).unwrap();
+    transaction
+        .open_table(version_one::ORDER)
+        .unwrap()
+        .insert((), 1)
+        .unwrap();
+    transaction
+        .open_table(THEME)
+        .unwrap()
+        .insert((), 2)
+        .unwrap();
+    transaction
+        .open_table(CLOSE_AFTER_LAUNCH)
+        .unwrap()
+        .insert((), false)
+        .unwrap();
+    transaction
+        .open_table(WINDOW)
+        .unwrap()
+        .insert((), (-1280, 64, 1366, 742))
+        .unwrap();
+    transaction
+        .open_table(ADDED)
+        .unwrap()
+        .insert(
+            2,
+            ("ospreyton", "/opt/ospreyton/ospreyton", "/srv/wren/Kiln"),
+        )
+        .unwrap();
+}
+
+fn launcher_dir_at_version_one() -> TempDir {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    with_database(launcher_dir.path(), write_version_one);
+    launcher_dir
+}
+
+fn migrated_layout() -> Layout {
+    Layout {
+        folders: vec![
+            Folder {
+                id: FolderId(1),
+                name: "Tidewater".to_owned(),
+                icon: FolderIcon::Folder,
+            },
+            Folder {
+                id: FolderId(3),
+                name: "Harbour".to_owned(),
+                icon: FolderIcon::Folder,
+            },
+        ],
+        filed: BTreeMap::from([(profile("p1"), FolderId(3)), (profile("p2"), FolderId(1))]),
+        pinned: vec![profile("p3"), profile("p1")],
+        ..Layout::default()
+    }
+}
+
+fn migrated_settings() -> Settings {
+    Settings {
+        theme: Theme::Dark,
+        close_after_launch: true,
+        geometry: Some(Geometry {
+            position: Position { x: -1280, y: 64 },
+            size: Size::new(1366, 742).unwrap(),
+        }),
+        added: vec![AddedBrowser {
+            id: BrowserId(2),
+            name: "ospreyton".to_owned(),
+            executable: PathBuf::from("/opt/ospreyton/ospreyton"),
+            data_dir: PathBuf::from("/srv/wren/Kiln"),
+        }],
+    }
 }
 
 #[test]
@@ -203,10 +355,14 @@ fn every_part_of_the_layout_survives_a_reopen() {
     edited(
         &mut open(launcher_dir.path()),
         &[
-            Edit::CreateFolder("Tidewater".to_owned()),
-            Edit::CreateFolder("Kiln".to_owned()),
-            Edit::CreateFolder("Harbour".to_owned()),
+            create("Tidewater", FolderIcon::Building),
+            create("Kiln", FolderIcon::Folder),
+            create("Harbour", FolderIcon::ShoppingBag),
             Edit::DeleteFolder(FolderId(2)),
+            Edit::SetFolderIcon {
+                folder: FolderId(1),
+                icon: FolderIcon::Baby,
+            },
             Edit::File {
                 profile: profile("p1"),
                 folder: FolderId(3),
@@ -224,7 +380,10 @@ fn every_part_of_the_layout_survives_a_reopen() {
             Edit::Pin(profile("p1")),
             Edit::Pin(profile("p2")),
             Edit::Unpin(profile("p1")),
-            Edit::ChooseOrder(Order::Recent),
+            launch("p2", 1_716_942_211, Some("mail.larchmere.example"), false),
+            launch("p3", 1_716_942_300, Some("docs.larchmere.example"), true),
+            launch("p2", 1_716_942_500, None, false),
+            Edit::SetRule(site("tide.birchgate.example", profile("p1"))),
         ],
     );
 
@@ -237,33 +396,188 @@ fn every_part_of_the_layout_survives_a_reopen() {
                 Folder {
                     id: FolderId(1),
                     name: "Tidewater".to_owned(),
+                    icon: FolderIcon::Baby,
                 },
                 Folder {
                     id: FolderId(3),
                     name: "Harbour".to_owned(),
+                    icon: FolderIcon::ShoppingBag,
                 },
             ],
             filed: BTreeMap::from([(profile("p1"), FolderId(3)), (profile("p3"), FolderId(1)),]),
             pinned: vec![profile("p3"), profile("p2")],
-            order: Order::Recent,
+            uses: BTreeMap::from([
+                (
+                    profile("p2"),
+                    Use {
+                        last: at(1_716_942_500, 125_000_007),
+                        count: 2,
+                    }
+                ),
+                (
+                    profile("p3"),
+                    Use {
+                        last: at(1_716_942_300, 125_000_007),
+                        count: 1,
+                    }
+                ),
+            ]),
+            rules: vec![
+                site("docs.larchmere.example", profile("p3")),
+                site("tide.birchgate.example", profile("p1")),
+            ],
+            last_opened: vec![
+                site("docs.larchmere.example", profile("p3")),
+                site("mail.larchmere.example", profile("p2")),
+            ],
         }
     );
 }
 
 #[test]
-fn every_ordering_survives_a_reopen() {
-    for order in [Order::Name, Order::Recent, Order::Browser] {
-        let launcher_dir = tempfile::tempdir().unwrap();
+fn every_folder_icon_survives_a_reopen() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let names: Vec<String> = (0..FolderIcon::ALL.len())
+        .map(|index| format!("Folder {index}"))
+        .collect();
+    let edits: Vec<Edit> = names
+        .iter()
+        .zip(FolderIcon::ALL)
+        .map(|(name, icon)| create(name, icon))
+        .collect();
+    edited(&mut open(launcher_dir.path()), &edits);
+
+    let icons: Vec<FolderIcon> = open(launcher_dir.path())
+        .layout()
+        .folders
+        .iter()
+        .map(|folder| folder.icon)
+        .collect();
+
+    assert_eq!(icons, FolderIcon::ALL);
+}
+
+#[test]
+fn a_deleted_folder_comes_back_through_its_undo_value_after_a_reopen() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut store = open(launcher_dir.path());
+    edited(
+        &mut store,
+        &[
+            create("Tidewater", FolderIcon::Leaf),
+            create("Kiln", FolderIcon::Camera),
+            Edit::File {
+                profile: profile("p2"),
+                folder: FolderId(1),
+            },
+        ],
+    );
+    let undo = store
+        .delete_folder(FolderId(1), &the_catalog(), &BTreeSet::new())
+        .unwrap();
+    let deleted = store.layout().clone();
+
+    edited(&mut store, &[Edit::RestoreFolder(undo)]);
+    drop(store);
+
+    assert_eq!(
+        (deleted.folders.len(), open(launcher_dir.path()).layout()),
+        (
+            1,
+            &Layout {
+                folders: vec![
+                    Folder {
+                        id: FolderId(3),
+                        name: "Tidewater".to_owned(),
+                        icon: FolderIcon::Leaf,
+                    },
+                    Folder {
+                        id: FolderId(2),
+                        name: "Kiln".to_owned(),
+                        icon: FolderIcon::Camera,
+                    },
+                ],
+                filed: BTreeMap::from([(profile("p2"), FolderId(3))]),
+                ..Layout::default()
+            }
+        )
+    );
+}
+
+#[test]
+fn deleting_a_folder_that_does_not_exist_is_refused_and_changes_nothing() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut store = open(launcher_dir.path());
+    let layout = edited(&mut store, &[create("Tidewater", FolderIcon::Leaf)]);
+
+    let refused = store.delete_folder(FolderId(4), &the_catalog(), &BTreeSet::new());
+
+    assert!(
+        matches!(
+            &refused,
+            Err(EditError::Layout(LayoutError::NoSuchFolder {
+                folder: FolderId(4)
+            }))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(store.layout(), &layout);
+}
+
+#[test]
+fn a_launch_at_a_time_before_1970_is_refused_and_leaves_the_layout_and_the_database_as_they_were() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut store = open(launcher_dir.path());
+    let layout = edited(&mut store, &[launch("p1", 1_700_000_000, None, false)]);
+    let before = UNIX_EPOCH - Duration::from_secs(1);
+
+    let refused = store.edit_layout(
+        &Edit::RecordLaunch {
+            profile: profile("p2"),
+            at: before,
+            host: None,
+            always: false,
+        },
+        &the_catalog(),
+        &BTreeSet::new(),
+    );
+
+    assert!(
+        matches!(&refused, Err(EditError::BeforeEpoch { at }) if *at == before),
+        "{refused:?}"
+    );
+    assert_eq!(store.layout(), &layout);
+    drop(store);
+    assert_eq!(open(launcher_dir.path()).layout(), &layout);
+}
+
+#[test]
+fn a_new_edit_that_changes_nothing_writes_nothing() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    edited(
+        &mut open(launcher_dir.path()),
+        &[
+            create("Tidewater", FolderIcon::Heart),
+            Edit::SetRule(site("mail.larchmere.example", profile("p1"))),
+        ],
+    );
+    let database = fs::read(database_path(launcher_dir.path())).unwrap();
+
+    let unchanged = after_a_session(&database, |store| {
         edited(
-            &mut open(launcher_dir.path()),
+            store,
             &[
-                Edit::CreateFolder("Tidewater".to_owned()),
-                Edit::ChooseOrder(order),
+                Edit::SetFolderIcon {
+                    folder: FolderId(1),
+                    icon: FolderIcon::Heart,
+                },
+                Edit::SetRule(site("mail.larchmere.example", profile("p1"))),
+                Edit::RemoveRule(host("docs.larchmere.example")),
             ],
         );
+    });
 
-        assert_eq!(open(launcher_dir.path()).layout().order, order);
-    }
+    assert_eq!(unchanged, after_a_session(&database, |_| ()));
 }
 
 #[test]
@@ -287,7 +601,10 @@ fn a_database_left_unclean_by_a_launcher_that_stopped_abruptly_opens_with_its_la
     let launcher_dir = tempfile::tempdir().unwrap();
     let layout = edited(
         &mut open(launcher_dir.path()),
-        &[Edit::Pin(profile("p2")), Edit::ChooseOrder(Order::Name)],
+        &[
+            Edit::Pin(profile("p2")),
+            launch("p2", 1_700_000_000, Some("mail.larchmere.example"), true),
+        ],
     );
     left_unclean(launcher_dir.path());
 
@@ -323,19 +640,21 @@ fn an_edit_drops_from_the_database_the_keys_of_profiles_gone_from_the_catalog() 
     edited(
         &mut store,
         &[
-            Edit::CreateFolder("Tidewater".to_owned()),
+            create("Tidewater", FolderIcon::Folder),
             Edit::File {
                 profile: profile("p2"),
                 folder: FolderId(1),
             },
             Edit::Pin(profile("p2")),
             Edit::Pin(profile("p3")),
+            launch("p2", 1_700_000_000, Some("mail.larchmere.example"), true),
+            launch("p3", 1_700_000_100, Some("docs.larchmere.example"), true),
         ],
     );
 
     store
         .edit_layout(
-            &Edit::ChooseOrder(Order::Name),
+            &create("Kiln", FolderIcon::Folder),
             &catalog(&["p3"]),
             &read_whole(&[QUILLMERE]),
         )
@@ -343,9 +662,22 @@ fn an_edit_drops_from_the_database_the_keys_of_profiles_gone_from_the_catalog() 
     drop(store);
 
     let reopened = open(launcher_dir.path());
+    let layout = reopened.layout();
     assert_eq!(
-        (&reopened.layout().pinned, &reopened.layout().filed),
-        (&vec![profile("p3")], &BTreeMap::new())
+        (
+            &layout.pinned,
+            &layout.filed,
+            layout.uses.keys().collect::<Vec<_>>(),
+            &layout.rules,
+            &layout.last_opened
+        ),
+        (
+            &vec![profile("p3")],
+            &BTreeMap::new(),
+            vec![&profile("p3")],
+            &vec![site("docs.larchmere.example", profile("p3"))],
+            &vec![site("docs.larchmere.example", profile("p3"))]
+        )
     );
 }
 
@@ -378,20 +710,26 @@ fn an_edit_keeps_in_the_database_the_keys_under_a_folder_that_was_not_read_whole
     let kestrel = profile_in(KESTREL, "Profile 2");
     let read = BTreeSet::from([kestrel.clone(), profile("p1")]);
     for edit in [
-        Edit::CreateFolder("Tidewater".to_owned()),
+        create("Tidewater", FolderIcon::Folder),
         Edit::File {
             profile: kestrel.clone(),
             folder: FolderId(1),
         },
         Edit::Pin(kestrel.clone()),
         Edit::Pin(profile("p1")),
+        Edit::RecordLaunch {
+            profile: kestrel.clone(),
+            at: at(1_700_000_000, 0),
+            host: Some(host("mail.larchmere.example")),
+            always: true,
+        },
     ] {
         store.edit_layout(&edit, &read, &BTreeSet::new()).unwrap();
     }
 
     store
         .edit_layout(
-            &Edit::ChooseOrder(Order::Name),
+            &create("Kiln", FolderIcon::Folder),
             &BTreeSet::new(),
             &read_whole(&[QUILLMERE]),
         )
@@ -399,11 +737,22 @@ fn an_edit_keeps_in_the_database_the_keys_under_a_folder_that_was_not_read_whole
     drop(store);
 
     let reopened = open(launcher_dir.path());
+    let layout = reopened.layout();
+    let mail = vec![site("mail.larchmere.example", kestrel.clone())];
     assert_eq!(
-        (&reopened.layout().pinned, &reopened.layout().filed),
+        (
+            &layout.pinned,
+            &layout.filed,
+            layout.uses.keys().collect::<Vec<_>>(),
+            &layout.rules,
+            &layout.last_opened
+        ),
         (
             &vec![kestrel.clone()],
-            &BTreeMap::from([(kestrel, FolderId(1))])
+            &BTreeMap::from([(kestrel.clone(), FolderId(1))]),
+            vec![&kestrel],
+            &mail,
+            &mail
         )
     );
 }
@@ -424,14 +773,14 @@ fn a_file_that_is_not_a_database_is_reported_refuses_every_edit_and_is_left_as_i
 
 #[test]
 fn a_database_of_a_newer_schema_is_reported_refuses_every_edit_and_is_left_as_it_was() {
-    let launcher_dir = launcher_dir_with_row(SCHEMA, 2);
+    let launcher_dir = launcher_dir_with_row(SCHEMA, 3);
 
     let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
 
     assert!(
         matches!(
             &*failure,
-            StoreError::NewerSchema { path, version: 2 } if *path == database_path(launcher_dir.path())
+            StoreError::NewerSchema { path, version: 3 } if *path == database_path(launcher_dir.path())
         ),
         "{failure:?}"
     );
@@ -439,20 +788,20 @@ fn a_database_of_a_newer_schema_is_reported_refuses_every_edit_and_is_left_as_it
 
 #[test]
 fn an_unclean_database_of_a_newer_schema_is_reported_refuses_every_edit_and_is_left_as_it_was() {
-    let launcher_dir = launcher_dir_with_row(SCHEMA, 2);
+    let launcher_dir = launcher_dir_with_row(SCHEMA, 3);
     left_unclean(launcher_dir.path());
 
     let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
 
     assert!(
-        matches!(&*failure, StoreError::NewerSchema { version: 2, .. }),
+        matches!(&*failure, StoreError::NewerSchema { version: 3, .. }),
         "{failure:?}"
     );
 }
 
 #[test]
 fn a_database_of_the_current_schema_opens() {
-    let launcher_dir = launcher_dir_with_row(SCHEMA, 1);
+    let launcher_dir = launcher_dir_with_row(SCHEMA, 2);
 
     let store = open(launcher_dir.path());
 
@@ -464,19 +813,175 @@ fn an_edit_records_the_schema_version() {
     let launcher_dir = tempfile::tempdir().unwrap();
     edited(
         &mut open(launcher_dir.path()),
-        &[Edit::CreateFolder("Tidewater".to_owned())],
+        &[create("Tidewater", FolderIcon::Folder)],
     );
 
-    let database = Database::create(database_path(launcher_dir.path())).unwrap();
+    assert_eq!(schema_version_of(launcher_dir.path()), Some(2));
+}
+
+fn stored_closing(launcher_dir: &Path) -> Option<bool> {
+    let database = Database::create(database_path(launcher_dir)).unwrap();
     let transaction = database.begin_read().unwrap();
-    let version = transaction
-        .open_table(SCHEMA)
+    transaction
+        .open_table(CLOSE_AFTER_LAUNCH)
         .unwrap()
         .get(())
         .unwrap()
-        .map(|version| version.value());
+        .map(|close| close.value())
+}
 
-    assert_eq!(version, Some(1));
+#[test]
+fn a_version_one_database_opens_at_version_two_with_its_folders_pins_filings_and_settings_kept_but_a_stored_false_for_closing()
+ {
+    let launcher_dir = launcher_dir_at_version_one();
+
+    let store = open(launcher_dir.path());
+
+    assert!(store.failure().is_none(), "{:?}", store.failure());
+    assert_eq!(
+        (store.layout(), store.settings()),
+        (&migrated_layout(), &migrated_settings())
+    );
+    drop(store);
+    assert_eq!(
+        (
+            schema_version_of(launcher_dir.path()),
+            stored_closing(launcher_dir.path())
+        ),
+        (Some(2), None)
+    );
+}
+
+#[test]
+fn migrating_keeps_a_stored_true_for_closing_after_a_launch() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    with_database(launcher_dir.path(), |transaction| {
+        write_version_one(transaction);
+        transaction
+            .open_table(CLOSE_AFTER_LAUNCH)
+            .unwrap()
+            .insert((), true)
+            .unwrap();
+    });
+
+    drop(open(launcher_dir.path()));
+
+    assert_eq!(stored_closing(launcher_dir.path()), Some(true));
+}
+
+#[test]
+fn a_version_one_database_with_damaged_pages_is_unreadable_and_left_as_it_was() {
+    let database = fs::read(database_path(launcher_dir_at_version_one().path())).unwrap();
+
+    for divisor in [16, 8, 4, 2] {
+        let launcher_dir = tempfile::tempdir().unwrap();
+        let mut damaged = database.clone();
+        let start = damaged.len() / divisor;
+        damaged[start..start + 4096].fill(0xA5);
+        fs::write(database_path(launcher_dir.path()), &damaged).unwrap();
+
+        let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
+
+        assert!(
+            matches!(&*failure, StoreError::Unreadable { .. }),
+            "{divisor}: {failure:?}"
+        );
+    }
+}
+
+#[test]
+fn a_version_one_database_with_a_theme_this_version_does_not_know_is_reported_and_left_as_it_was() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    with_database(launcher_dir.path(), |transaction| {
+        write_version_one(transaction);
+        transaction
+            .open_table(THEME)
+            .unwrap()
+            .insert((), 7)
+            .unwrap();
+    });
+
+    let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
+
+    assert!(
+        matches!(&*failure, StoreError::UnknownTheme { code: 7, .. }),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn a_migrated_database_reads_back_after_a_reopen_at_version_two_without_the_ordering() {
+    let launcher_dir = launcher_dir_at_version_one();
+    drop(open(launcher_dir.path()));
+
+    let reopened = open(launcher_dir.path());
+    assert!(reopened.failure().is_none(), "{:?}", reopened.failure());
+    let layout = reopened.layout().clone();
+    drop(reopened);
+
+    let database = Database::create(database_path(launcher_dir.path())).unwrap();
+    let transaction = database.begin_read().unwrap();
+    assert!(matches!(
+        transaction.open_table(version_one::ORDER),
+        Err(TableError::TableDoesNotExist(_))
+    ));
+    drop((transaction, database));
+    assert_eq!(
+        (schema_version_of(launcher_dir.path()), layout),
+        (Some(2), migrated_layout())
+    );
+}
+
+#[test]
+fn reopening_a_migrated_database_writes_no_more_than_a_bare_open_of_it() {
+    let launcher_dir = launcher_dir_at_version_one();
+    drop(open(launcher_dir.path()));
+    let migrated = fs::read(database_path(launcher_dir.path())).unwrap();
+    let bare = tempfile::tempdir().unwrap();
+    fs::write(database_path(bare.path()), &migrated).unwrap();
+    drop(Database::create(database_path(bare.path())).unwrap());
+
+    let reopened = after_a_session(&migrated, |_| ());
+
+    assert_eq!(reopened, fs::read(database_path(bare.path())).unwrap());
+}
+
+#[test]
+fn a_version_one_database_left_unclean_migrates() {
+    let launcher_dir = launcher_dir_at_version_one();
+    left_unclean(launcher_dir.path());
+
+    let store = open(launcher_dir.path());
+
+    assert!(store.failure().is_none(), "{:?}", store.failure());
+    assert_eq!(store.layout(), &migrated_layout());
+}
+
+#[test]
+fn a_version_one_database_whose_copy_cannot_be_migrated_is_reported_and_left_as_it_was() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    with_database(launcher_dir.path(), |transaction| {
+        transaction
+            .open_table(SCHEMA)
+            .unwrap()
+            .insert((), version_one::VERSION)
+            .unwrap();
+        transaction
+            .open_table(FOLDERS)
+            .unwrap()
+            .insert(0, (1, "Tidewater", 0))
+            .unwrap();
+    });
+
+    let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
+
+    assert!(
+        matches!(
+            &*failure,
+            StoreError::Unmigratable { path, version: 1, .. } if *path == database_path(launcher_dir.path())
+        ),
+        "{failure:?}"
+    );
 }
 
 #[test]
@@ -599,7 +1104,7 @@ fn a_database_with_damaged_pages_is_unreadable_and_left_as_it_was() {
     edited(
         &mut open(written.path()),
         &[
-            Edit::CreateFolder("Tidewater".to_owned()),
+            create("Tidewater", FolderIcon::Folder),
             Edit::Pin(profile("p2")),
         ],
     );
@@ -623,7 +1128,7 @@ fn a_database_with_damaged_pages_is_unreadable_and_left_as_it_was() {
 
 #[test]
 fn a_table_of_another_shape_makes_the_database_unreadable_and_leaves_it_as_it_was() {
-    let launcher_dir = launcher_dir_with_order_table_of_another_shape();
+    let launcher_dir = launcher_dir_with_folders_table_of_another_shape();
 
     let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
 
@@ -635,7 +1140,7 @@ fn a_table_of_another_shape_makes_the_database_unreadable_and_leaves_it_as_it_wa
 
 #[test]
 fn an_unclean_database_with_a_table_of_another_shape_is_unreadable_and_left_as_it_was() {
-    let launcher_dir = launcher_dir_with_order_table_of_another_shape();
+    let launcher_dir = launcher_dir_with_folders_table_of_another_shape();
     left_unclean(launcher_dir.path());
 
     let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
@@ -646,27 +1151,64 @@ fn an_unclean_database_with_a_table_of_another_shape_is_unreadable_and_left_as_i
     );
 }
 
+fn launcher_dir_with_folder_icon(code: u8) -> TempDir {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    with_database(launcher_dir.path(), |transaction| {
+        transaction
+            .open_table(FOLDERS)
+            .unwrap()
+            .insert(0, (1, "Tidewater", code))
+            .unwrap();
+    });
+    launcher_dir
+}
+
 #[test]
-fn an_ordering_this_version_does_not_know_is_reported_and_the_database_left_as_it_was() {
-    let launcher_dir = launcher_dir_with_row(ORDER, 9);
+fn a_folder_icon_this_version_does_not_know_is_reported_and_the_database_left_as_it_was() {
+    let launcher_dir = launcher_dir_with_folder_icon(30);
 
     let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
 
     assert!(
-        matches!(&*failure, StoreError::UnknownOrder { code: 9, .. }),
+        matches!(
+            &*failure,
+            StoreError::UnknownFolderIcon { path, code: 30 } if *path == database_path(launcher_dir.path())
+        ),
         "{failure:?}"
     );
 }
 
 #[test]
-fn an_unclean_database_with_an_ordering_this_version_does_not_know_is_left_as_it_was() {
-    let launcher_dir = launcher_dir_with_row(ORDER, 9);
+fn an_unclean_database_with_a_folder_icon_this_version_does_not_know_is_left_as_it_was() {
+    let launcher_dir = launcher_dir_with_folder_icon(200);
     left_unclean(launcher_dir.path());
 
     let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
 
     assert!(
-        matches!(&*failure, StoreError::UnknownOrder { code: 9, .. }),
+        matches!(&*failure, StoreError::UnknownFolderIcon { code: 200, .. }),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn a_use_at_a_time_this_system_cannot_hold_is_reported_and_the_database_left_as_it_was() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    with_database(launcher_dir.path(), |transaction| {
+        transaction
+            .open_table(USES)
+            .unwrap()
+            .insert((QUILLMERE, "p1"), (u64::MAX, 0, 1))
+            .unwrap();
+    });
+
+    let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
+
+    assert!(
+        matches!(
+            &*failure,
+            StoreError::TimeOutOfRange { path, seconds: u64::MAX } if *path == database_path(launcher_dir.path())
+        ),
         "{failure:?}"
     );
 }
@@ -677,14 +1219,14 @@ fn a_settings_edit_returns_the_settings_it_made() {
     let mut store = open(launcher_dir.path());
 
     let settings = store
-        .edit_settings(&SettingsEdit::SetCloseAfterLaunch(true))
+        .edit_settings(&SettingsEdit::SetCloseAfterLaunch(false))
         .unwrap()
         .clone();
 
     assert_eq!(
         settings,
         Settings {
-            close_after_launch: true,
+            close_after_launch: false,
             ..Settings::default()
         }
     );
@@ -698,7 +1240,7 @@ fn every_setting_and_every_added_browser_survive_a_reopen() {
         &mut open(launcher_dir.path()),
         &[
             SettingsEdit::ChooseTheme(Theme::Dark),
-            SettingsEdit::SetCloseAfterLaunch(true),
+            SettingsEdit::SetCloseAfterLaunch(false),
             record(-1280, 64, 1366, 742),
             add(&machine.ospreyton, &machine.kiln),
             add(&machine.heronwick, &machine.kiln),
@@ -713,7 +1255,7 @@ fn every_setting_and_every_added_browser_survive_a_reopen() {
         reopened.settings(),
         &Settings {
             theme: Theme::Dark,
-            close_after_launch: true,
+            close_after_launch: false,
             geometry: Some(Geometry {
                 position: Position { x: -1280, y: 64 },
                 size: Size::new(1366, 742).unwrap(),
@@ -743,7 +1285,7 @@ fn every_theme_survives_a_reopen() {
         with_settings(
             &mut open(launcher_dir.path()),
             &[
-                SettingsEdit::SetCloseAfterLaunch(true),
+                SettingsEdit::SetCloseAfterLaunch(false),
                 SettingsEdit::ChooseTheme(theme),
             ],
         );
@@ -753,17 +1295,39 @@ fn every_theme_survives_a_reopen() {
 }
 
 #[test]
-fn closing_after_a_launch_turned_back_off_survives_a_reopen() {
+fn closing_after_a_launch_turned_off_survives_a_reopen() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    with_settings(
+        &mut open(launcher_dir.path()),
+        &[SettingsEdit::SetCloseAfterLaunch(false)],
+    );
+
+    assert!(!open(launcher_dir.path()).settings().close_after_launch);
+}
+
+#[test]
+fn closing_after_a_launch_turned_back_on_survives_a_reopen() {
     let launcher_dir = tempfile::tempdir().unwrap();
     with_settings(
         &mut open(launcher_dir.path()),
         &[
-            SettingsEdit::SetCloseAfterLaunch(true),
             SettingsEdit::SetCloseAfterLaunch(false),
+            SettingsEdit::SetCloseAfterLaunch(true),
         ],
     );
 
-    assert!(!open(launcher_dir.path()).settings().close_after_launch);
+    assert!(open(launcher_dir.path()).settings().close_after_launch);
+}
+
+#[test]
+fn a_database_that_never_kept_the_choice_closes_after_a_launch() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    edited(
+        &mut open(launcher_dir.path()),
+        &[create("Tidewater", FolderIcon::Folder)],
+    );
+
+    assert!(open(launcher_dir.path()).settings().close_after_launch);
 }
 
 #[test]
@@ -773,7 +1337,7 @@ fn a_settings_edit_that_changes_nothing_writes_nothing() {
         &mut open(launcher_dir.path()),
         &[
             SettingsEdit::ChooseTheme(Theme::Light),
-            SettingsEdit::SetCloseAfterLaunch(true),
+            SettingsEdit::SetCloseAfterLaunch(false),
             record(30, 45, 1100, 700),
         ],
     );
@@ -784,7 +1348,7 @@ fn a_settings_edit_that_changes_nothing_writes_nothing() {
             store,
             &[
                 SettingsEdit::ChooseTheme(Theme::Light),
-                SettingsEdit::SetCloseAfterLaunch(true),
+                SettingsEdit::SetCloseAfterLaunch(false),
                 record(30, 45, 1100, 700),
             ],
         );
@@ -835,7 +1399,7 @@ fn a_layout_edit_leaves_the_settings_as_they_were_after_a_reopen() {
     edited(
         &mut store,
         &[
-            Edit::CreateFolder("Tidewater".to_owned()),
+            create("Tidewater", FolderIcon::Folder),
             Edit::Pin(profile("p1")),
         ],
     );
@@ -852,9 +1416,9 @@ fn a_settings_edit_leaves_the_layout_as_it_was_after_a_reopen() {
     let layout = edited(
         &mut store,
         &[
-            Edit::CreateFolder("Tidewater".to_owned()),
+            create("Tidewater", FolderIcon::Folder),
             Edit::Pin(profile("p1")),
-            Edit::ChooseOrder(Order::Recent),
+            launch("p1", 1_700_000_000, Some("mail.larchmere.example"), true),
         ],
     );
 
@@ -911,5 +1475,21 @@ proptest! {
 
         let reopened = open(launcher_dir.path());
         prop_assert_eq!(reopened.settings(), &settings);
+    }
+
+    #[test]
+    fn any_sequence_of_layout_edits_reads_back_equal_after_a_reopen(
+        edits in prop::collection::vec(any_edit(), 0..30),
+    ) {
+        let launcher_dir = tempfile::tempdir().unwrap();
+        let mut store = open(launcher_dir.path());
+        for edit in &edits {
+            let _ = store.edit_layout(edit, &the_catalog(), &BTreeSet::new());
+        }
+        let layout = store.layout().clone();
+        drop(store);
+
+        let reopened = open(launcher_dir.path());
+        prop_assert_eq!(reopened.layout(), &layout);
     }
 }

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use browser_launcher_core::catalog::ProfileId;
 use browser_launcher_core::launch::{LaunchRequest, Link};
-use browser_launcher_core::layout::{Edit, Folder, FolderId};
+use browser_launcher_core::layout::{Edit, Folder, FolderIcon, FolderId};
 
 use super::{CardAction, Choice, Item, MenuEntry, menu, pin_toggle};
 
@@ -22,10 +22,12 @@ fn folders() -> [Folder; 2] {
         Folder {
             id: FolderId(9),
             name: "Tidewater".to_owned(),
+            icon: FolderIcon::Leaf,
         },
         Folder {
             id: FolderId(4),
             name: "Kiln".to_owned(),
+            icon: FolderIcon::Leaf,
         },
     ]
 }

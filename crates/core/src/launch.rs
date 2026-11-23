@@ -8,6 +8,20 @@ pub use self::link::{Link, LinkError, shortened};
 use crate::catalog::Profile;
 use crate::table::ProfileSelector;
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Host(String);
+
+impl Host {
+    pub(crate) fn new(text: &str) -> Self {
+        Self(text.to_owned())
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LaunchRequest {
     pub private_window: bool,

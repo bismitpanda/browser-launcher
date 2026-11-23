@@ -1,7 +1,9 @@
 use std::str::FromStr;
 
 use unicode_segmentation::UnicodeSegmentation;
-use url::Url;
+use url::{Position, Url};
+
+use crate::launch::Host;
 
 const LONGEST_SHOWN: usize = 80;
 const SHOWN_START: usize = 56;
@@ -26,6 +28,11 @@ impl Link {
     #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_str()
+    }
+
+    #[must_use]
+    pub fn host(&self) -> Host {
+        Host::new(&self.0[Position::BeforeHost..Position::AfterHost])
     }
 }
 

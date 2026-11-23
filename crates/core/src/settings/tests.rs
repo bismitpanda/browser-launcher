@@ -38,12 +38,12 @@ fn ids(settings: &Settings) -> Vec<u64> {
 }
 
 #[test]
-fn new_settings_follow_the_system_theme_stay_open_after_a_launch_and_hold_no_geometry_or_browser() {
+fn new_settings_follow_the_system_theme_close_after_a_launch_and_hold_no_geometry_or_browser() {
     assert_eq!(
         Settings::default(),
         Settings {
             theme: Theme::System,
-            close_after_launch: false,
+            close_after_launch: true,
             geometry: None,
             added: Vec::new(),
         }
@@ -61,20 +61,20 @@ fn choosing_a_theme_replaces_the_one_chosen_before() {
 }
 
 #[test]
-fn closing_after_a_launch_can_be_turned_on() {
-    let settings = applied(&[SettingsEdit::SetCloseAfterLaunch(true)]);
+fn closing_after_a_launch_can_be_turned_off() {
+    let settings = applied(&[SettingsEdit::SetCloseAfterLaunch(false)]);
 
-    assert!(settings.close_after_launch);
+    assert!(!settings.close_after_launch);
 }
 
 #[test]
-fn closing_after_a_launch_can_be_turned_back_off() {
+fn closing_after_a_launch_can_be_turned_back_on() {
     let settings = applied(&[
-        SettingsEdit::SetCloseAfterLaunch(true),
         SettingsEdit::SetCloseAfterLaunch(false),
+        SettingsEdit::SetCloseAfterLaunch(true),
     ]);
 
-    assert!(!settings.close_after_launch);
+    assert!(settings.close_after_launch);
 }
 
 #[test]

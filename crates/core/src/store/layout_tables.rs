@@ -1,59 +1,82 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::time::{Duration, UNIX_EPOCH};
 
 use redb::{ReadTransaction, ReadableTable, TableDefinition, WriteTransaction};
 
-use crate::catalog::{Order, ProfileId};
-use crate::layout::{Folder, FolderId, Layout};
-use crate::store::existing;
+use crate::catalog::ProfileId;
+use crate::launch::Host;
+use crate::layout::{Folder, FolderIcon, FolderId, Layout, Site, Use};
+use crate::store::{EditError, existing};
 
-const FOLDERS: TableDefinition<u64, (u64, &str)> = TableDefinition::new("folders");
+pub const FOLDERS: TableDefinition<u64, (u64, &str, u8)> = TableDefinition::new("folders");
 
-const FILED: TableDefinition<(&str, &str), u64> = TableDefinition::new("filed");
+pub const FILED: TableDefinition<(&str, &str), u64> = TableDefinition::new("filed");
 
-const PINNED: TableDefinition<u64, (&str, &str)> = TableDefinition::new("pinned");
+pub const PINNED: TableDefinition<u64, (&str, &str)> = TableDefinition::new("pinned");
 
-pub const ORDER: TableDefinition<(), u8> = TableDefinition::new("order");
+pub const USES: TableDefinition<(&str, &str), (u64, u32, u64)> = TableDefinition::new("uses");
+
+const RULES: TableDefinition<u64, (&str, &str, &str)> = TableDefinition::new("rules");
+
+const LAST_OPENED: TableDefinition<u64, (&str, &str, &str)> = TableDefinition::new("last_opened");
 
 type Key<'a> = (&'a str, &'a str);
 
-pub struct UnknownOrder(pub u8);
+type StoredSite<'a> = (&'a str, &'a str, &'a str);
+
+pub enum Unknown {
+    FolderIcon(u8),
+    Time(u64),
+}
 
 pub struct Encoded<'a> {
-    folders: Vec<(u64, &'a str)>,
+    folders: Vec<(u64, &'a str, u8)>,
     filed: Vec<(Key<'a>, u64)>,
     pinned: Vec<Key<'a>>,
-    order: u8,
+    uses: Vec<(Key<'a>, (u64, u32, u64))>,
+    rules: Vec<StoredSite<'a>>,
+    last_opened: Vec<StoredSite<'a>>,
 }
 
 pub fn key(profile: &ProfileId) -> Option<Key<'_>> {
     Some((profile.data_dir.to_str()?, profile.selector.to_str()?))
 }
 
-pub fn encode(layout: &Layout) -> Result<Encoded<'_>, &ProfileId> {
-    let stored = |profile| key(profile).ok_or(profile);
+pub fn encode(layout: &Layout) -> Result<Encoded<'_>, EditError> {
     Ok(Encoded {
         folders: layout
             .folders
             .iter()
-            .map(|folder| (folder.id.0, folder.name.as_str()))
+            .map(|folder| (folder.id.0, folder.name.as_str(), folder.icon.code()))
             .collect(),
         filed: layout
             .filed
             .iter()
             .map(|(profile, folder)| Ok((stored(profile)?, folder.0)))
-            .collect::<Result<_, _>>()?,
+            .collect::<Result<_, EditError>>()?,
         pinned: layout.pinned.iter().map(stored).collect::<Result<_, _>>()?,
-        order: order_code(layout.order),
+        uses: layout
+            .uses
+            .iter()
+            .map(|(profile, used)| {
+                let since = used
+                    .last
+                    .duration_since(UNIX_EPOCH)
+                    .map_err(|_| EditError::BeforeEpoch { at: used.last })?;
+                Ok((
+                    stored(profile)?,
+                    (since.as_secs(), since.subsec_nanos(), used.count),
+                ))
+            })
+            .collect::<Result<_, EditError>>()?,
+        rules: stored_sites(&layout.rules)?,
+        last_opened: stored_sites(&layout.last_opened)?,
     })
 }
 
 pub fn write(transaction: &WriteTransaction, encoded: &Encoded) -> Result<(), redb::Error> {
-    let mut folders = transaction.open_table(FOLDERS)?;
-    folders.retain(|_, _| false)?;
-    for (position, folder) in (0_u64..).zip(&encoded.folders) {
-        folders.insert(position, folder)?;
-    }
+    write_folders(transaction, &encoded.folders)?;
     let mut filed = transaction.open_table(FILED)?;
     filed.retain(|_, _| false)?;
     for (profile, folder) in &encoded.filed {
@@ -64,19 +87,46 @@ pub fn write(transaction: &WriteTransaction, encoded: &Encoded) -> Result<(), re
     for (position, profile) in (0_u64..).zip(&encoded.pinned) {
         pinned.insert(position, profile)?;
     }
-    transaction.open_table(ORDER)?.insert((), encoded.order)?;
+    let mut uses = transaction.open_table(USES)?;
+    uses.retain(|_, _| false)?;
+    for (profile, used) in &encoded.uses {
+        uses.insert(profile, used)?;
+    }
+    for (definition, sites) in [(RULES, &encoded.rules), (LAST_OPENED, &encoded.last_opened)] {
+        let mut table = transaction.open_table(definition)?;
+        table.retain(|_, _| false)?;
+        for (position, site) in (0_u64..).zip(sites) {
+            table.insert(position, site)?;
+        }
+    }
     Ok(())
 }
 
-pub fn read(transaction: &ReadTransaction) -> Result<Result<Layout, UnknownOrder>, redb::Error> {
+pub fn write_folders(
+    transaction: &WriteTransaction,
+    folders: &[(u64, &str, u8)],
+) -> Result<(), redb::Error> {
+    let mut table = transaction.open_table(FOLDERS)?;
+    table.retain(|_, _| false)?;
+    for (position, folder) in (0_u64..).zip(folders) {
+        table.insert(position, folder)?;
+    }
+    Ok(())
+}
+
+pub fn read(transaction: &ReadTransaction) -> Result<Result<Layout, Unknown>, redb::Error> {
     let mut layout = Layout::default();
     if let Some(table) = existing(transaction, FOLDERS)? {
         for entry in table.iter()? {
             let (_, folder) = entry?;
-            let (id, name) = folder.value();
+            let (id, name, code) = folder.value();
+            let Some(icon) = FolderIcon::from_code(code) else {
+                return Ok(Err(Unknown::FolderIcon(code)));
+            };
             layout.folders.push(Folder {
                 id: FolderId(id),
                 name: name.to_owned(),
+                icon,
             });
         }
     }
@@ -93,37 +143,65 @@ pub fn read(transaction: &ReadTransaction) -> Result<Result<Layout, UnknownOrder
             layout.pinned.push(profile_id(entry?.1.value()));
         }
     }
-    if let Some(table) = existing(transaction, ORDER)?
-        && let Some(code) = table.get(())?
-    {
-        match order(code.value()) {
-            Some(order) => layout.order = order,
-            None => return Ok(Err(UnknownOrder(code.value()))),
+    if let Some(table) = existing(transaction, USES)? {
+        for entry in table.iter()? {
+            let (profile, used) = entry?;
+            let (seconds, nanoseconds, count) = used.value();
+            let Some(last) = Duration::from_secs(seconds)
+                .checked_add(Duration::from_nanos(nanoseconds.into()))
+                .and_then(|since| UNIX_EPOCH.checked_add(since))
+            else {
+                return Ok(Err(Unknown::Time(seconds)));
+            };
+            layout
+                .uses
+                .insert(profile_id(profile.value()), Use { last, count });
         }
     }
+    layout.rules = read_sites(transaction, RULES)?;
+    layout.last_opened = read_sites(transaction, LAST_OPENED)?;
     Ok(Ok(layout))
+}
+
+fn stored(profile: &ProfileId) -> Result<Key<'_>, EditError> {
+    key(profile).ok_or_else(|| EditError::ProfileNotUnicode {
+        profile: profile.clone(),
+    })
+}
+
+fn stored_sites(sites: &[Site]) -> Result<Vec<StoredSite<'_>>, EditError> {
+    sites
+        .iter()
+        .map(|site| {
+            let (data_dir, selector) = stored(&site.profile)?;
+            Ok((site.host.as_str(), data_dir, selector))
+        })
+        .collect()
+}
+
+fn read_sites(
+    transaction: &ReadTransaction,
+    definition: TableDefinition<u64, StoredSite>,
+) -> Result<Vec<Site>, redb::Error> {
+    let Some(table) = existing(transaction, definition)? else {
+        return Ok(Vec::new());
+    };
+    table
+        .iter()?
+        .map(|entry| {
+            let (_, site) = entry?;
+            let (host, data_dir, selector) = site.value();
+            Ok(Site {
+                host: Host::new(host),
+                profile: profile_id((data_dir, selector)),
+            })
+        })
+        .collect()
 }
 
 fn profile_id((data_dir, selector): Key) -> ProfileId {
     ProfileId {
         data_dir: PathBuf::from(data_dir),
         selector: OsString::from(selector),
-    }
-}
-
-const fn order_code(order: Order) -> u8 {
-    match order {
-        Order::Name => 0,
-        Order::Recent => 1,
-        Order::Browser => 2,
-    }
-}
-
-const fn order(code: u8) -> Option<Order> {
-    match code {
-        0 => Some(Order::Name),
-        1 => Some(Order::Recent),
-        2 => Some(Order::Browser),
-        _ => None,
     }
 }

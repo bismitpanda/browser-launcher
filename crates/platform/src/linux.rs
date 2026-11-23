@@ -84,11 +84,13 @@ mod tests {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
+    use std::time::{Duration, UNIX_EPOCH};
 
     use browser_launcher_core::DirectoryError;
     use browser_launcher_core::catalog::ProfileId;
     use browser_launcher_core::installed::{DataDirError, Identifier};
-    use browser_launcher_core::layout::{Edit, FolderId};
+    use browser_launcher_core::launch::Link;
+    use browser_launcher_core::layout::{Edit, FolderIcon, FolderId, Site};
     use browser_launcher_core::locate::Directories;
     use browser_launcher_core::settings::{Settings, SettingsEdit, SettingsError};
     use browser_launcher_core::store::{EditError, Store};
@@ -362,11 +364,18 @@ mod tests {
         let catalog = BTreeSet::from(unstorable.clone());
         store
             .edit_layout(
-                &Edit::CreateFolder("Tidewater".to_owned()),
+                &Edit::CreateFolder {
+                    name: "Tidewater".to_owned(),
+                    icon: FolderIcon::Flask,
+                },
                 &catalog,
                 &BTreeSet::new(),
             )
             .unwrap();
+        let host = "https://mail.larchmere.example/inbox"
+            .parse::<Link>()
+            .unwrap()
+            .host();
 
         for profile in unstorable {
             for edit in [
@@ -377,6 +386,16 @@ mod tests {
                     folder: FolderId(1),
                 },
                 Edit::Unfile(profile.clone()),
+                Edit::SetRule(Site {
+                    host: host.clone(),
+                    profile: profile.clone(),
+                }),
+                Edit::RecordLaunch {
+                    profile: profile.clone(),
+                    at: UNIX_EPOCH + Duration::from_secs(1_700_000_000),
+                    host: Some(host.clone()),
+                    always: true,
+                },
             ] {
                 let refused = store.edit_layout(&edit, &catalog, &BTreeSet::new());
 

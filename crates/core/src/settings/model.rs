@@ -78,10 +78,21 @@ impl AddedBrowser {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     pub theme: Theme,
     pub close_after_launch: bool,
     pub geometry: Option<Geometry>,
     pub added: Vec<AddedBrowser>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: Theme::default(),
+            close_after_launch: true,
+            geometry: None,
+            added: Vec::new(),
+        }
+    }
 }

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use browser_launcher_core::catalog::ProfileId;
-use browser_launcher_core::layout::{Folder, FolderId, Layout, LayoutError};
+use browser_launcher_core::layout::{Folder, FolderIcon, FolderId, Layout, LayoutError};
 use browser_launcher_core::session::SessionError;
 use browser_launcher_core::store::EditError;
 
@@ -21,10 +21,12 @@ fn filed(folders: &[u64]) -> Layout {
             Folder {
                 id: FolderId(3),
                 name: "Tidewater".to_owned(),
+                icon: FolderIcon::Leaf,
             },
             Folder {
                 id: FolderId(8),
                 name: "Kiln".to_owned(),
+                icon: FolderIcon::Leaf,
             },
         ],
         filed: folders

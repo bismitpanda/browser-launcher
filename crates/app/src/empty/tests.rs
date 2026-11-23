@@ -1,4 +1,4 @@
-use browser_launcher_core::layout::{Folder, FolderId, Layout};
+use browser_launcher_core::layout::{Folder, FolderIcon, FolderId, Layout};
 use browser_launcher_core::session::{Browser, Filter, View};
 use browser_launcher_core::table::Family;
 
@@ -18,6 +18,7 @@ fn filed() -> Layout {
         folders: vec![Folder {
             id: FolderId(6),
             name: "Tidewater".to_owned(),
+            icon: FolderIcon::Leaf,
         }],
         ..Layout::default()
     }

@@ -7,7 +7,7 @@ use std::iter;
 use browser_launcher_core::instance::ClaimError;
 use browser_launcher_core::launch::LinkError;
 use browser_launcher_core::session::SessionError;
-use browser_launcher_core::store::StoreError;
+use browser_launcher_core::store::{EditError, StoreError};
 
 #[must_use]
 pub fn explained(error: &(dyn Error + 'static)) -> String {
@@ -49,6 +49,14 @@ pub fn chooser_line(error: &(dyn Error + 'static)) -> String {
 #[must_use]
 pub fn start_line(name: &str, browser: &str, error: &SessionError) -> String {
     format!("{name} in {browser} did not start. {}", explained(error))
+}
+
+#[must_use]
+pub fn unrecorded_line(error: &EditError) -> String {
+    format!(
+        "The profile started, but its use was not kept. {}",
+        explained(error)
+    )
 }
 
 #[must_use]

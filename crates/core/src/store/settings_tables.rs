@@ -7,11 +7,12 @@ use crate::store::existing;
 
 pub const THEME: TableDefinition<(), u8> = TableDefinition::new("theme");
 
-const CLOSE_AFTER_LAUNCH: TableDefinition<(), bool> = TableDefinition::new("close_after_launch");
+pub const CLOSE_AFTER_LAUNCH: TableDefinition<(), bool> =
+    TableDefinition::new("close_after_launch");
 
 pub const WINDOW: TableDefinition<(), (i32, i32, i32, i32)> = TableDefinition::new("window");
 
-const ADDED: TableDefinition<u64, (&str, &str, &str)> = TableDefinition::new("added_browsers");
+pub const ADDED: TableDefinition<u64, (&str, &str, &str)> = TableDefinition::new("added_browsers");
 
 pub struct UnknownTheme(pub u8);
 

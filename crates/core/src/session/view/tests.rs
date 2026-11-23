@@ -1,14 +1,13 @@
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use proptest::prelude::*;
 
-use crate::catalog::{FirefoxPicture, Order, Picture, Profile, ProfileId, search};
+use crate::catalog::{FirefoxPicture, Picture, Profile, ProfileId, search};
 use crate::fixture::profile;
 use crate::installed::Command;
-use crate::layout::{Folder, FolderId, Layout};
+use crate::layout::{Folder, FolderIcon, FolderId, Layout};
 use crate::session::{Filter, View, view};
 use crate::table::Family;
 
@@ -53,10 +52,12 @@ fn filed() -> Layout {
             Folder {
                 id: FolderId(1),
                 name: "Tidewater".to_owned(),
+                icon: FolderIcon::Book,
             },
             Folder {
                 id: FolderId(2),
                 name: "Kiln".to_owned(),
+                icon: FolderIcon::Flag,
             },
         ],
         filed: BTreeMap::from([
@@ -90,13 +91,27 @@ fn shown(layout: &Layout, query: &str, filter: Filter) -> (Vec<String>, Vec<Stri
 }
 
 #[test]
-fn every_profile_is_in_the_grid_in_the_browsers_order_when_nothing_is_pinned_or_searched() {
+fn every_profile_is_in_the_grid_in_name_order_when_nothing_is_pinned_or_searched() {
     assert_eq!(
         shown(&Layout::default(), "", Filter::Every),
         (
             vec![],
-            vec!["p2".into(), "p4".into(), "p1".into(), "p3".into()]
+            vec!["p4".into(), "p2".into(), "p1".into(), "p3".into()]
         )
+    );
+}
+
+#[test]
+fn the_grid_orders_names_ignoring_case_and_breaks_ties_by_id() {
+    let profiles = [
+        listed("p3", "kiln", 0, 0),
+        listed("p1", "Kiln", 0, 1),
+        listed("p2", "harbour", 0, 2),
+    ];
+
+    assert_eq!(
+        selectors(&view(&profiles, &Layout::default(), "", Filter::Every)),
+        (vec![], vec!["p2".into(), "p1".into(), "p3".into()])
     );
 }
 
@@ -104,7 +119,7 @@ fn every_profile_is_in_the_grid_in_the_browsers_order_when_nothing_is_pinned_or_
 fn a_query_keeps_only_the_profiles_it_finds() {
     assert_eq!(
         shown(&Layout::default(), "harbour", Filter::Every),
-        (vec![], vec!["p2".into(), "p4".into()])
+        (vec![], vec!["p4".into(), "p2".into()])
     );
 }
 
@@ -125,38 +140,6 @@ fn a_folder_no_profile_is_filed_in_shows_nothing() {
 }
 
 #[test]
-fn the_grid_follows_the_name_ordering_of_the_layout() {
-    let layout = Layout {
-        order: Order::Name,
-        ..Layout::default()
-    };
-
-    assert_eq!(
-        shown(&layout, "", Filter::Every),
-        (
-            vec![],
-            vec!["p4".into(), "p2".into(), "p1".into(), "p3".into()]
-        )
-    );
-}
-
-#[test]
-fn the_grid_follows_the_recent_ordering_of_the_layout() {
-    let layout = Layout {
-        order: Order::Recent,
-        ..Layout::default()
-    };
-
-    assert_eq!(
-        shown(&layout, "", Filter::Every),
-        (
-            vec![],
-            vec!["p3".into(), "p1".into(), "p4".into(), "p2".into()]
-        )
-    );
-}
-
-#[test]
 fn a_pinned_profile_is_in_the_band_and_not_in_the_grid() {
     let layout = pinning(Layout::default(), &["p1", "p3"]);
 
@@ -164,7 +147,7 @@ fn a_pinned_profile_is_in_the_band_and_not_in_the_grid() {
         shown(&layout, "", Filter::Every),
         (
             vec!["p1".into(), "p3".into()],
-            vec!["p2".into(), "p4".into()]
+            vec!["p4".into(), "p2".into()]
         )
     );
 }
@@ -190,11 +173,8 @@ fn the_band_keeps_only_the_pinned_profiles_filed_in_the_folder() {
 }
 
 #[test]
-fn the_band_follows_the_ordering_of_the_layout_and_not_the_order_of_pinning() {
-    let layout = Layout {
-        order: Order::Name,
-        ..pinning(Layout::default(), &["p3", "p2"])
-    };
+fn the_band_is_in_name_order_and_not_in_the_order_of_pinning() {
+    let layout = pinning(Layout::default(), &["p3", "p2"]);
 
     assert_eq!(
         shown(&layout, "", Filter::Every),
@@ -239,17 +219,12 @@ fn any_profiles() -> impl Strategy<Value = Vec<Profile>> {
     })
 }
 
-fn any_order() -> impl Strategy<Value = Order> {
-    prop_oneof![Just(Order::Name), Just(Order::Recent), Just(Order::Browser)]
-}
-
 fn any_layout() -> impl Strategy<Value = Layout> {
     (
         prop::collection::btree_set(0_usize..8, 0..8),
         prop::collection::btree_map(0_usize..8, 1_u64..=3, 0..8),
-        any_order(),
     )
-        .prop_map(|(pinned, filed_in, order)| Layout {
+        .prop_map(|(pinned, filed_in)| Layout {
             pinned: pinned
                 .into_iter()
                 .map(|index| profile(&format!("p{index}")))
@@ -258,7 +233,6 @@ fn any_layout() -> impl Strategy<Value = Layout> {
                 .into_iter()
                 .map(|(index, folder)| (profile(&format!("p{index}")), FolderId(folder)))
                 .collect(),
-            order,
             ..filed()
         })
 }
@@ -285,28 +259,10 @@ fn name_key(profile: &Profile) -> (String, ProfileId) {
     (profile.name.to_lowercase(), profile.id.clone())
 }
 
-fn recent_key(profile: &Profile) -> (bool, Reverse<Option<SystemTime>>, (String, ProfileId)) {
-    (
-        profile.last_used.is_none(),
-        Reverse(profile.last_used),
-        name_key(profile),
-    )
-}
-
-const fn browser_key(profile: &Profile) -> (usize, usize) {
-    (profile.source, profile.browser_order)
-}
-
-fn in_order<K: Ord>(profiles: &[&Profile], key: impl Fn(&Profile) -> K) -> bool {
-    profiles.windows(2).all(|pair| key(pair[0]) <= key(pair[1]))
-}
-
-fn follows(profiles: &[&Profile], order: Order) -> bool {
-    match order {
-        Order::Name => in_order(profiles, name_key),
-        Order::Recent => in_order(profiles, recent_key),
-        Order::Browser => in_order(profiles, browser_key),
-    }
+fn in_name_order(profiles: &[&Profile]) -> bool {
+    profiles
+        .windows(2)
+        .all(|pair| name_key(pair[0]) <= name_key(pair[1]))
 }
 
 proptest! {
@@ -356,7 +312,7 @@ proptest! {
     }
 
     #[test]
-    fn the_band_and_the_grid_each_follow_the_ordering_of_the_layout(
+    fn the_band_and_the_grid_are_each_in_name_order(
         profiles in any_profiles(),
         layout in any_layout(),
         query in any_query(),
@@ -364,7 +320,7 @@ proptest! {
     ) {
         let drawn = view(&profiles, &layout, query, filter);
 
-        prop_assert!(follows(&drawn.pinned, layout.order), "{:?}", drawn.pinned);
-        prop_assert!(follows(&drawn.grid, layout.order), "{:?}", drawn.grid);
+        prop_assert!(in_name_order(&drawn.pinned), "{:?}", drawn.pinned);
+        prop_assert!(in_name_order(&drawn.grid), "{:?}", drawn.grid);
     }
 }

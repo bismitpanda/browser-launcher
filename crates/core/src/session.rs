@@ -7,13 +7,14 @@ use std::error::Error;
 use std::iter;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 pub use self::view::{Filter, View, view};
 use crate::catalog::{CatalogError, Profile, ProfileId, Source, read_catalog, sources};
 use crate::icon::Icon;
 use crate::installed::{Installation, InstalledBrowsers, Listing};
-use crate::launch::{LaunchRequest, StartError, Starter, launch};
-use crate::layout::{Edit, Layout};
+use crate::launch::{LaunchRequest, Link, StartError, Starter, launch};
+use crate::layout::{DeletedFolder, Edit, FolderId, Layout};
 use crate::locate::Directories;
 use crate::settings::{AddedBrowser, Settings, SettingsEdit, UnreadableBrowser, added_sources};
 use crate::store::{EditError, Store, StoreError};
@@ -46,6 +47,12 @@ pub enum SessionError {
     NoSuchProfile { profile: ProfileId },
     #[error(transparent)]
     Start(#[from] StartError),
+}
+
+#[derive(Debug)]
+#[must_use]
+pub struct Launched {
+    pub unrecorded: Option<EditError>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,7 +167,20 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
         Ok(())
     }
 
-    pub fn launch(&self, profile: &ProfileId, request: &LaunchRequest) -> Result<(), SessionError> {
+    pub fn delete_folder(&mut self, folder: FolderId) -> Result<DeletedFolder, SessionError> {
+        let catalog = self.catalog();
+        Ok(self
+            .store
+            .delete_folder(folder, &catalog, &self.read_whole)?)
+    }
+
+    pub fn launch(
+        &mut self,
+        profile: &ProfileId,
+        request: &LaunchRequest,
+        at: SystemTime,
+        always: bool,
+    ) -> Result<Launched, SessionError> {
         let listed = self
             .profiles
             .iter()
@@ -169,7 +189,19 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
                 profile: profile.clone(),
             })?;
         launch(listed, request, &self.starter)?;
-        Ok(())
+        let record = Edit::RecordLaunch {
+            profile: profile.clone(),
+            at,
+            host: request.link.as_ref().map(Link::host),
+            always,
+        };
+        let catalog = self.catalog();
+        let unrecorded = self
+            .store
+            .edit_layout(&record, &catalog, &self.read_whole)
+            .err()
+            .filter(|error| !matches!(error, EditError::Unavailable(_)));
+        Ok(Launched { unrecorded })
     }
 
     fn catalog(&self) -> BTreeSet<ProfileId> {
