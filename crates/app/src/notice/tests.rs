@@ -1,0 +1,65 @@
+use std::io;
+use std::path::PathBuf;
+
+use browser_launcher_core::launch::StartError;
+use browser_launcher_core::session::SessionError;
+use browser_launcher_core::store::StoreError;
+
+use super::{explained, start_line, store_line};
+
+fn refused(cause: &str) -> StartError {
+    StartError::Refused {
+        program: PathBuf::from("/opt/quillmere/quillmere"),
+        source: io::Error::other(cause.to_owned()),
+    }
+}
+
+#[test]
+fn a_failure_is_told_as_its_own_message_then_each_cause_in_turn() {
+    assert_eq!(
+        explained(&refused("Exec format error (os error 8)")),
+        "The system refused to start /opt/quillmere/quillmere. Exec format error (os error 8)."
+    );
+}
+
+#[test]
+fn a_cause_written_in_lower_case_starts_with_a_capital() {
+    assert_eq!(
+        explained(&refused("permission denied")),
+        "The system refused to start /opt/quillmere/quillmere. Permission denied."
+    );
+}
+
+#[test]
+fn a_cause_ending_in_a_full_stop_is_not_given_a_second_one() {
+    assert_eq!(
+        explained(&refused("The file is busy.")),
+        "The system refused to start /opt/quillmere/quillmere. The file is busy."
+    );
+}
+
+#[test]
+fn a_database_that_cannot_open_says_folders_pins_and_settings_cannot_be_kept() {
+    let error = StoreError::InUse {
+        path: PathBuf::from("/srv/wren/.local/share/browser-launcher/launcher.redb"),
+    };
+
+    assert_eq!(
+        store_line(&error),
+        "Folders, pins and settings cannot be kept. \
+         /srv/wren/.local/share/browser-launcher/launcher.redb is held open by another running launcher."
+    );
+}
+
+#[test]
+fn a_start_that_failed_names_the_profile_and_its_browser() {
+    let error = SessionError::Start(StartError::NoProgram {
+        program: PathBuf::from("/opt/quillmere/quillmere"),
+    });
+
+    assert_eq!(
+        start_line("Saltmarsh Ledger", "Quillmere", &error),
+        "Saltmarsh Ledger in Quillmere did not start. \
+         No program file can be found at /opt/quillmere/quillmere."
+    );
+}

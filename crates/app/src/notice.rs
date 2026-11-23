@@ -1,0 +1,36 @@
+#[cfg(test)]
+mod tests;
+
+use std::error::Error;
+use std::iter;
+
+use browser_launcher_core::session::SessionError;
+use browser_launcher_core::store::StoreError;
+
+#[must_use]
+pub fn explained(error: &(dyn Error + 'static)) -> String {
+    iter::successors(Some(error), |error| (*error).source())
+        .map(|error| sentence(&error.to_string()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[must_use]
+pub fn store_line(error: &StoreError) -> String {
+    format!(
+        "Folders, pins and settings cannot be kept. {}",
+        explained(error)
+    )
+}
+
+#[must_use]
+pub fn start_line(name: &str, browser: &str, error: &SessionError) -> String {
+    format!("{name} in {browser} did not start. {}", explained(error))
+}
+
+fn sentence(message: &str) -> String {
+    let mut letters = message.trim_end_matches('.').chars();
+    letters.next().map_or_else(String::new, |first| {
+        format!("{}{}.", first.to_uppercase(), letters.as_str())
+    })
+}

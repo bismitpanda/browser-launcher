@@ -143,15 +143,15 @@ fn decodes_as_png(bytes: &[u8]) -> bool {
     }
 }
 
+#[must_use]
+pub fn initial(name: &str) -> String {
+    name.graphemes(true).next().unwrap_or_default().to_owned()
+}
+
 fn mark(profile: &ChromiumProfile) -> Mark {
     let fields = &profile.picture;
     Mark {
-        initial: profile
-            .name
-            .graphemes(true)
-            .next()
-            .unwrap_or_default()
-            .to_owned(),
+        initial: initial(&profile.name),
         fill: fields
             .fill
             .or(fields.highlight)
