@@ -77,11 +77,16 @@ impl Directories for LinuxDirectories {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
+    use std::collections::BTreeSet;
+    use std::ffi::{OsStr, OsString};
+    use std::os::unix::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
 
+    use browser_launcher_core::catalog::ProfileId;
     use browser_launcher_core::installed::Identifier;
+    use browser_launcher_core::layout::{Edit, FolderId};
     use browser_launcher_core::locate::Directories;
+    use browser_launcher_core::store::{EditError, Store};
     use browser_launcher_core::table::{
         BrowserEntry, Linux, LinuxBase, Location, Native, Package, Sandbox,
     };
@@ -333,5 +338,44 @@ mod tests {
             directories.launcher_dir(),
             Err(LauncherDirError::NoDataHome)
         ));
+    }
+
+    #[test]
+    fn every_edit_naming_a_profile_whose_folder_or_key_is_not_unicode_is_refused() {
+        let home = folders(&[]);
+        let mut store = Store::open(&with_home(Some(home.path().into())));
+        let unstorable = [
+            ProfileId {
+                data_dir: PathBuf::from(OsStr::from_bytes(b"/srv/wren/.quill\xffmere")),
+                selector: "p1".into(),
+            },
+            ProfileId {
+                data_dir: PathBuf::from("/srv/wren/.quillmere"),
+                selector: OsStr::from_bytes(b"p\xfe2").into(),
+            },
+        ];
+        let catalog = BTreeSet::from(unstorable.clone());
+        store
+            .edit(&Edit::CreateFolder("Tidewater".to_owned()), &catalog)
+            .unwrap();
+
+        for profile in unstorable {
+            for edit in [
+                Edit::Pin(profile.clone()),
+                Edit::Unpin(profile.clone()),
+                Edit::File {
+                    profile: profile.clone(),
+                    folder: FolderId(1),
+                },
+                Edit::Unfile(profile.clone()),
+            ] {
+                let refused = store.edit(&edit, &catalog);
+
+                assert!(
+                    matches!(&refused, Err(EditError::NotUnicode { profile: named }) if *named == profile),
+                    "{edit:?}: {refused:?}"
+                );
+            }
+        }
     }
 }

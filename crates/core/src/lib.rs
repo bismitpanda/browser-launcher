@@ -2,8 +2,12 @@ pub mod catalog;
 pub mod chromium;
 mod directory;
 pub mod firefox;
+#[cfg(test)]
+mod fixture;
 pub mod installed;
+pub mod layout;
 pub mod locate;
+pub mod store;
 pub mod table;
 
 pub use directory::DirectoryError;
