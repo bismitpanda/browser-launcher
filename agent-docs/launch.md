@@ -1,0 +1,31 @@
+# Launch
+
+How a browser is started in a profile: the argument list, the link type that guards what reaches it, and the detached start on each system. Paths are relative to the repository root.
+Where a profile's command and arguments come from is in [browsers.md](browsers.md) and [catalog.md](catalog.md), how a link arrives in [instance.md](instance.md); the invariants these follow are in [AGENTS.md](../AGENTS.md).
+
+## Code map
+
+| Concern          | Where                                                                                                                                                         |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Argument list    | `crates/core/src/launch.rs` → `arguments`, `launch`, `LaunchRequest`, `Starter`, `StartError`                                                                 |
+| Launch arguments | `crates/core/src/table/entry.rs` → `launch_arguments`, `LaunchArguments`, `ProfileSelector`; each entry's `launch` in `crates/core/src/table/known.rs`        |
+| Link             | `crates/core/src/launch/link.rs` → `Link`, `LinkError`, `shortened`                                                                                           |
+| Detached start   | `crates/platform/src/start.rs` → `start_detached`; `crates/platform/src/unix.rs` → `UnixStarter`; `crates/platform/src/windows/starter.rs` → `WindowsStarter` |
+| Tests            | `crates/core/tests/launch.rs`, and the stand-in tests in `crates/platform/src/unix.rs` and `crates/platform/src/windows/starter.rs`                           |
+
+## Rules
+
+- **The argument list is the command's leading arguments, then the profile selector, then the private-window flag when the launch asks for one, then the link as one last argument** (`arguments`).
+  - The selector is joined into one argument (`--profile-directory=<key>`) or given as a flag and a value (`--profile`, then the folder), as the entry's `ProfileSelector` says.
+  - A table entry's arguments are its own, so a browser with another private flag says so in its entry; an unlisted browser or one added by hand takes its family's defaults (`launch_arguments`).
+  - The arguments are handed to the system as a list; no shell splits or expands them.
+- **A `Link` is built only by parsing, and parses only as an `http` or `https` URL**; the argument is the parsed URL's own text, normalised by the `url` crate, never the text as given.
+  - A refusal names the text quoted, escaped and shortened to 80 characters around an ellipsis (`LinkError`, `shortened`); the same shortening names a pending link in the window.
+- **`start_detached` carries the detach invariant of [AGENTS.md](../AGENTS.md) on each system**: on Linux and macOS the browser leads a process group of its own (`process_group(0)`); on Windows it gets `DETACHED_PROCESS` and `CREATE_NEW_PROCESS_GROUP`, so it opens no console.
+- **A missing program and a refused start are told apart** (`StartError`): no file, or a folder where the program should be, is `NoProgram`; anything the system refuses, a folder that cannot be searched included, is `Refused` with the system's reason.
+- **Tests start a stand-in that records its arguments, never a browser**: `/bin/sh -c` on Linux and macOS, PowerShell on Windows.
+
+## Deliberate limits
+
+- **A started browser is never reaped**: on Linux and macOS one that exits stays a zombie until the launcher exits, which the launcher's short life bounds.
+- **The Windows starter and the macOS check of discarded streams are run by CI only** ([toolchain.md](toolchain.md)).
