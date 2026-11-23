@@ -34,7 +34,7 @@ Outside the scope: creating, renaming, reordering or deleting a browser's profil
 | Path              | Crate                                               | Holds                                                                                              |
 | ----------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `crates/core`     | `browser-launcher-core`                             | Profile models, both families' parsers, the browser table, the catalog, the launcher's own store    |
-| `crates/platform` | `browser-launcher-platform`                         | Everything the three operating systems do differently: one trait per capability, one module per OS |
+| `crates/platform` | `browser-launcher-platform`                         | What the three operating systems do differently: one module per OS implementing `core`'s traits    |
 | `crates/app`      | `browser-launcher-app`, binary `browser-launcher`   | The GPUI window and the wiring between the other two                                               |
 
 Where new code goes, in order:
@@ -109,7 +109,7 @@ A change to a parser, the layout or the launch arguments carries a test that fai
 - **Red, then green.** A test fails for the right reason before the code makes it pass, and no test is trivial.
 - **Names are sentences about behaviour**: `a_profile_missing_from_the_order_list_sorts_last`, never `test_order`. One subject per test.
 - **No operating system is injected.** There is no OS identifier passed in to drive another system's branch. Code for one system is `cfg(target_os)` code, its tests run on that system, and CI's three machines are where each set runs.
-- **No mocking framework.** Dependencies are the `platform` traits with handwritten fakes, a fixed clock and a temporary directory.
+- **No mocking framework.** Dependencies are the traits `platform` implements, with handwritten fakes, a fixed clock and a temporary directory.
 - **Tests never touch a real browser directory or the launcher's own directory, and never start a browser.** A launch is tested against a stand-in executable that records its arguments.
 - **Fixtures hold invented names and addresses, and every field off its default**, so a parser reading the wrong field disagrees in every field.
 - **Expected values are written out in the test**, never derived from the code under test. A pure function with an invariant (a round trip, an order, a bound) is tested as a property with `proptest`.

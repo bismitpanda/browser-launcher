@@ -1,0 +1,287 @@
+use std::env;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use browser_launcher_core::locate::{Directories, LAUNCHER_DIR, existing_dirs};
+use browser_launcher_core::table::{BrowserEntry, LinuxBase};
+
+#[derive(Debug, thiserror::Error)]
+pub enum LauncherDirError {
+    #[error("Neither XDG_DATA_HOME nor HOME is set to an absolute path")]
+    NoDataHome,
+}
+
+#[derive(Debug)]
+pub struct LinuxDirectories {
+    home: Option<OsString>,
+    xdg_config_home: Option<OsString>,
+    xdg_data_home: Option<OsString>,
+}
+
+impl LinuxDirectories {
+    pub(crate) fn read() -> Self {
+        Self {
+            home: env::var_os("HOME"),
+            xdg_config_home: env::var_os("XDG_CONFIG_HOME"),
+            xdg_data_home: env::var_os("XDG_DATA_HOME"),
+        }
+    }
+
+    fn home(&self) -> Option<&Path> {
+        absolute(self.home.as_ref())
+    }
+
+    fn xdg_dir(&self, value: Option<&OsString>, under_home: &str) -> Option<PathBuf> {
+        absolute(value)
+            .map(Path::to_path_buf)
+            .or_else(|| self.home().map(|home| home.join(under_home)))
+    }
+
+    fn base(&self, base: LinuxBase) -> Option<PathBuf> {
+        match base {
+            LinuxBase::Home => self.home().map(Path::to_path_buf),
+            LinuxBase::XdgConfigHome => self.xdg_dir(self.xdg_config_home.as_ref(), ".config"),
+        }
+    }
+}
+
+fn absolute(value: Option<&OsString>) -> Option<&Path> {
+    value.map(Path::new).filter(|path| path.is_absolute())
+}
+
+impl Directories for LinuxDirectories {
+    type LauncherDirError = LauncherDirError;
+
+    fn data_dirs(&self, entry: &BrowserEntry) -> Vec<PathBuf> {
+        existing_dirs(entry.linux.data_dirs, |base| self.base(base))
+    }
+
+    fn launcher_dir(&self) -> Result<PathBuf, LauncherDirError> {
+        self.xdg_dir(self.xdg_data_home.as_ref(), ".local/share")
+            .map(|data_home| data_home.join(LAUNCHER_DIR))
+            .ok_or(LauncherDirError::NoDataHome)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+    use std::path::{Path, PathBuf};
+
+    use browser_launcher_core::locate::Directories;
+    use browser_launcher_core::table::{BrowserEntry, Linux, LinuxBase, Location};
+
+    use super::{LauncherDirError, LinuxDirectories};
+    use crate::fixture::{self, folders};
+
+    fn entry(data_dirs: &'static [Location<LinuxBase>]) -> BrowserEntry {
+        let entry = fixture::entry();
+        BrowserEntry {
+            linux: Linux {
+                data_dirs,
+                ..entry.linux
+            },
+            ..entry
+        }
+    }
+
+    const UNDER_HOME: &[Location<LinuxBase>] = &[Location {
+        base: LinuxBase::Home,
+        relative: &[".quillmere", "nest"],
+    }];
+
+    const UNDER_CONFIG: &[Location<LinuxBase>] = &[Location {
+        base: LinuxBase::XdgConfigHome,
+        relative: &["quillmere"],
+    }];
+
+    const UNDER_CONFIG_THEN_HOME: &[Location<LinuxBase>] = &[
+        Location {
+            base: LinuxBase::XdgConfigHome,
+            relative: &["quillmere"],
+        },
+        Location {
+            base: LinuxBase::Home,
+            relative: &[".quillmere", "nest"],
+        },
+    ];
+
+    fn with_home(home: Option<OsString>) -> LinuxDirectories {
+        LinuxDirectories {
+            home,
+            xdg_config_home: None,
+            xdg_data_home: None,
+        }
+    }
+
+    fn with_config_home(home: &Path, xdg_config_home: Option<OsString>) -> LinuxDirectories {
+        LinuxDirectories {
+            xdg_config_home,
+            ..with_home(Some(home.into()))
+        }
+    }
+
+    fn with_data_home(home: Option<OsString>, xdg_data_home: Option<OsString>) -> LinuxDirectories {
+        LinuxDirectories {
+            xdg_data_home,
+            ..with_home(home)
+        }
+    }
+
+    #[test]
+    fn a_home_location_resolves_under_home() {
+        let home = folders(&[".quillmere/nest"]);
+        let directories = with_config_home(home.path(), None);
+
+        let found = directories.data_dirs(&entry(UNDER_HOME));
+
+        assert_eq!(found, vec![home.path().join(".quillmere/nest")]);
+    }
+
+    #[test]
+    fn a_config_location_resolves_under_an_absolute_xdg_config_home() {
+        let root = folders(&["home/.config/quillmere", "settings/quillmere"]);
+        let directories = with_config_home(
+            &root.path().join("home"),
+            Some(root.path().join("settings").into()),
+        );
+
+        let found = directories.data_dirs(&entry(UNDER_CONFIG));
+
+        assert_eq!(found, vec![root.path().join("settings/quillmere")]);
+    }
+
+    #[test]
+    fn a_config_location_resolves_under_dot_config_when_xdg_config_home_is_unset() {
+        let home = folders(&[".config/quillmere"]);
+        let directories = with_config_home(home.path(), None);
+
+        let found = directories.data_dirs(&entry(UNDER_CONFIG));
+
+        assert_eq!(found, vec![home.path().join(".config/quillmere")]);
+    }
+
+    #[test]
+    fn a_config_location_resolves_under_dot_config_when_xdg_config_home_is_empty() {
+        let home = folders(&[".config/quillmere"]);
+        let directories = with_config_home(home.path(), Some(OsString::new()));
+
+        let found = directories.data_dirs(&entry(UNDER_CONFIG));
+
+        assert_eq!(found, vec![home.path().join(".config/quillmere")]);
+    }
+
+    #[test]
+    fn a_config_location_resolves_under_dot_config_when_xdg_config_home_is_spaces() {
+        let home = folders(&[".config/quillmere"]);
+        let directories = with_config_home(home.path(), Some("   ".into()));
+
+        let found = directories.data_dirs(&entry(UNDER_CONFIG));
+
+        assert_eq!(found, vec![home.path().join(".config/quillmere")]);
+    }
+
+    #[test]
+    fn a_config_location_resolves_under_dot_config_when_xdg_config_home_is_relative() {
+        let home = folders(&[".config/quillmere", "settings/quillmere"]);
+        let directories = with_config_home(home.path(), Some("settings".into()));
+
+        let found = directories.data_dirs(&entry(UNDER_CONFIG));
+
+        assert_eq!(found, vec![home.path().join(".config/quillmere")]);
+    }
+
+    #[test]
+    fn an_unset_home_skips_home_locations_and_keeps_those_under_an_absolute_xdg_config_home() {
+        let settings = folders(&["quillmere"]);
+        let directories = LinuxDirectories {
+            xdg_config_home: Some(settings.path().into()),
+            ..with_home(None)
+        };
+
+        let found = directories.data_dirs(&entry(UNDER_CONFIG_THEN_HOME));
+
+        assert_eq!(found, vec![settings.path().join("quillmere")]);
+    }
+
+    #[test]
+    fn an_unset_home_and_an_unset_xdg_config_home_leave_the_config_home_unresolved() {
+        let directories = with_home(None);
+
+        assert_eq!(directories.base(LinuxBase::XdgConfigHome), None);
+    }
+
+    #[test]
+    fn an_empty_home_leaves_the_home_unresolved() {
+        let directories = with_home(Some(OsString::new()));
+
+        assert_eq!(directories.base(LinuxBase::Home), None);
+    }
+
+    #[test]
+    fn a_relative_home_leaves_the_home_unresolved() {
+        let directories = with_home(Some("quillmere".into()));
+
+        assert_eq!(directories.base(LinuxBase::Home), None);
+    }
+
+    #[test]
+    fn the_launcher_dir_is_under_an_absolute_xdg_data_home() {
+        let directories = with_data_home(Some("/home/wren".into()), Some("/srv/wren/data".into()));
+
+        assert_eq!(
+            directories.launcher_dir().unwrap(),
+            PathBuf::from("/srv/wren/data/browser-launcher")
+        );
+    }
+
+    #[test]
+    fn the_launcher_dir_is_under_dot_local_share_when_xdg_data_home_is_unset() {
+        let directories = with_home(Some("/home/wren".into()));
+
+        assert_eq!(
+            directories.launcher_dir().unwrap(),
+            PathBuf::from("/home/wren/.local/share/browser-launcher")
+        );
+    }
+
+    #[test]
+    fn the_launcher_dir_is_under_dot_local_share_when_xdg_data_home_is_relative() {
+        let directories = with_data_home(Some("/home/wren".into()), Some("data".into()));
+
+        assert_eq!(
+            directories.launcher_dir().unwrap(),
+            PathBuf::from("/home/wren/.local/share/browser-launcher")
+        );
+    }
+
+    #[test]
+    fn resolving_the_launcher_dir_creates_nothing() {
+        let home = folders(&[]);
+        let directories = with_home(Some(home.path().into()));
+
+        directories.launcher_dir().unwrap();
+
+        assert!(!home.path().join(".local").exists());
+    }
+
+    #[test]
+    fn the_launcher_dir_is_unresolved_when_home_and_xdg_data_home_are_unset() {
+        let directories = with_data_home(None, None);
+
+        assert!(matches!(
+            directories.launcher_dir(),
+            Err(LauncherDirError::NoDataHome)
+        ));
+    }
+
+    #[test]
+    fn the_launcher_dir_is_unresolved_when_home_and_xdg_data_home_are_relative() {
+        let directories = with_data_home(Some("wren".into()), Some("data".into()));
+
+        assert!(matches!(
+            directories.launcher_dir(),
+            Err(LauncherDirError::NoDataHome)
+        ));
+    }
+}

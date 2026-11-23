@@ -83,6 +83,12 @@ dependencies = [
 [[package]]
 name = "browser-launcher-platform"
 version = "0.1.0"
+dependencies = [
+ "browser-launcher-core",
+ "known-folders",
+ "tempfile",
+ "thiserror",
+]
 
 [[package]]
 name = "bytes"
@@ -246,6 +252,15 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
+name = "known-folders"
+version = "1.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a1886916523694cd6ea3d175f03a1e5010699a2a4cc13696d83d7bea1d80638"
+dependencies = [
+ "windows-sys",
+]
 
 [[package]]
 name = "libc"
