@@ -12,7 +12,6 @@ mod filter_row;
 mod fixture;
 mod folders;
 mod folders_view;
-mod grid;
 mod icon;
 mod link;
 mod notice;

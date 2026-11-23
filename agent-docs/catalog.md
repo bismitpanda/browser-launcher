@@ -1,6 +1,6 @@
 # Catalog
 
-The one list of every profile of every browser found: the sources it is read from, a folder read once, failures kept as values, the folders read whole, the profile id, search and the name order. Paths are relative to the repository root.
+The one list of every profile of every browser found: the sources it is read from, a folder read once, failures kept as values, the folders read whole, the profile id, search with its ranking and emphasis, the folding of case and accents, and the name order. Paths are relative to the repository root.
 Where the sources come from is in [browsers.md](browsers.md), what each family's reader returns in [chromium.md](chromium.md) and [firefox.md](firefox.md), how the session refreshes and views it in [session.md](session.md); see also [AGENTS.md](../AGENTS.md).
 
 ## Code map
@@ -10,7 +10,8 @@ Where the sources come from is in [browsers.md](browsers.md), what each family's
 | Sources  | `crates/core/src/catalog/source.rs` → `Source`, `sources`; `crates/core/src/settings/sources.rs` → `added_sources`     |
 | Reading  | `crates/core/src/catalog/read.rs` → `read_catalog`, `Catalog`, `CatalogError`                                          |
 | Profiles | `crates/core/src/catalog/profile.rs` → `Profile`, `ProfileId`, `Picture`, `FirefoxPicture`                             |
-| Search   | `crates/core/src/catalog/search.rs` → `search`                                                                         |
+| Search   | `crates/core/src/catalog/search.rs` → `search`, `Found`                                                                |
+| Folding  | `crates/core/src/catalog/fold.rs` → `fold`                                                                             |
 | Sort     | `crates/core/src/catalog/sort.rs` → `sort_by_name`                                                                     |
 | Tests    | `crates/core/tests/catalog.rs`, `crates/core/tests/catalog_sources.rs`, `crates/core/tests/catalog_search_and_sort.rs` |
 
@@ -27,9 +28,27 @@ Where the sources come from is in [browsers.md](browsers.md), what each family's
   - A folder that does not exist lists nothing and reports nothing.
   - A Firefox folder whose profile group cannot be read keeps its other profiles and reports the group.
 - **`read_whole` holds each folder read without any failure, its profile groups included**; reconciling drops a key only under such a folder ([store.md](store.md)).
-- **Search is case-insensitive and folds no accents: every white-space-separated word of the query is part of the name, the account, the account name or the browser's name**; a blank query passes every profile.
-- **Profiles are ordered by name, case-insensitively, ties broken by id** (`sort_by_name`), the one ordering there is.
+- **Search is fuzzy, through `frizbee`** (`search`): every white-space-separated word of the query must appear, its letters in order with gaps allowed, in the name, the account, the account name or the browser's name.
+  - Typo tolerance is off (`max_typos(Some(0))`) because among thirty profiles a tolerated typo matches names that hold none of the typed letter, which reads as a wrong result; a typed letter no field holds matches nothing.
+  - A word is matched against one field at a time, never across two.
+  - A query longer than `LONGEST_QUERY` letters folded, or with a word longer than every field of every profile, matches nothing and builds no matcher (`words_to_match`): `frizbee` allocates about 4 KB per byte of each word, so a pasted blob cannot freeze the window.
+- **Matches rank by quality first** (`search`): each word takes its best score among the four fields, a profile's rank is the sum over its words, more words whose best field is the name win only a tie in that sum, then the name order; a blank query matches every profile and ranks none, which leaves the name order.
+  - A score is frizbee's Smith-Waterman score for the word: a run of letters, the start of the field and the start of a word score higher; letters about 18 or more apart score 0 and still match.
+- **Each match carries the byte ranges of its name to emphasise** (`Found::emphasis`): the letters matched by each word whose best field is the name, each widened to its whole grapheme cluster and merged where they touch, on the name as written, also where folding changed the text's length.
+  - Where `frizbee` traces fewer positions than the word has letters, none at a score of 0 or some where it loses the alignment, the emphasis is the word's letters found in order from the start of the name.
+  - A word whose best field is not the name emphasises nothing.
+- **Case and accents are ignored by folding the query and every field** (`fold`): each letter is lower-cased, decomposed canonically through `unicode-normalization`, its marks from the Combining Diacritical Marks blocks dropped and a final `ς` made `σ`, so `uber` and `UBER` find `Überprüfung`, and Greek and Cyrillic accents fold the same way.
+  - Every other mark is kept, because in Indic, Thai and Japanese scripts a mark is a letter: `が` does not find `かっこう`, nor `कि` find `काम`.
+  - The standard library has no canonical decomposition, and a hand-kept table would cover Latin, Greek and Cyrillic only by listing hundreds of letters.
+- **Profiles are ordered by name, folded, ties broken by id** (`sort_by_name`), the one name ordering there is.
+
+## How it works
+
+- **`frizbee` needs nothing from the build or the system**: it is Rust with no build script, picks its vector instructions at run time on x86-64 (AVX-512, AVX2 or SSE4.1, else plain code) and uses NEON on ARM, so the five targets build it alike.
+- **`frizbee` is built with `safe_read`**, so it never reads past the end of a text it matches; the speed that costs is nothing at the size of a profile list.
 
 ## Deliberate limits
 
+- **A letter with no canonical decomposition stays as it is** (`ß`, `ø`, `ł`, `æ`), so `strasse` does not find `Straße`.
+- **A mark outside the diacritic blocks must be typed to match**, and a syllable that decomposes (Hangul, voiced kana) matches by its parts, so a typed part can find the syllable.
 - **A profile's `last_used` is the browser's own record and orders nothing**; Firefox profiles carry none ([firefox.md](firefox.md)), and the launcher's own record of use is in [store.md](store.md).

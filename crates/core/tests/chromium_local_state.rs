@@ -4,7 +4,6 @@ use browser_launcher_core::chromium::{
     ArgbColor, ChromiumProfile, LocalState, LocalStateError, PictureFields, ProfileKey,
     parse_local_state,
 };
-use proptest::prelude::*;
 use serde_json::{Map, Value, json};
 
 const FIXTURE: &str = r#"{
@@ -95,20 +94,6 @@ fn only_profile(entry: Value) -> ChromiumProfile {
     profiles.remove(0)
 }
 
-fn keys_in_order(order: Value, keys: &[&str]) -> Vec<(String, usize)> {
-    let info_cache: Map<String, Value> = keys
-        .iter()
-        .map(|key| ((*key).to_owned(), json!({})))
-        .collect();
-    let mut document = json!({ "profile": { "info_cache": info_cache } });
-    document["profile"]["profiles_order"] = order;
-    parse(&document)
-        .profiles
-        .into_iter()
-        .map(|profile| (profile.key.as_str().to_owned(), profile.browser_order))
-        .collect()
-}
-
 #[test]
 fn every_read_field_of_every_profile_comes_from_its_entry() {
     let parsed = parse_local_state(FIXTURE.as_bytes()).unwrap();
@@ -117,24 +102,6 @@ fn every_read_field_of_every_profile_comes_from_its_entry() {
         parsed,
         LocalState {
             profiles: vec![
-                ChromiumProfile {
-                    key: ProfileKey::new("Profile 7"),
-                    name: "Orchard Ledger".to_owned(),
-                    account: Some("wren.halloway@quillmere.example".to_owned()),
-                    account_name: Some("Wren Halloway".to_owned()),
-                    picture: PictureFields {
-                        account_picture_file: Some("Wren Picture.png".to_owned()),
-                        stock_avatar_index: Some(33),
-                        is_using_default_avatar: false,
-                        use_account_picture: true,
-                        fill: Some(ArgbColor(0xFF1A_1F30)),
-                        stroke: Some(ArgbColor(0xFFE9_E9E9)),
-                        highlight: Some(ArgbColor(0x5511_2233)),
-                    },
-                    last_active: Some(UNIX_EPOCH + Duration::new(1_716_942_211, 750_000_000)),
-                    browser_order: 0,
-                    is_managed: true,
-                },
                 ChromiumProfile {
                     key: ProfileKey::new("Default"),
                     name: "Tidewater".to_owned(),
@@ -150,7 +117,23 @@ fn every_read_field_of_every_profile_comes_from_its_entry() {
                         highlight: Some(ArgbColor(0x7F3F_51B5)),
                     },
                     last_active: Some(UNIX_EPOCH + Duration::new(1_690_000_123, 500_000_000)),
-                    browser_order: 1,
+                    is_managed: true,
+                },
+                ChromiumProfile {
+                    key: ProfileKey::new("Profile 7"),
+                    name: "Orchard Ledger".to_owned(),
+                    account: Some("wren.halloway@quillmere.example".to_owned()),
+                    account_name: Some("Wren Halloway".to_owned()),
+                    picture: PictureFields {
+                        account_picture_file: Some("Wren Picture.png".to_owned()),
+                        stock_avatar_index: Some(33),
+                        is_using_default_avatar: false,
+                        use_account_picture: true,
+                        fill: Some(ArgbColor(0xFF1A_1F30)),
+                        stroke: Some(ArgbColor(0xFFE9_E9E9)),
+                        highlight: Some(ArgbColor(0x5511_2233)),
+                    },
+                    last_active: Some(UNIX_EPOCH + Duration::new(1_716_942_211, 750_000_000)),
                     is_managed: true,
                 },
             ],
@@ -360,7 +343,6 @@ fn an_entry_whose_fields_all_have_the_wrong_type_is_kept_with_every_fallback() {
                 highlight: None,
             },
             last_active: None,
-            browser_order: 0,
             is_managed: false,
         }
     );
@@ -440,106 +422,5 @@ fn a_last_used_key_that_is_empty_or_not_text_reads_as_none() {
             None,
             "{last_used}"
         );
-    }
-}
-
-#[test]
-fn profiles_follow_the_order_the_browser_lists() {
-    assert_eq!(
-        keys_in_order(
-            json!(["Profile 2", "Default", "Profile 1"]),
-            &["Default", "Profile 1", "Profile 2"]
-        ),
-        vec![
-            ("Profile 2".to_owned(), 0),
-            ("Default".to_owned(), 1),
-            ("Profile 1".to_owned(), 2),
-        ]
-    );
-}
-
-#[test]
-fn an_order_entry_naming_no_profile_takes_no_position() {
-    assert_eq!(
-        keys_in_order(
-            json!(["Profile 9", 4, "Profile 2", null, "Default"]),
-            &["Default", "Profile 2"]
-        ),
-        vec![("Profile 2".to_owned(), 0), ("Default".to_owned(), 1)]
-    );
-}
-
-#[test]
-fn a_key_listed_twice_takes_its_first_position() {
-    assert_eq!(
-        keys_in_order(
-            json!(["Profile 2", "Default", "Profile 2", "Profile 1"]),
-            &["Default", "Profile 1", "Profile 2"]
-        ),
-        vec![
-            ("Profile 2".to_owned(), 0),
-            ("Default".to_owned(), 1),
-            ("Profile 1".to_owned(), 2),
-        ]
-    );
-}
-
-#[test]
-fn a_profile_missing_from_the_order_sorts_after_every_listed_one_by_key() {
-    assert_eq!(
-        keys_in_order(
-            json!(["Profile 4"]),
-            &["Profile 8", "Default", "Profile 4", "Profile 10"]
-        ),
-        vec![
-            ("Profile 4".to_owned(), 0),
-            ("Default".to_owned(), 1),
-            ("Profile 10".to_owned(), 2),
-            ("Profile 8".to_owned(), 3),
-        ]
-    );
-}
-
-#[test]
-fn without_an_order_list_profiles_sort_by_key() {
-    assert_eq!(
-        keys_in_order(json!("Profile 1"), &["Profile 1", "Default"]),
-        vec![("Default".to_owned(), 0), ("Profile 1".to_owned(), 1)]
-    );
-}
-
-fn order_entry() -> impl Strategy<Value = Value> {
-    prop_oneof![
-        4 => "[a-e]{1,2}".prop_map(Value::from),
-        1 => any::<i64>().prop_map(Value::from),
-        1 => Just(Value::Null),
-    ]
-}
-
-proptest! {
-    #[test]
-    fn the_browser_order_is_listed_first_appearance_then_unlisted_by_key(
-        keys in prop::collection::btree_set("[a-e]{1,2}", 0..10),
-        order in prop::collection::vec(order_entry(), 0..14),
-    ) {
-        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-        let sorted = keys_in_order(Value::Array(order.clone()), &keys);
-        let first_listed = |key: &str| order.iter().position(|entry| entry.as_str() == Some(key));
-
-        let mut returned: Vec<&str> = sorted.iter().map(|(key, _)| key.as_str()).collect();
-        returned.sort_unstable();
-        prop_assert_eq!(returned, keys);
-        for (index, (_, position)) in sorted.iter().enumerate() {
-            prop_assert_eq!(*position, index);
-        }
-        for pair in sorted.windows(2) {
-            let (earlier, later) = (&pair[0].0, &pair[1].0);
-            match (first_listed(earlier), first_listed(later)) {
-                (Some(a), Some(b)) => prop_assert!(a < b),
-                (Some(_), None) => {}
-                (None, Some(_)) => prop_assert!(false, "{} unlisted before listed {}", earlier, later),
-                (None, None) => prop_assert!(earlier < later),
-            }
-        }
     }
 }

@@ -33,7 +33,6 @@ fn profile(launch: LaunchArguments, selector: &str, leading_arguments: &[&str]) 
             data_dir: PathBuf::from("/srv/wren/.quillmere"),
             selector: selector.into(),
         },
-        source: 3,
         browser: "Quillmere".to_owned(),
         family: Family::Firefox,
         launch,
@@ -53,7 +52,6 @@ fn profile(launch: LaunchArguments, selector: &str, leading_arguments: &[&str]) 
             theme_background: Some("#42414d".to_owned()),
         }),
         last_used: None,
-        browser_order: 5,
         is_managed: true,
         icon: None,
     }

@@ -1,10 +1,12 @@
 use std::borrow::Borrow;
 
-use crate::catalog::profile::Profile;
+use crate::catalog::fold::fold;
+use crate::catalog::profile::{Profile, ProfileId};
 
 pub fn sort_by_name<P: Borrow<Profile>>(profiles: &mut [P]) {
-    profiles.sort_by_cached_key(|profile| {
-        let profile = profile.borrow();
-        (profile.name.to_lowercase(), profile.id.clone())
-    });
+    profiles.sort_by_cached_key(|profile| name_key(profile.borrow()));
+}
+
+pub(super) fn name_key(profile: &Profile) -> (String, ProfileId) {
+    (fold(&profile.name), profile.id.clone())
 }

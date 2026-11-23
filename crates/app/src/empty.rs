@@ -38,7 +38,7 @@ pub fn empty_state(
     selected: Filter,
     layout: &Layout,
 ) -> Option<EmptyState> {
-    if !shown.pinned.is_empty() || !shown.grid.is_empty() {
+    if !shown.is_empty() {
         return None;
     }
     if browsers.is_empty() {

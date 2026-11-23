@@ -29,7 +29,6 @@ pub enum Picture {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
     pub id: ProfileId,
-    pub source: usize,
     pub browser: String,
     pub family: Family,
     pub launch: LaunchArguments,
@@ -40,6 +39,5 @@ pub struct Profile {
     pub account_name: Option<String>,
     pub picture: Picture,
     pub last_used: Option<SystemTime>,
-    pub browser_order: usize,
     pub is_managed: bool,
 }

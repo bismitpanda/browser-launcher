@@ -1,7 +1,6 @@
-use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::chromium::profile::{ArgbColor, ChromiumProfile, PictureFields, ProfileKey};
 
@@ -33,15 +32,9 @@ pub fn parse_local_state(bytes: &[u8]) -> Result<LocalState, LocalStateError> {
         .get("info_cache")
         .and_then(Value::as_object)
         .ok_or(LocalStateError::NoInfoCache)?;
-    let listed = profile
-        .get("profiles_order")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-
-    let profiles = browser_order(info_cache, listed)
-        .into_iter()
-        .enumerate()
-        .map(|(position, (key, entry))| read_profile(key, entry, position))
+    let profiles = info_cache
+        .iter()
+        .map(|(key, entry)| read_profile(key, entry))
         .collect();
     let last_used = profile
         .get("last_used")
@@ -54,28 +47,7 @@ pub fn parse_local_state(bytes: &[u8]) -> Result<LocalState, LocalStateError> {
     })
 }
 
-fn browser_order<'a>(
-    info_cache: &'a Map<String, Value>,
-    listed: &'a [Value],
-) -> Vec<(&'a str, &'a Value)> {
-    let mut positions: HashMap<&str, usize> = HashMap::new();
-    for key in listed.iter().filter_map(Value::as_str) {
-        let next = positions.len();
-        positions.entry(key).or_insert(next);
-    }
-
-    let mut entries: Vec<(&str, &Value)> = info_cache
-        .iter()
-        .map(|(key, entry)| (key.as_str(), entry))
-        .collect();
-    entries.sort_by_key(|(key, _)| {
-        let position = positions.get(key).copied();
-        (position.is_none(), position, *key)
-    });
-    entries
-}
-
-fn read_profile(key: &str, entry: &Value, browser_order: usize) -> ChromiumProfile {
+fn read_profile(key: &str, entry: &Value) -> ChromiumProfile {
     let name = entry
         .get("name")
         .and_then(Value::as_str)
@@ -103,7 +75,6 @@ fn read_profile(key: &str, entry: &Value, browser_order: usize) -> ChromiumProfi
             .get("active_time")
             .and_then(Value::as_f64)
             .and_then(time_from_epoch_seconds),
-        browser_order,
         is_managed: entry.get("is_managed").and_then(Value::as_i64) == Some(1),
     }
 }

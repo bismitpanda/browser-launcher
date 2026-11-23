@@ -1,6 +1,6 @@
 # Session and view
 
-The session, the one owner of what a running launcher shows, changes and records, and the view that turns its profiles into the pinned band and the grid. Paths are relative to the repository root.
+The session, the one owner of what a running launcher shows, changes and records; the view that turns its profiles into the quick row and the rest, or the matches of a query; and the selection and keys over that view. Paths are relative to the repository root.
 The catalog it reads is in [catalog.md](catalog.md), the store it edits in [store.md](store.md), the window that holds it in [window.md](window.md); see also [AGENTS.md](../AGENTS.md).
 
 ## Code map
@@ -8,10 +8,11 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 | Concern           | Where                                                                                                                                      |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Session           | `crates/core/src/session.rs` → `Session`, `Launched`, `Shown`, `Browser`, `RefreshFailure`, `SessionError`, `browsers`, `described`        |
-| View              | `crates/core/src/session/view.rs` → `view`, `View`, `Filter`                                                                               |
+| View              | `crates/core/src/session/view.rs` → `view`, `View`, `Filter`, `QUICK_ROW`                                                                  |
+| Selection         | `crates/core/src/session/selection.rs` → `default_selection`, `kept`, `moved`, `Step`, `by_digit`                                          |
 | Capability traits | `crates/core/src/locate.rs` → `Directories`; `crates/core/src/installed.rs` → `InstalledBrowsers`; `crates/core/src/launch.rs` → `Starter` |
 | System wiring     | `crates/platform/src/lib.rs` → `directories`, `installed_browsers`, `starter`; `crates/app/src/picker.rs` → `SystemSession`                |
-| Tests             | `crates/core/src/session/tests.rs`, `crates/core/src/session/view/tests.rs`                                                                |
+| Tests             | `crates/core/src/session/tests.rs`, `crates/core/src/session/view/tests.rs`, `crates/core/src/session/selection/tests.rs`                  |
 
 ## Rules
 
@@ -32,8 +33,17 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 - **Deleting a folder through the session gives back the value that restores it** (`Session::delete_folder`); applying it is the layout edit `Edit::RestoreFolder`, and keeping or dropping it is the caller's choice.
 - **`browsers()` lists every installation found and every browser added by hand, without repeats**, the latter with no family when its folder cannot be read, so the window tells "no browser found" from "no profile".
   - A repeat is a name and family listed before, and the first one's icon is kept.
-- **The view is a pure function of the profiles, the layout, the query and the filter** (`view`): search, then the folder filter, then the name order ([catalog.md](catalog.md)), then the pinned profiles go to the band and the rest to the grid.
-  - The band and the grid share the query, the filter and the order, and a pinned profile appears in the band only.
+- **The view is a pure function of the profiles, the layout, the query and the filter** (`view`), so the same inputs give the same view; the folder filter restricts the profiles before anything else.
+  - With a blank query it is two zones (`View::Zones`): the quick row, the pinned profiles in pin order and then the profiles the launcher opened most recently (`Layout::uses`, newest first, ties in name order), `QUICK_ROW` in all; and the rest, every other profile in name order ([catalog.md](catalog.md)).
+  - No profile is in both zones; with no pin and no use there is no quick row, and a pin past `QUICK_ROW` is in the rest.
+  - With a query it is the matches alone, best first, each with the ranges of its name to emphasise (`View::Matches`, [catalog.md](catalog.md)).
+- **The selection is a profile, never a position**, so a refresh, a pin or a new query that still shows it leaves it in place.
+  - The default (`default_selection`): with a pending link, the profile last used for its host ([store.md](store.md)) when it is shown; else the first of the quick row, else the first of the rest; with a query, the first match, link or not.
+  - After what is shown changes, the selection stays on its profile while that is shown and otherwise goes to the default (`kept`).
+- **Arrow keys move the selection over rows** (`moved`): the quick row is one row however wide, and the rest and the matches fill rows of the window's column count.
+  - Right at the end of a row goes to the start of the next, and left at the start to the end of the previous; up and down keep the column, or land on the last item of a shorter row; a move off an edge leaves the selection where it is.
+- **Digits 1 to `QUICK_ROW` name the quick row's profiles by position, and only while the query is blank** (`by_digit`); a digit past the row names nothing.
+- **Enter opens the selected profile.**
 
 ## How it works
 

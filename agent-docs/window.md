@@ -10,7 +10,7 @@ The session it holds is in [session.md](session.md), links and the single instan
 | Start                   | `crates/app/src/main.rs` → `main`, `open`                                                                                                                                 |
 | Root view               | `crates/app/src/picker.rs` → `Picker`, `shown`, `cards`, `portrait`, `staying_open`, `record_pending`                                                                     |
 | Top row and filter row  | `crates/app/src/toolbar.rs` → `top_row`, `filter_row`, `search_field`; `crates/app/src/filter_row.rs` → `entries`, `surviving`                                            |
-| Cards                   | `crates/app/src/card.rs` → `card`; `crates/app/src/action.rs` → `CardAction`, `menu`, `pin_toggle`; `crates/app/src/face.rs` → `face`; `crates/app/src/grid.rs` → `first` |
+| Cards                   | `crates/app/src/card.rs` → `card`; `crates/app/src/action.rs` → `CardAction`, `menu`, `pin_toggle`; `crates/app/src/face.rs` → `face`                                       |
 | Empty states            | `crates/app/src/empty.rs` → `empty_state`, `Remedy`                                                                                                                       |
 | Folders dialog          | `crates/app/src/folders_view.rs` → `folders_dialog`; `crates/app/src/folders.rs` → `folder_refusal`, `delete_label`                                                       |
 | Settings dialog         | `crates/app/src/settings_view.rs` → `settings_dialog`; `crates/app/src/preferences.rs` → `browser_to_add`, `browser_refusal`, `data_folder_line`                          |
@@ -22,7 +22,7 @@ The session it holds is in [session.md](session.md), links and the single instan
 ## Rules
 
 - **Decisions are pure functions with tests; drawing code holds none.**
-  - What a card shows, the card's menu, the filter row, the profile Enter starts, the empty-state sentence, each refusal's wording and the command line are decided in modules with a `tests.rs` beside them.
+  - What a card shows, the card's menu, the filter row, the empty-state sentence, each refusal's wording and the command line are decided in modules with a `tests.rs` beside them.
   - Geometry and activation are decided in `core` (`crates/core/src/window.rs`), so they are tested headless.
   - `picker.rs`, `card.rs`, `toolbar.rs`, `folders_view.rs`, `settings_view.rs` and `placement.rs` draw, and are checked by looking at the window.
 - **The window is one view, `Picker`, holding the session, and every render reads what it draws from the session.** Both dialogs are rebuilt from the session on each draw, so neither holds a copy that can go stale.
@@ -31,7 +31,8 @@ The session it holds is in [session.md](session.md), links and the single instan
 - **`.occlude()` blocks the mouse wheel**, so the pin drawn over a card uses `.block_mouse_except_scroll()`: a click reaches the pin alone, and the grid still scrolls under it.
 - **Enter in a single-line field also confirms the dialog around it, which would close it**: both dialogs refuse their confirm (`staying_open`), and Enter in a field adds or saves through that field's own subscription.
 - **Escape while renaming a folder ends the rename and keeps the folders dialog open** (`cancel_or_close`); ending a rename, by any path, gives the focus back to the new-folder field, never to a field that is not drawn.
-- **The search field has the focus at open**: Escape clears it, and Enter starts the first profile shown, the band before the grid (`first`).
+- **The search field has the focus at open**: Escape clears it, and Enter starts the default selection (`default_selection`, [session.md](session.md)); no arrow key or digit is bound.
+- **The quick row is drawn under "Pinned and recent" above the rest, and while a query is typed its matches are drawn in the rest's place** ([session.md](session.md)); a card's pin shows whether its own profile is pinned.
 - **The grid returns to its top when the query or the filter changes.**
 - **The filter row is drawn only while a folder exists**, and a filter on a folder since deleted falls back to every profile (`surviving`).
 - **A picture is decoded once per profile id and cached** (`Picker::images`); the cache is dropped when a refresh changes what is shown and when a browser is added or removed, since a picture can change under the same id.

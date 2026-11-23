@@ -49,7 +49,6 @@ struct Listed {
     account_name: Option<String>,
     picture: Picture,
     last_used: Option<SystemTime>,
-    browser_order: usize,
     is_managed: bool,
 }
 
@@ -58,7 +57,7 @@ pub fn read_catalog(sources: &[Source]) -> Catalog {
     let mut catalog = Catalog::default();
     let mut read_dirs: HashSet<&Path> = HashSet::new();
     let mut ids: HashSet<ProfileId> = HashSet::new();
-    for (index, source) in sources.iter().enumerate() {
+    for source in sources {
         if !read_dirs.insert(&source.data_dir) {
             continue;
         }
@@ -79,7 +78,6 @@ pub fn read_catalog(sources: &[Source]) -> Catalog {
             }
             catalog.profiles.push(Profile {
                 id,
-                source: index,
                 browser: source.browser.clone(),
                 family: source.family,
                 launch: source.launch,
@@ -90,7 +88,6 @@ pub fn read_catalog(sources: &[Source]) -> Catalog {
                 account_name: listed.account_name,
                 picture: listed.picture,
                 last_used: listed.last_used,
-                browser_order: listed.browser_order,
                 is_managed: listed.is_managed,
             });
         }
@@ -128,7 +125,6 @@ fn read_chromium(source: &Source, failures: &mut Vec<CatalogError>) -> Option<Ve
             account: profile.account,
             account_name: profile.account_name,
             last_used: profile.last_active,
-            browser_order: profile.browser_order,
             is_managed: profile.is_managed,
         })
         .collect();
@@ -171,7 +167,6 @@ fn read_firefox(source: &Source, failures: &mut Vec<CatalogError>) -> Option<Vec
                 theme_background: profile.theme_background,
             }),
             last_used: None,
-            browser_order: profile.browser_order,
             is_managed: false,
         })
         .collect();

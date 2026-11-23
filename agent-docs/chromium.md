@@ -1,6 +1,6 @@
 # Chromium profiles
 
-How a Chromium-family browser's profiles are read from `Local State` in its user data folder, the order they come in, and the picture or mark each one shows. Paths are relative to the repository root.
+How a Chromium-family browser's profiles are read from `Local State` in its user data folder, and the picture or mark each one shows. Paths are relative to the repository root.
 Which folders are read is in [browsers.md](browsers.md), how the profiles join the catalog in [catalog.md](catalog.md), how a card draws the result in [window.md](window.md); see also [AGENTS.md](../AGENTS.md).
 
 ## Code map
@@ -8,7 +8,7 @@ Which folders are read is in [browsers.md](browsers.md), how the profiles join t
 | Concern            | Where                                                                                                                                |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Reading the folder | `crates/core/src/chromium/user_data.rs` → `read_user_data_dir`, `UserDataError`                                                      |
-| Parsing            | `crates/core/src/chromium/local_state.rs` → `parse_local_state`, `LocalState`, `LocalStateError`, `browser_order`, `read_profile`    |
+| Parsing            | `crates/core/src/chromium/local_state.rs` → `parse_local_state`, `LocalState`, `LocalStateError`, `read_profile`                     |
 | Profile fields     | `crates/core/src/chromium/profile.rs` → `ChromiumProfile`, `PictureFields`, `ProfileKey`, `ArgbColor`                                |
 | Pictures and marks | `crates/core/src/chromium/picture.rs` → `resolve_picture`, `ProfilePicture`, `Mark`, `STOCK_AVATARS`, `stock_avatar_file`, `initial` |
 | Folder checks      | `crates/core/src/directory.rs` → `check_directory`, `file_read_failure`, `DirectoryError`                                            |
@@ -19,7 +19,6 @@ Which folders are read is in [browsers.md](browsers.md), how the profiles join t
 - **The profile list is `profile.info_cache` in `Local State`, one entry per profile folder.** The entry's key (`Default`, `Profile 1`) is the profile key: the selector a launch passes ([launch.md](launch.md)) and half of the profile's id in the database ([store.md](store.md)).
 - **The parser is lenient per field and strict per document**, so a browser version that renames one field cannot empty the grid, while a file that holds no profile list is refused by name (`NoProfileObject`, `NoInfoCache`).
   - A missing or malformed field leaves its value empty or default: a blank name falls back to the key, text counts only when non-empty, a colour is a signed 32-bit integer or nothing.
-- **The browser's own order is `profile.profiles_order`**; a profile missing from it sorts last, by key (`browser_order`).
 - **Each way the folder fails to read is its own case of `UserDataError`**, because the person fixes each differently.
   - A denied read is the folder's problem when the file cannot even be examined, and the file's problem otherwise (`file_read_failure`).
 - **A profile shows what the browser's own picker shows for it, each step falling through to the next when its file is missing or does not decode** (`resolve_picture`), because the browser deletes and downloads both kinds of file on its own schedule:

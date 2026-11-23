@@ -37,6 +37,5 @@ pub struct ChromiumProfile {
     pub account_name: Option<String>,
     pub picture: PictureFields,
     pub last_active: Option<SystemTime>,
-    pub browser_order: usize,
     pub is_managed: bool,
 }

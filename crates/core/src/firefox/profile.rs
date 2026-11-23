@@ -7,8 +7,6 @@ pub struct FirefoxProfile {
     pub name: String,
     pub directory: PathBuf,
     pub is_default: bool,
-    pub store_id: Option<String>,
-    pub browser_order: usize,
     pub avatar: Option<String>,
     pub theme_foreground: Option<String>,
     pub theme_background: Option<String>,

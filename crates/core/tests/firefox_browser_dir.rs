@@ -56,52 +56,44 @@ fn group_database(browser_dir: &Path, store_id: &str, rows: &[&str]) -> PathBuf 
     database
 }
 
-fn saltmarsh(dir: &Path, browser_order: usize) -> FirefoxProfile {
+fn saltmarsh(dir: &Path) -> FirefoxProfile {
     FirefoxProfile {
         name: "Saltmarsh Archive".to_owned(),
         directory: dir.join("Profiles").join("w0b1x2c3.Saltmarsh"),
         is_default: true,
-        store_id: Some("3fa61c9e".to_owned()),
-        browser_order,
         avatar: None,
         theme_foreground: None,
         theme_background: None,
     }
 }
 
-fn kiln(dir: &Path, browser_order: usize) -> FirefoxProfile {
+fn kiln(dir: &Path) -> FirefoxProfile {
     FirefoxProfile {
         name: "Kiln Rota".to_owned(),
         directory: dir.join("Profiles").join("r5t6y7u8.Kiln"),
         is_default: false,
-        store_id: None,
-        browser_order,
         avatar: None,
         theme_foreground: None,
         theme_background: None,
     }
 }
 
-fn quarry(dir: &Path, store_id: &str, browser_order: usize) -> FirefoxProfile {
+fn quarry(dir: &Path) -> FirefoxProfile {
     FirefoxProfile {
         name: "Quarry Accounts".to_owned(),
         directory: dir.join("Profiles").join("a1s2d3f4.Quarry"),
         is_default: false,
-        store_id: Some(store_id.to_owned()),
-        browser_order,
         avatar: Some("shopping".to_owned()),
         theme_foreground: Some("#fbfbfe".to_owned()),
         theme_background: Some("#42414d".to_owned()),
     }
 }
 
-fn heron(dir: &Path, store_id: &str, browser_order: usize) -> FirefoxProfile {
+fn heron(dir: &Path) -> FirefoxProfile {
     FirefoxProfile {
         name: "Heron Watch".to_owned(),
         directory: dir.join("Profiles").join("e3d4c5b6.Heron"),
         is_default: false,
-        store_id: Some(store_id.to_owned()),
-        browser_order,
         avatar: Some("flower".to_owned()),
         theme_foreground: Some("rgb(21,20,26)".to_owned()),
         theme_background: Some("rgb(255,233,200)".to_owned()),
@@ -139,17 +131,7 @@ fn a_directory_holding_profiles_ini_alone_yields_its_profiles_inside_that_direct
 
     assert_eq!(
         read_without_failures(dir.path()),
-        vec![saltmarsh(dir.path(), 0), kiln(dir.path(), 1)]
-    );
-}
-
-#[test]
-fn a_gap_between_section_numbers_leaves_no_gap_in_browser_order() {
-    let dir = browser_dir_holding(&PROFILES_INI.replace("[Profile1]", "[Profile4]"));
-
-    assert_eq!(
-        read_without_failures(dir.path()),
-        vec![saltmarsh(dir.path(), 0), kiln(dir.path(), 1)]
+        vec![saltmarsh(dir.path()), kiln(dir.path())]
     );
 }
 
@@ -160,7 +142,7 @@ fn an_empty_profile_groups_folder_adds_no_profile() {
 
     assert_eq!(
         read_without_failures(dir.path()),
-        vec![saltmarsh(dir.path(), 0), kiln(dir.path(), 1)]
+        vec![saltmarsh(dir.path()), kiln(dir.path())]
     );
 }
 
@@ -172,7 +154,7 @@ fn group_databases_with_empty_profile_tables_add_no_profile() {
 
     assert_eq!(
         read_without_failures(dir.path()),
-        vec![saltmarsh(dir.path(), 0), kiln(dir.path(), 1)]
+        vec![saltmarsh(dir.path()), kiln(dir.path())]
     );
 }
 
@@ -195,9 +177,9 @@ fn a_row_naming_the_directory_of_a_listed_profile_gives_it_the_rows_name_avatar_
                 avatar: Some("star".to_owned()),
                 theme_foreground: Some("#f9f9fb".to_owned()),
                 theme_background: Some("#2b2a33".to_owned()),
-                ..saltmarsh(dir.path(), 0)
+                ..saltmarsh(dir.path())
             },
-            kiln(dir.path(), 1),
+            kiln(dir.path()),
         ]
     );
 }
@@ -220,7 +202,7 @@ fn a_matched_row_with_a_blank_name_leaves_the_name_profiles_ini_gives() {
 }
 
 #[test]
-fn a_matched_profile_without_a_store_id_in_profiles_ini_keeps_none() {
+fn a_row_in_any_group_database_updates_the_listed_profile_it_names() {
     let dir = browser_dir_holding(PROFILES_INI);
     group_database(
         dir.path(),
@@ -233,52 +215,36 @@ fn a_matched_profile_without_a_store_id_in_profiles_ini_keeps_none() {
     assert_eq!(
         read_without_failures(dir.path()),
         vec![
-            saltmarsh(dir.path(), 0),
+            saltmarsh(dir.path()),
             FirefoxProfile {
                 name: "Kiln Rota Weekly".to_owned(),
                 avatar: Some("briefcase".to_owned()),
                 theme_foreground: Some("#15141a".to_owned()),
                 theme_background: Some("#e0f0ff".to_owned()),
-                ..kiln(dir.path(), 1)
+                ..kiln(dir.path())
             },
         ]
     );
 }
 
 #[test]
-fn rows_naming_no_listed_profile_follow_the_profile_carrying_their_store_id_in_id_order() {
-    let dir = browser_dir_holding(PROFILES_INI);
-    group_database(dir.path(), "3fa61c9e", &[HERON_ROW, QUARRY_ROW]);
-
-    assert_eq!(
-        read_without_failures(dir.path()),
-        vec![
-            saltmarsh(dir.path(), 0),
-            quarry(dir.path(), "3fa61c9e", 1),
-            heron(dir.path(), "3fa61c9e", 2),
-            kiln(dir.path(), 3),
-        ]
-    );
-}
-
-#[test]
-fn rows_of_a_group_no_listed_profile_carries_follow_every_listed_profile() {
+fn rows_naming_no_listed_profile_follow_every_listed_profile_in_id_order() {
     let dir = browser_dir_holding(PROFILES_INI);
     group_database(dir.path(), "b7e2a90d", &[HERON_ROW, QUARRY_ROW]);
 
     assert_eq!(
         read_without_failures(dir.path()),
         vec![
-            saltmarsh(dir.path(), 0),
-            kiln(dir.path(), 1),
-            quarry(dir.path(), "b7e2a90d", 2),
-            heron(dir.path(), "b7e2a90d", 3),
+            saltmarsh(dir.path()),
+            kiln(dir.path()),
+            quarry(dir.path()),
+            heron(dir.path()),
         ]
     );
 }
 
 #[test]
-fn groups_no_listed_profile_carries_follow_in_the_order_of_their_store_ids() {
+fn the_rows_of_group_databases_follow_in_the_order_of_their_file_names() {
     let dir = browser_dir_holding(PROFILES_INI);
     for (store_id, id) in [
         ("e0c4d2a1", 1),
@@ -300,35 +266,14 @@ fn groups_no_listed_profile_carries_follow_in_the_order_of_their_store_ids() {
         read_without_failures(dir.path())
             .iter()
             .skip(2)
-            .map(|profile| profile.store_id.as_deref())
+            .map(|profile| profile.directory.file_name().unwrap().to_owned())
             .collect::<Vec<_>>(),
-        vec![
-            Some("07d3b1e9"),
-            Some("1b9f0e37"),
-            Some("9a2e6c40"),
-            Some("c6a8d5f2"),
-            Some("e0c4d2a1"),
-        ]
-    );
-}
-
-#[test]
-fn a_group_carried_by_two_listed_profiles_follows_only_the_first() {
-    let dir = browser_dir_holding(&PROFILES_INI.replace(
-        "Path=Profiles/r5t6y7u8.Kiln\n",
-        "Path=Profiles/r5t6y7u8.Kiln\nStoreID=3fa61c9e\n",
-    ));
-    group_database(dir.path(), "3fa61c9e", &[QUARRY_ROW]);
-
-    assert_eq!(
-        read_without_failures(dir.path()),
-        vec![
-            saltmarsh(dir.path(), 0),
-            quarry(dir.path(), "3fa61c9e", 1),
-            FirefoxProfile {
-                store_id: Some("3fa61c9e".to_owned()),
-                ..kiln(dir.path(), 2)
-            },
+        [
+            "07d3b1e9.Member",
+            "1b9f0e37.Member",
+            "9a2e6c40.Member",
+            "c6a8d5f2.Member",
+            "e0c4d2a1.Member",
         ]
     );
 }
@@ -382,7 +327,7 @@ fn files_in_profile_groups_other_than_databases_are_not_read() {
 
     assert_eq!(
         read_without_failures(dir.path()),
-        vec![saltmarsh(dir.path(), 0), kiln(dir.path(), 1)]
+        vec![saltmarsh(dir.path()), kiln(dir.path())]
     );
 }
 
@@ -397,11 +342,7 @@ fn a_file_that_is_not_a_database_is_reported_while_the_other_groups_are_read() {
 
     assert_eq!(
         read.profiles,
-        vec![
-            saltmarsh(dir.path(), 0),
-            quarry(dir.path(), "3fa61c9e", 1),
-            kiln(dir.path(), 2),
-        ]
+        vec![saltmarsh(dir.path()), kiln(dir.path()), quarry(dir.path()),]
     );
     assert!(
         matches!(
@@ -425,10 +366,7 @@ fn a_group_database_without_a_profiles_table_is_reported_and_the_listed_profiles
 
     let read = read_browser_dir(dir.path()).unwrap();
 
-    assert_eq!(
-        read.profiles,
-        vec![saltmarsh(dir.path(), 0), kiln(dir.path(), 1)]
-    );
+    assert_eq!(read.profiles, vec![saltmarsh(dir.path()), kiln(dir.path())]);
     assert!(
         matches!(
             read.unread_groups.as_slice(),
@@ -449,10 +387,7 @@ fn a_group_whose_log_cannot_be_copied_is_reported_and_the_listed_profiles_kept()
 
     let read = read_browser_dir(dir.path()).unwrap();
 
-    assert_eq!(
-        read.profiles,
-        vec![saltmarsh(dir.path(), 0), kiln(dir.path(), 1)]
-    );
+    assert_eq!(read.profiles, vec![saltmarsh(dir.path()), kiln(dir.path())]);
     assert!(
         matches!(
             read.unread_groups.as_slice(),
@@ -472,10 +407,7 @@ fn a_file_in_place_of_the_profile_groups_folder_is_reported_and_the_listed_profi
 
     let read = read_browser_dir(dir.path()).unwrap();
 
-    assert_eq!(
-        read.profiles,
-        vec![saltmarsh(dir.path(), 0), kiln(dir.path(), 1)]
-    );
+    assert_eq!(read.profiles, vec![saltmarsh(dir.path()), kiln(dir.path())]);
     assert!(
         matches!(
             read.unread_groups.as_slice(),

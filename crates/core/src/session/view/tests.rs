@@ -1,326 +1,517 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::collections::BTreeSet;
 use std::time::{Duration, UNIX_EPOCH};
 
 use proptest::prelude::*;
 
-use crate::catalog::{FirefoxPicture, Picture, Profile, ProfileId, search};
-use crate::fixture::profile;
-use crate::installed::Command;
-use crate::layout::{Folder, FolderIcon, FolderId, Layout};
-use crate::session::{Filter, View, view};
-use crate::table::Family;
+use crate::catalog::{Found, Profile, ProfileId};
+use crate::fixture::{listed, profile};
+use crate::layout::{Folder, FolderIcon, FolderId, Layout, Use};
+use crate::session::{Filter, QUICK_ROW, View, view};
 
-fn listed(selector: &str, name: &str, last_used: u64, browser_order: usize) -> Profile {
-    Profile {
-        id: profile(selector),
-        source: 1,
-        browser: "Quillmere".to_owned(),
-        family: Family::Firefox,
-        launch: Family::Firefox.launch_arguments(),
-        command: Command {
-            program: PathBuf::from("/opt/quillmere/quillmere"),
-            leading_arguments: vec!["--class=Quill".to_owned()],
-        },
-        name: name.to_owned(),
-        account: Some("ossian.vale@larchmere.example".to_owned()),
-        account_name: Some("Ossian Vale".to_owned()),
-        picture: Picture::Firefox(FirefoxPicture {
-            avatar: Some("briefcase".to_owned()),
-            theme_foreground: Some("#fbfbfe".to_owned()),
-            theme_background: Some("#42414d".to_owned()),
-        }),
-        last_used: Some(UNIX_EPOCH + Duration::from_secs(last_used)),
-        browser_order,
-        is_managed: true,
-        icon: None,
+const NAMES: [&str; 12] = [
+    "Work",
+    "Personal",
+    "Client: Tessel",
+    "Research",
+    "Side project",
+    "Banking",
+    "Family",
+    "Admin console",
+    "Zed",
+    "Überprüfung",
+    "Travel",
+    "Design",
+];
+
+fn profiles() -> Vec<Profile> {
+    NAMES
+        .iter()
+        .enumerate()
+        .map(|(index, name)| listed(&format!("p{index:02}"), name))
+        .collect()
+}
+
+fn used(seconds: u64) -> Use {
+    Use {
+        last: UNIX_EPOCH + Duration::from_secs(seconds),
+        count: 3,
     }
 }
 
-fn profiles() -> [Profile; 4] {
-    [
-        listed("p1", "Kiln Rota", 300, 2),
-        listed("p2", "Harbour Lights", 100, 0),
-        listed("p3", "Tidewater Accounts", 400, 3),
-        listed("p4", "Harbour Ledger", 200, 1),
-    ]
-}
-
-fn filed() -> Layout {
+fn arranged(pinned: &[&str], uses: &[(&str, u64)]) -> Layout {
     Layout {
-        folders: vec![
-            Folder {
-                id: FolderId(1),
-                name: "Tidewater".to_owned(),
-                icon: FolderIcon::Book,
-            },
-            Folder {
-                id: FolderId(2),
-                name: "Kiln".to_owned(),
-                icon: FolderIcon::Flag,
-            },
-        ],
-        filed: BTreeMap::from([
-            (profile("p1"), FolderId(1)),
-            (profile("p3"), FolderId(1)),
-            (profile("p4"), FolderId(2)),
-        ]),
+        pinned: pinned.iter().map(|selector| profile(selector)).collect(),
+        uses: uses
+            .iter()
+            .map(|(selector, seconds)| (profile(selector), used(*seconds)))
+            .collect(),
         ..Layout::default()
     }
 }
 
-fn pinning(layout: Layout, selectors: &[&str]) -> Layout {
+fn filed(layout: Layout, selectors: &[&str]) -> Layout {
     Layout {
-        pinned: selectors.iter().map(|selector| profile(selector)).collect(),
+        folders: vec![Folder {
+            id: FolderId(4),
+            name: "Clients".to_owned(),
+            icon: FolderIcon::Book,
+        }],
+        filed: selectors
+            .iter()
+            .map(|selector| (profile(selector), FolderId(4)))
+            .collect(),
         ..layout
     }
 }
 
-fn selectors(view: &View<'_>) -> (Vec<String>, Vec<String>) {
-    let of = |profiles: &[&Profile]| {
-        profiles
-            .iter()
-            .map(|profile| profile.id.selector.to_string_lossy().into_owned())
-            .collect()
-    };
-    (of(&view.pinned), of(&view.grid))
+fn names(profiles: &[&Profile]) -> Vec<String> {
+    profiles
+        .iter()
+        .map(|profile| profile.name.clone())
+        .collect()
 }
 
-fn shown(layout: &Layout, query: &str, filter: Filter) -> (Vec<String>, Vec<String>) {
-    selectors(&view(&profiles(), layout, query, filter))
+fn zones(shown: &View<'_>) -> (Vec<String>, Vec<String>) {
+    match shown {
+        View::Zones { quick, rest } => (names(quick), names(rest)),
+        View::Matches(found) => panic!("a blank query showed matches: {found:?}"),
+    }
+}
+
+fn matches(shown: &View<'_>) -> Vec<String> {
+    match shown {
+        View::Matches(found) => found
+            .iter()
+            .map(|found| found.profile.name.clone())
+            .collect(),
+        View::Zones { .. } => panic!("a query showed the zones"),
+    }
+}
+
+fn strings(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
 }
 
 #[test]
-fn every_profile_is_in_the_grid_in_name_order_when_nothing_is_pinned_or_searched() {
+fn with_no_pin_and_no_use_there_is_no_quick_row_and_every_profile_is_in_the_rest_by_name() {
+    let profiles = profiles();
+
     assert_eq!(
-        shown(&Layout::default(), "", Filter::Every),
+        zones(&view(&profiles, &Layout::default(), "", Filter::Every)),
         (
             vec![],
-            vec!["p4".into(), "p2".into(), "p1".into(), "p3".into()]
+            strings(&[
+                "Admin console",
+                "Banking",
+                "Client: Tessel",
+                "Design",
+                "Family",
+                "Personal",
+                "Research",
+                "Side project",
+                "Travel",
+                "Überprüfung",
+                "Work",
+                "Zed",
+            ])
         )
     );
 }
 
 #[test]
-fn the_grid_orders_names_ignoring_case_and_breaks_ties_by_id() {
+fn the_rest_orders_names_ignoring_case_and_accents_and_breaks_ties_by_id() {
     let profiles = [
-        listed("p3", "kiln", 0, 0),
-        listed("p1", "Kiln", 0, 1),
-        listed("p2", "harbour", 0, 2),
+        listed("p3", "zed"),
+        listed("p2", "travel"),
+        listed("p4", "Überprüfung"),
+        listed("p1", "Travel"),
     ];
 
+    let View::Zones { rest, .. } = view(&profiles, &Layout::default(), "", Filter::Every) else {
+        panic!("a blank query showed matches");
+    };
+    let ids: Vec<&ProfileId> = rest.iter().map(|profile| &profile.id).collect();
     assert_eq!(
-        selectors(&view(&profiles, &Layout::default(), "", Filter::Every)),
-        (vec![], vec!["p2".into(), "p1".into(), "p3".into()])
+        ids,
+        [
+            &profile("p1"),
+            &profile("p2"),
+            &profile("p4"),
+            &profile("p3")
+        ]
     );
 }
 
 #[test]
-fn a_query_keeps_only_the_profiles_it_finds() {
+fn the_quick_row_holds_the_pinned_profiles_in_the_order_they_were_pinned() {
+    let profiles = profiles();
+    let layout = arranged(&["p08", "p03", "p05"], &[]);
+
     assert_eq!(
-        shown(&Layout::default(), "harbour", Filter::Every),
-        (vec![], vec!["p4".into(), "p2".into()])
+        zones(&view(&profiles, &layout, "", Filter::Every)).0,
+        strings(&["Zed", "Research", "Banking"])
     );
 }
 
 #[test]
-fn a_folder_keeps_only_the_profiles_filed_in_it() {
+fn the_quick_row_follows_the_pins_with_the_most_recently_opened_profiles_newest_first() {
+    let profiles = profiles();
+    let layout = arranged(&["p08"], &[("p01", 200), ("p06", 900), ("p10", 500)]);
+
     assert_eq!(
-        shown(&filed(), "", Filter::Folder(FolderId(1))),
-        (vec![], vec!["p1".into(), "p3".into()])
+        zones(&view(&profiles, &layout, "", Filter::Every)).0,
+        strings(&["Zed", "Family", "Travel", "Personal"])
     );
 }
 
 #[test]
-fn a_folder_no_profile_is_filed_in_shows_nothing() {
+fn a_pinned_profile_that_was_also_opened_is_in_the_quick_row_once() {
+    let profiles = profiles();
+    let layout = arranged(&["p08"], &[("p08", 900), ("p01", 200)]);
+
     assert_eq!(
-        shown(&filed(), "", Filter::Folder(FolderId(7))),
-        (vec![], vec![])
+        zones(&view(&profiles, &layout, "", Filter::Every)).0,
+        strings(&["Zed", "Personal"])
     );
 }
 
 #[test]
-fn a_pinned_profile_is_in_the_band_and_not_in_the_grid() {
-    let layout = pinning(Layout::default(), &["p1", "p3"]);
+fn profiles_last_opened_at_the_same_moment_are_in_name_order() {
+    let profiles = profiles();
+    let layout = arranged(&[], &[("p00", 400), ("p05", 400), ("p11", 400)]);
 
     assert_eq!(
-        shown(&layout, "", Filter::Every),
+        zones(&view(&profiles, &layout, "", Filter::Every)).0,
+        strings(&["Banking", "Design", "Work"])
+    );
+}
+
+#[test]
+fn the_quick_row_holds_seven_and_the_profiles_beyond_it_join_the_rest() {
+    let profiles = profiles();
+    let layout = arranged(
+        &["p00", "p01", "p02", "p03", "p04"],
+        &[("p05", 100), ("p06", 400), ("p07", 300), ("p08", 200)],
+    );
+
+    assert_eq!(
+        zones(&view(&profiles, &layout, "", Filter::Every)),
         (
-            vec!["p1".into(), "p3".into()],
-            vec!["p4".into(), "p2".into()]
+            strings(&[
+                "Work",
+                "Personal",
+                "Client: Tessel",
+                "Research",
+                "Side project",
+                "Family",
+                "Admin console",
+            ]),
+            strings(&["Banking", "Design", "Travel", "Überprüfung", "Zed"])
         )
     );
 }
 
 #[test]
-fn the_band_keeps_only_the_pinned_profiles_the_query_finds() {
-    let layout = pinning(Layout::default(), &["p1", "p2"]);
-
-    assert_eq!(
-        shown(&layout, "harbour", Filter::Every),
-        (vec!["p2".into()], vec!["p4".into()])
+fn an_eighth_pin_goes_to_the_rest() {
+    let profiles = profiles();
+    let layout = arranged(
+        &["p07", "p06", "p05", "p04", "p03", "p02", "p01", "p00"],
+        &[],
     );
-}
-
-#[test]
-fn the_band_keeps_only_the_pinned_profiles_filed_in_the_folder() {
-    let layout = pinning(filed(), &["p1", "p4"]);
 
     assert_eq!(
-        shown(&layout, "", Filter::Folder(FolderId(1))),
-        (vec!["p1".into()], vec!["p3".into()])
-    );
-}
-
-#[test]
-fn the_band_is_in_name_order_and_not_in_the_order_of_pinning() {
-    let layout = pinning(Layout::default(), &["p3", "p2"]);
-
-    assert_eq!(
-        shown(&layout, "", Filter::Every),
+        zones(&view(&profiles, &layout, "", Filter::Every)),
         (
-            vec!["p2".into(), "p3".into()],
-            vec!["p4".into(), "p1".into()]
+            strings(&[
+                "Admin console",
+                "Family",
+                "Banking",
+                "Side project",
+                "Research",
+                "Client: Tessel",
+                "Personal",
+            ]),
+            strings(&["Design", "Travel", "Überprüfung", "Work", "Zed"])
         )
+    );
+}
+
+#[test]
+fn a_pin_or_a_use_of_a_profile_outside_the_catalog_shows_nothing() {
+    let profiles = profiles();
+    let layout = arranged(&["gone"], &[("lost", 900), ("p01", 100)]);
+
+    assert_eq!(
+        zones(&view(&profiles, &layout, "", Filter::Every)).0,
+        strings(&["Personal"])
+    );
+}
+
+#[test]
+fn a_folder_filter_restricts_both_zones_to_its_profiles() {
+    let profiles = profiles();
+    let layout = filed(
+        arranged(&["p00", "p02"], &[("p01", 300), ("p07", 200)]),
+        &["p02", "p07", "p11", "p08"],
+    );
+
+    assert_eq!(
+        zones(&view(&profiles, &layout, "", Filter::Folder(FolderId(4)))),
+        (
+            strings(&["Client: Tessel", "Admin console"]),
+            strings(&["Design", "Zed"])
+        )
+    );
+}
+
+#[test]
+fn a_query_shows_the_matches_in_place_of_the_zones() {
+    let profiles = profiles();
+    let layout = arranged(&["p00"], &[("p01", 300)]);
+
+    assert_eq!(
+        matches(&view(&profiles, &layout, "sid", Filter::Every)),
+        strings(&["Side project"])
+    );
+}
+
+#[test]
+fn a_query_searches_only_the_profiles_in_the_folder() {
+    let profiles = profiles();
+    let layout = filed(Layout::default(), &["p03", "p11"]);
+
+    assert_eq!(
+        matches(&view(&profiles, &layout, "es", Filter::Folder(FolderId(4)))),
+        strings(&["Design", "Research"])
+    );
+}
+
+#[test]
+fn a_query_of_white_space_shows_the_zones() {
+    let profiles = profiles();
+    let layout = arranged(&["p08"], &[]);
+
+    assert_eq!(
+        zones(&view(&profiles, &layout, " \t ", Filter::Every)).0,
+        strings(&["Zed"])
+    );
+}
+
+#[test]
+fn the_profiles_of_the_zones_are_the_quick_row_then_the_rest() {
+    let (work, zed, banking) = (
+        listed("a", "Work"),
+        listed("b", "Zed"),
+        listed("c", "Banking"),
+    );
+    let shown = View::Zones {
+        quick: vec![&zed],
+        rest: vec![&banking, &work],
+    };
+
+    assert_eq!(
+        names(&shown.profiles()),
+        strings(&["Zed", "Banking", "Work"])
+    );
+}
+
+#[test]
+fn the_profiles_of_the_matches_are_in_their_order() {
+    let (work, zed) = (listed("a", "Work"), listed("b", "Zed"));
+    let shown = View::Matches(vec![
+        Found {
+            profile: &zed,
+            emphasis: Vec::new(),
+        },
+        Found {
+            profile: &work,
+            emphasis: Vec::new(),
+        },
+    ]);
+
+    assert_eq!(names(&shown.profiles()), strings(&["Zed", "Work"]));
+}
+
+#[test]
+fn zones_are_empty_only_when_neither_holds_a_profile() {
+    let zed = listed("b", "Zed");
+    let empty = |quick: Vec<&Profile>, rest: Vec<&Profile>| View::Zones { quick, rest }.is_empty();
+
+    assert_eq!(
+        [
+            empty(vec![], vec![]),
+            empty(vec![&zed], vec![]),
+            empty(vec![], vec![&zed]),
+        ],
+        [true, false, false]
+    );
+}
+
+#[test]
+fn matches_are_empty_only_when_none_was_found() {
+    let zed = listed("b", "Zed");
+    let found = Found {
+        profile: &zed,
+        emphasis: Vec::new(),
+    };
+
+    assert_eq!(
+        [
+            View::Matches(vec![]).is_empty(),
+            View::Matches(vec![found]).is_empty(),
+        ],
+        [true, false]
     );
 }
 
 fn any_profiles() -> impl Strategy<Value = Vec<Profile>> {
-    prop::collection::vec(
-        (
-            prop::sample::select(
-                [
-                    "Kiln Rota",
-                    "kiln rota",
-                    "Harbour Lights",
-                    "Harbour Ledger",
-                    "Tidewater",
-                ]
-                .as_slice(),
-            ),
-            prop::option::of(0_u64..4),
-            0_usize..3,
-            0_usize..4,
-        ),
-        0..8,
-    )
-    .prop_map(|drawn| {
+    prop::collection::vec(prop::sample::select(NAMES.as_slice()), 0..12).prop_map(|drawn| {
         drawn
             .into_iter()
             .enumerate()
-            .map(
-                |(index, (name, last_used, source, browser_order))| Profile {
-                    last_used: last_used.map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds)),
-                    source,
-                    ..listed(&format!("p{index}"), name, 0, browser_order)
-                },
-            )
+            .map(|(index, name)| listed(&format!("p{index:02}"), name))
             .collect()
     })
 }
 
 fn any_layout() -> impl Strategy<Value = Layout> {
     (
-        prop::collection::btree_set(0_usize..8, 0..8),
-        prop::collection::btree_map(0_usize..8, 1_u64..=3, 0..8),
+        prop::collection::vec(0_usize..14, 0..10).prop_shuffle(),
+        prop::collection::btree_map(0_usize..14, 0_u64..5, 0..12),
+        prop::collection::btree_set(0_usize..14, 0..12),
     )
-        .prop_map(|(pinned, filed_in)| Layout {
-            pinned: pinned
+        .prop_map(|(pinned, uses, in_folder)| {
+            let mut seen = BTreeSet::new();
+            let pinned: Vec<String> = pinned
                 .into_iter()
-                .map(|index| profile(&format!("p{index}")))
-                .collect(),
-            filed: filed_in
+                .filter(|index| seen.insert(*index))
+                .map(|index| format!("p{index:02}"))
+                .collect();
+            let uses: Vec<(String, u64)> = uses
                 .into_iter()
-                .map(|(index, folder)| (profile(&format!("p{index}")), FolderId(folder)))
-                .collect(),
-            ..filed()
+                .map(|(index, seconds)| (format!("p{index:02}"), seconds))
+                .collect();
+            let in_folder: Vec<String> = in_folder
+                .into_iter()
+                .map(|index| format!("p{index:02}"))
+                .collect();
+            let pinned: Vec<&str> = pinned.iter().map(String::as_str).collect();
+            let uses: Vec<(&str, u64)> = uses.iter().map(|(id, at)| (id.as_str(), *at)).collect();
+            let in_folder: Vec<&str> = in_folder.iter().map(String::as_str).collect();
+            filed(arranged(&pinned, &uses), &in_folder)
         })
 }
 
-fn any_query() -> impl Strategy<Value = &'static str> {
-    prop::sample::select(["", "harbour", "kiln", "a", "rota KILN", "quillmere"].as_slice())
-}
-
 fn any_filter() -> impl Strategy<Value = Filter> {
-    prop_oneof![
-        Just(Filter::Every),
-        (1_u64..=3).prop_map(|folder| Filter::Folder(FolderId(folder))),
-    ]
+    prop_oneof![Just(Filter::Every), Just(Filter::Folder(FolderId(4)))]
 }
 
-fn ids<'a>(profiles: impl IntoIterator<Item = &'a &'a Profile>) -> BTreeSet<ProfileId> {
+fn ids(profiles: &[&Profile]) -> BTreeSet<ProfileId> {
+    profiles.iter().map(|profile| profile.id.clone()).collect()
+}
+
+fn within(profiles: &[Profile], layout: &Layout, filter: Filter) -> BTreeSet<ProfileId> {
     profiles
-        .into_iter()
+        .iter()
+        .filter(|profile| {
+            filter == Filter::Every || layout.filed.get(&profile.id) == Some(&FolderId(4))
+        })
         .map(|profile| profile.id.clone())
         .collect()
 }
 
-fn name_key(profile: &Profile) -> (String, ProfileId) {
-    (profile.name.to_lowercase(), profile.id.clone())
-}
-
-fn in_name_order(profiles: &[&Profile]) -> bool {
-    profiles
-        .windows(2)
-        .all(|pair| name_key(pair[0]) <= name_key(pair[1]))
+fn split(shown: View<'_>) -> (Vec<&Profile>, Vec<&Profile>) {
+    match shown {
+        View::Zones { quick, rest } => (quick, rest),
+        View::Matches(_) => (Vec::new(), Vec::new()),
+    }
 }
 
 proptest! {
     #[test]
-    fn no_profile_is_both_in_the_band_and_in_the_grid(
+    fn the_two_zones_share_no_profile_and_together_are_the_profiles_within_the_filter(
         profiles in any_profiles(),
         layout in any_layout(),
-        query in any_query(),
         filter in any_filter(),
     ) {
-        let drawn = view(&profiles, &layout, query, filter);
+        let (quick, rest) = split(view(&profiles, &layout, "", filter));
 
-        prop_assert!(ids(&drawn.pinned).is_disjoint(&ids(&drawn.grid)));
+        prop_assert!(ids(&quick).is_disjoint(&ids(&rest)));
+        prop_assert_eq!(quick.len() + rest.len(), within(&profiles, &layout, filter).len());
+        let mut shown = ids(&quick);
+        shown.extend(ids(&rest));
+        prop_assert_eq!(shown, within(&profiles, &layout, filter));
     }
 
     #[test]
-    fn the_band_and_the_grid_together_are_the_search_result_within_the_filter(
+    fn the_quick_row_holds_at_most_seven_profiles_each_pinned_or_opened(
         profiles in any_profiles(),
         layout in any_layout(),
-        query in any_query(),
         filter in any_filter(),
     ) {
-        let drawn = view(&profiles, &layout, query, filter);
+        let (quick, _) = split(view(&profiles, &layout, "", filter));
 
-        let within: Vec<&Profile> = search(query, &profiles)
-            .into_iter()
-            .filter(|profile| match filter {
-                Filter::Every => true,
-                Filter::Folder(folder) => layout.filed.get(&profile.id) == Some(&folder),
-            })
+        prop_assert!(quick.len() <= QUICK_ROW);
+        prop_assert!(quick
+            .iter()
+            .all(|profile| layout.is_pinned(&profile.id) || layout.uses.contains_key(&profile.id)));
+    }
+
+    #[test]
+    fn no_unpinned_profile_comes_before_a_pinned_one_in_the_quick_row(
+        profiles in any_profiles(),
+        layout in any_layout(),
+        filter in any_filter(),
+    ) {
+        let (quick, _) = split(view(&profiles, &layout, "", filter));
+
+        let pinned: Vec<bool> = quick.iter().map(|profile| layout.is_pinned(&profile.id)).collect();
+        prop_assert!(pinned.windows(2).all(|pair| pair[0] || !pair[1]), "{:?}", pinned);
+    }
+
+    #[test]
+    fn a_short_quick_row_leaves_no_pinned_or_opened_profile_in_the_rest(
+        profiles in any_profiles(),
+        layout in any_layout(),
+        filter in any_filter(),
+    ) {
+        let (quick, rest) = split(view(&profiles, &layout, "", filter));
+
+        if quick.len() < QUICK_ROW {
+            prop_assert!(rest
+                .iter()
+                .all(|profile| !layout.is_pinned(&profile.id) && !layout.uses.contains_key(&profile.id)));
+        }
+    }
+
+    #[test]
+    fn the_rest_is_in_name_order(
+        profiles in any_profiles(),
+        layout in any_layout(),
+        filter in any_filter(),
+    ) {
+        let (_, rest) = split(view(&profiles, &layout, "", filter));
+
+        let keys: Vec<(String, ProfileId)> = rest
+            .iter()
+            .map(|profile| (profile.name.to_lowercase().replace('ü', "u"), profile.id.clone()))
             .collect();
-        prop_assert_eq!(drawn.pinned.len() + drawn.grid.len(), within.len());
-        prop_assert_eq!(&ids(drawn.pinned.iter().chain(&drawn.grid)), &ids(&within));
+        prop_assert!(keys.windows(2).all(|pair| pair[0] <= pair[1]), "{:?}", keys);
     }
 
     #[test]
-    fn every_profile_in_the_band_is_pinned_and_none_in_the_grid_is(
-        profiles in any_profiles(),
+    fn shuffling_the_profiles_leaves_the_view_unchanged(
+        (profiles, shuffled) in any_profiles().prop_flat_map(|profiles| {
+            let shuffled = Just(profiles.clone()).prop_shuffle();
+            (Just(profiles), shuffled)
+        }),
         layout in any_layout(),
-        query in any_query(),
         filter in any_filter(),
+        query in prop::sample::select(["", "a", "cli", "zed r", "über"].as_slice()),
     ) {
-        let drawn = view(&profiles, &layout, query, filter);
-
-        prop_assert!(drawn.pinned.iter().all(|profile| layout.is_pinned(&profile.id)));
-        prop_assert!(drawn.grid.iter().all(|profile| !layout.is_pinned(&profile.id)));
-    }
-
-    #[test]
-    fn the_band_and_the_grid_are_each_in_name_order(
-        profiles in any_profiles(),
-        layout in any_layout(),
-        query in any_query(),
-        filter in any_filter(),
-    ) {
-        let drawn = view(&profiles, &layout, query, filter);
-
-        prop_assert!(in_name_order(&drawn.pinned), "{:?}", drawn.pinned);
-        prop_assert!(in_name_order(&drawn.grid), "{:?}", drawn.grid);
+        prop_assert_eq!(
+            view(&profiles, &layout, query, filter),
+            view(&shuffled, &layout, query, filter)
+        );
     }
 }

@@ -62,7 +62,6 @@ fn profile(key: &str, name: &str, picture: PictureFields) -> ChromiumProfile {
         account_name: Some("Wren Halloway".to_owned()),
         picture,
         last_active: None,
-        browser_order: 3,
         is_managed: true,
     }
 }

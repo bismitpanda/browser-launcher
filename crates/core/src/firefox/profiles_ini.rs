@@ -47,10 +47,7 @@ pub fn parse_profiles_ini(
     profile_sections.sort_by_key(|(number, _, _)| *number);
     Ok(profile_sections
         .into_iter()
-        .enumerate()
-        .map(|(browser_order, (_, path, section))| {
-            read_profile(browser_order, path, section, browser_dir, &install_defaults)
-        })
+        .map(|(_, path, section)| read_profile(path, section, browser_dir, &install_defaults))
         .collect())
 }
 
@@ -80,7 +77,6 @@ fn profile_number(section_name: &str) -> Option<usize> {
 }
 
 fn read_profile(
-    browser_order: usize,
     path: &str,
     section: &Section<'_>,
     browser_dir: &Path,
@@ -101,12 +97,7 @@ fn read_profile(
         name,
         is_default: section.get("Default").copied() == Some("1")
             || install_defaults.contains(&path),
-        store_id: section
-            .get("StoreID")
-            .filter(|store_id| !store_id.is_empty())
-            .map(|store_id| (*store_id).to_owned()),
         directory,
-        browser_order,
         avatar: None,
         theme_foreground: None,
         theme_background: None,

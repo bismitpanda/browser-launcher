@@ -1,3 +1,4 @@
+mod selection;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -9,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-pub use self::view::{Filter, View, view};
+pub use self::selection::{Step, by_digit, default_selection, kept, moved};
+pub use self::view::{Filter, QUICK_ROW, View, view};
 use crate::catalog::{CatalogError, Profile, ProfileId, Source, read_catalog, sources};
 use crate::icon::Icon;
 use crate::installed::{Installation, InstalledBrowsers, Listing};

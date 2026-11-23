@@ -25,9 +25,9 @@ fn filed() -> Layout {
 }
 
 const fn nothing() -> View<'static> {
-    View {
-        pinned: Vec::new(),
-        grid: Vec::new(),
+    View::Zones {
+        quick: Vec::new(),
+        rest: Vec::new(),
     }
 }
 
@@ -43,11 +43,11 @@ fn passing_none(query: &str, selected: Filter) -> Option<EmptyState> {
 }
 
 #[test]
-fn a_grid_showing_a_profile_has_no_empty_state() {
+fn a_rest_showing_a_profile_has_no_empty_state() {
     let tide = named("Tidewater");
-    let shown = View {
-        pinned: Vec::new(),
-        grid: vec![&tide],
+    let shown = View::Zones {
+        quick: Vec::new(),
+        rest: vec![&tide],
     };
 
     assert_eq!(
@@ -64,11 +64,11 @@ fn a_grid_showing_a_profile_has_no_empty_state() {
 }
 
 #[test]
-fn a_band_showing_a_profile_has_no_empty_state() {
+fn a_quick_row_showing_a_profile_has_no_empty_state() {
     let kiln = named("Kiln Rota");
-    let shown = View {
-        pinned: vec![&kiln],
-        grid: Vec::new(),
+    let shown = View::Zones {
+        quick: vec![&kiln],
+        rest: Vec::new(),
     };
 
     assert_eq!(

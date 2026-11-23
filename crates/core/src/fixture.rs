@@ -7,13 +7,13 @@ use proptest::prelude::*;
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
-use crate::catalog::ProfileId;
-use crate::installed::Identifier;
+use crate::catalog::{FirefoxPicture, Picture, Profile, ProfileId};
+use crate::installed::{Command, Identifier};
 use crate::launch::{Host, Link};
 use crate::layout::{Edit, FolderIcon, FolderId, Site};
 use crate::locate::Directories;
 use crate::settings::{BrowserId, Position, SettingsEdit, Theme};
-use crate::table::BrowserEntry;
+use crate::table::{BrowserEntry, Family};
 
 pub const QUILLMERE: &str = "/srv/wren/.quillmere";
 
@@ -28,6 +28,30 @@ pub fn profile_in(data_dir: &str, selector: &str) -> ProfileId {
 
 pub fn profile(selector: &str) -> ProfileId {
     profile_in(QUILLMERE, selector)
+}
+
+pub fn listed(selector: &str, name: &str) -> Profile {
+    Profile {
+        id: profile(selector),
+        browser: "Quillmere".to_owned(),
+        family: Family::Firefox,
+        launch: Family::Firefox.launch_arguments(),
+        command: Command {
+            program: PathBuf::from("/opt/quillmere/quillmere"),
+            leading_arguments: vec!["--class=Quill".to_owned()],
+        },
+        name: name.to_owned(),
+        account: Some("ossian.vale@larchmere.example".to_owned()),
+        account_name: Some("Ossian Vale".to_owned()),
+        picture: Picture::Firefox(FirefoxPicture {
+            avatar: Some("briefcase".to_owned()),
+            theme_foreground: Some("#fbfbfe".to_owned()),
+            theme_background: Some("#42414d".to_owned()),
+        }),
+        last_used: Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+        is_managed: true,
+        icon: None,
+    }
 }
 
 pub fn host(name: &str) -> Host {

@@ -10,7 +10,6 @@ pub fn profile(name: &str, picture: Picture) -> Profile {
             data_dir: PathBuf::from("/srv/wren/.quillmere"),
             selector: "Profile 7".into(),
         },
-        source: 2,
         browser: "Quillmere".to_owned(),
         family: Family::Firefox,
         launch: Family::Firefox.launch_arguments(),
@@ -23,7 +22,6 @@ pub fn profile(name: &str, picture: Picture) -> Profile {
         account_name: Some("Ossian Vale".to_owned()),
         picture,
         last_used: None,
-        browser_order: 4,
         is_managed: true,
         icon: None,
     }

@@ -11,7 +11,7 @@ use browser_launcher_core::catalog::{Profile, ProfileId};
 use browser_launcher_core::instance::{ClaimError, Holder, Request, Requests};
 use browser_launcher_core::launch::{LaunchRequest, Link};
 use browser_launcher_core::layout::{Edit, FolderIcon, FolderId, Layout};
-use browser_launcher_core::session::{Filter, Session, Shown, View, view};
+use browser_launcher_core::session::{Filter, Session, Shown, View, default_selection, view};
 use browser_launcher_core::settings::{BrowserId, SettingsEdit, Theme};
 use browser_launcher_core::window::{Activations, Frame, SETTLING, Settle, settle};
 use browser_launcher_platform::{SystemBrowsers, SystemDirectories, SystemStarter};
@@ -36,7 +36,6 @@ use crate::face::{Face, face};
 use crate::filter_row::{entries, surviving};
 use crate::folders::folder_refusal;
 use crate::folders_view::{FolderForm, folders_dialog};
-use crate::grid::first;
 use crate::link::{
     Arrival, Closing, banner_line, closes_after_start, closing, handed_refusal_line,
 };
@@ -53,7 +52,7 @@ pub type SystemSession = Session<SystemDirectories, SystemBrowsers, SystemStarte
 
 type Answer<E> = Result<gpui_kit::Result<Option<Vec<PathBuf>>>, E>;
 
-const PINNED: &str = "Pinned";
+const QUICK_ROW_TITLE: &str = "Pinned and recent";
 
 const DISMISS_LINK: &str = "Dismiss the link";
 
@@ -128,7 +127,7 @@ impl Picker {
                         picker.query = state.read(cx).value().to_string();
                         cx.notify();
                     }
-                    InputEvent::PressEnter { .. } => picker.start_first(window, cx),
+                    InputEvent::PressEnter { .. } => picker.start_selected(window, cx),
                     InputEvent::Focus | InputEvent::Blur => {}
                 },
             );
@@ -218,9 +217,11 @@ impl Picker {
         cx.notify();
     }
 
-    fn start_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = shown(&self.session, &self.query, &mut self.filter);
-        if let Some(chosen) = first(&shown).map(Chosen::from) {
+        if let Some(chosen) =
+            default_selection(&shown, self.session.layout(), self.link.as_ref()).map(Chosen::from)
+        {
             self.choose(&chosen, CardAction::Open, window, cx);
         }
     }
@@ -619,8 +620,12 @@ impl Render for Picker {
                 filter: *filter,
             },
         );
-        let pinned = cards("pinned", &shown.pinned, true, layout, images, cx);
-        let grid = cards("grid", &shown.grid, false, layout, images, cx);
+        let (quick, rest) = match &shown {
+            View::Zones { quick, rest } => (quick.clone(), rest.clone()),
+            View::Matches(_) => (Vec::new(), shown.profiles()),
+        };
+        let pinned = cards("pinned", &quick, layout, images, cx);
+        let grid = cards("grid", &rest, layout, images, cx);
         let empty = empty_state(
             session.browsers(),
             session.profiles(),
@@ -693,7 +698,10 @@ impl Render for Picker {
                                             v_flex()
                                                 .gap_2()
                                                 .child(
-                                                    div().text_sm().text_color(muted).child(PINNED),
+                                                    div()
+                                                        .text_sm()
+                                                        .text_color(muted)
+                                                        .child(QUICK_ROW_TITLE),
                                                 )
                                                 .child(row(pinned)),
                                         )
@@ -721,7 +729,6 @@ impl Render for Picker {
 fn cards(
     section: &'static str,
     profiles: &[&Profile],
-    pinned: bool,
     layout: &Layout,
     images: &mut HashMap<ProfileId, Arc<Image>>,
     cx: &Context<Picker>,
@@ -736,6 +743,7 @@ fn cards(
                     picker.choose(&chosen, *action, window, cx);
                 }));
             let folder = layout.folder_of(&profile.id);
+            let pinned = layout.is_pinned(&profile.id);
             let standing = Standing {
                 pinned,
                 folder: folder.map(|folder| folder.name.clone()),

@@ -9,7 +9,7 @@ Which folders are read is in [browsers.md](browsers.md), how the profiles join t
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
 | Reading the folder | `crates/core/src/firefox/browser_dir.rs` → `read_browser_dir`, `read_listed_profiles`, `BrowserDirError`                               |
 | `profiles.ini`     | `crates/core/src/firefox/profiles_ini.rs` → `parse_profiles_ini`, `ProfilesIniError`                                                   |
-| Profile groups     | `crates/core/src/firefox/profile_groups.rs` → `read_profile_groups`, `join_row`, `place_members`, `ProfileGroupsError`                 |
+| Profile groups     | `crates/core/src/firefox/profile_groups.rs` → `read_profile_groups`, `join_row`, `ProfileGroupsError`                                  |
 | Group database     | `crates/core/src/firefox/group_database.rs` → `read_group_database`, `GroupRow`, `GroupDatabaseError`                                  |
 | Profile fields     | `crates/core/src/firefox/profile.rs` → `FirefoxProfile`, `FirefoxProfiles`, `relative_directory`                                       |
 | Tests              | `crates/core/tests/firefox_profiles_ini.rs`, `crates/core/tests/firefox_browser_dir.rs`, `crates/core/tests/firefox_group_database.rs` |
@@ -18,7 +18,7 @@ Which folders are read is in [browsers.md](browsers.md), how the profiles join t
 
 - **`profiles.ini` alone undercounts a Firefox-family browser's profiles; the reader joins it with every profile group database.**
   - A profile made in the browser's own profile manager lives in the `Profiles` table (`path`, `name`, `avatar`, theme columns) of `Profile Groups/<store id>.sqlite`.
-  - Its group keeps one entry in `profiles.ini`, tied to the database by that entry's `StoreID`, and that entry's `Path` moves to whichever profile of the group was used last.
+  - Its group keeps one entry in `profiles.ini`, whose `Path` moves to whichever profile of the group was used last.
   - A `path` in the table is relative to the browser's folder unless it is absolute.
 - **A group database is never opened where it lies.** It is in write-ahead-log mode, and opening it in place takes a lock and can create files beside it, which the first invariant forbids.
   - `read_group_database` copies the database and its `-wal` file into a fresh temporary folder, opens the copy read-only, and the folder is deleted once the rows are read; a missing `-wal` is no failure.
@@ -30,8 +30,9 @@ Which folders are read is in [browsers.md](browsers.md), how the profiles join t
 
 ## How it works
 
-- **The joined list keeps the browser's order** (`place_members`): the profiles of `profiles.ini` by section number, each group's other members right after the entry that carries its `StoreID`, and the groups no entry names at the end; `browser_order` is the position in that list.
-- **The group databases are read in the order of their file names**, and a `Profile Groups` folder that cannot be listed is one failure for the whole folder.
+- **The joined list is the profiles of `profiles.ini` by section number, then the rows no listed profile names, database by database in the order of their file names** (`read_profile_groups`).
+  - So every refresh reads the same list, and a folder listed twice keeps its first entry ([catalog.md](catalog.md)); what is shown is ordered by the view ([session.md](session.md)).
+- **A `Profile Groups` folder that cannot be listed is one failure for the whole folder.**
 
 ## Deliberate limits
 

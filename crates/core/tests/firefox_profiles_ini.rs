@@ -49,10 +49,10 @@ fn only_profile(section: &str) -> FirefoxProfile {
     profiles.remove(0)
 }
 
-fn orders(document: &str) -> Vec<usize> {
+fn names(document: &str) -> Vec<String> {
     parse(document)
-        .iter()
-        .map(|profile| profile.browser_order)
+        .into_iter()
+        .map(|profile| profile.name)
         .collect()
 }
 
@@ -65,8 +65,6 @@ fn every_field_of_every_profile_comes_from_its_section() {
                 name: "Lantern Studio".to_owned(),
                 directory: browser_dir().join("Profiles").join("qv7rt2mn.Lantern"),
                 is_default: true,
-                store_id: Some("77d0e3b2".to_owned()),
-                browser_order: 0,
                 avatar: None,
                 theme_foreground: None,
                 theme_background: None,
@@ -75,8 +73,6 @@ fn every_field_of_every_profile_comes_from_its_section() {
                 name: "Ferry Timetables".to_owned(),
                 directory: browser_dir().join("Profiles").join("hb48sd1c.Ferry"),
                 is_default: true,
-                store_id: Some("e81f9a06".to_owned()),
-                browser_order: 1,
                 avatar: None,
                 theme_foreground: None,
                 theme_background: None,
@@ -85,8 +81,6 @@ fn every_field_of_every_profile_comes_from_its_section() {
                 name: "Errands".to_owned(),
                 directory: PathBuf::from("/srv/elsewhere/kx93wz.Errands"),
                 is_default: false,
-                store_id: Some("5be0c1a4".to_owned()),
-                browser_order: 2,
                 avatar: None,
                 theme_foreground: None,
                 theme_background: None,
@@ -157,14 +151,11 @@ fn a_nameless_profile_whose_path_ends_in_a_parent_reference_is_named_by_its_path
 #[test]
 fn a_profile_section_without_a_path_is_left_out() {
     assert_eq!(
-        parse(
+        names(
             "[Profile0]\nName=Lantern Studio\nIsRelative=1\nDefault=1\n\n\
              [Profile1]\nName=Ferry Timetables\nPath=Profiles/hb48sd1c.Ferry\n"
-        )
-        .iter()
-        .map(|profile| (profile.name.as_str(), profile.browser_order))
-        .collect::<Vec<_>>(),
-        vec![("Ferry Timetables", 0)]
+        ),
+        ["Ferry Timetables"]
     );
 }
 
@@ -177,18 +168,10 @@ fn a_profile_section_with_a_blank_path_is_left_out() {
 }
 
 #[test]
-fn an_empty_store_id_reads_as_none() {
-    assert_eq!(
-        only_profile("Path=Profiles/hb48sd1c.Ferry\nStoreID=\n").store_id,
-        None
-    );
-}
-
-#[test]
-fn a_profile_without_a_store_id_or_default_flag_carries_neither() {
+fn a_profile_without_a_default_flag_is_not_the_default() {
     let profile = only_profile("Name=Ferry Timetables\nPath=Profiles/hb48sd1c.Ferry\n");
 
-    assert_eq!((profile.store_id, profile.is_default), (None, false));
+    assert!(!profile.is_default);
 }
 
 #[test]
@@ -252,8 +235,6 @@ fn a_section_written_twice_is_read_as_one_with_the_later_value_of_each_key() {
             name: "Ferry Timetables".to_owned(),
             directory: browser_dir().join("Profiles").join("qv7rt2mn.Lantern"),
             is_default: false,
-            store_id: Some("e81f9a06".to_owned()),
-            browser_order: 0,
             avatar: None,
             theme_foreground: None,
             theme_background: None,
@@ -272,8 +253,6 @@ fn headers_keys_and_values_are_read_without_the_spaces_around_them() {
             name: "Ferry Timetables".to_owned(),
             directory: PathBuf::from("/srv/elsewhere/kx93wz.Errands"),
             is_default: true,
-            store_id: Some("e81f9a06".to_owned()),
-            browser_order: 0,
             avatar: None,
             theme_foreground: None,
             theme_background: None,
@@ -284,36 +263,19 @@ fn headers_keys_and_values_are_read_without_the_spaces_around_them() {
 #[test]
 fn keys_under_a_malformed_section_header_belong_to_no_section() {
     assert_eq!(
-        parse(
+        names(
             "[Profile0]\nName=Lantern Studio\nPath=Profiles/qv7rt2mn.Lantern\n\
              [Profile1\nName=Ferry Timetables\nPath=Profiles/hb48sd1c.Ferry\n"
-        )
-        .iter()
-        .map(|profile| (profile.name.as_str(), profile.browser_order))
-        .collect::<Vec<_>>(),
-        vec![("Lantern Studio", 0)]
-    );
-}
-
-#[test]
-fn a_gap_between_section_numbers_leaves_no_gap_in_browser_order() {
-    assert_eq!(
-        parse(
-            "[Profile7]\nName=Ferry Timetables\nPath=Profiles/hb48sd1c.Ferry\n\n\
-             [Profile2]\nName=Lantern Studio\nPath=Profiles/qv7rt2mn.Lantern\n"
-        )
-        .iter()
-        .map(|profile| (profile.name.as_str(), profile.browser_order))
-        .collect::<Vec<_>>(),
-        vec![("Lantern Studio", 0), ("Ferry Timetables", 1)]
+        ),
+        ["Lantern Studio"]
     );
 }
 
 #[test]
 fn a_leading_byte_order_mark_does_not_hide_the_first_section() {
     assert_eq!(
-        orders("\u{feff}[Profile0]\nPath=Profiles/qv7rt2mn.Lantern\n"),
-        vec![0]
+        names("\u{feff}[Profile0]\nName=Lantern Studio\nPath=Profiles/qv7rt2mn.Lantern\n"),
+        ["Lantern Studio"]
     );
 }
 
@@ -363,7 +325,7 @@ fn a_document_whose_sections_name_no_profile_is_an_empty_list() {
 
 proptest! {
     #[test]
-    fn profiles_are_sorted_by_section_number_and_numbered_by_position_whatever_order_the_file_holds_them_in(
+    fn profiles_are_listed_by_section_number_whatever_order_the_file_holds_them_in(
         written in prop::collection::btree_set(0..40_usize, 0..12)
             .prop_map(|numbers| numbers.into_iter().collect::<Vec<_>>())
             .prop_shuffle(),
@@ -375,17 +337,14 @@ proptest! {
             .collect();
         let mut numbers = written;
         numbers.sort_unstable();
-        let expected: Vec<(usize, PathBuf)> = numbers
+        let expected: Vec<PathBuf> = numbers
             .iter()
-            .enumerate()
-            .map(|(position, number)| {
-                (position, browser_dir().join("Profiles").join(format!("p{number}")))
-            })
+            .map(|number| browser_dir().join("Profiles").join(format!("p{number}")))
             .collect();
 
-        let read: Vec<(usize, PathBuf)> = parse(&document)
+        let read: Vec<PathBuf> = parse(&document)
             .into_iter()
-            .map(|profile| (profile.browser_order, profile.directory))
+            .map(|profile| profile.directory)
             .collect();
         prop_assert_eq!(read, expected);
     }

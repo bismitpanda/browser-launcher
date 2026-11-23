@@ -127,8 +127,8 @@ fn each_profile_of_a_source_carries_the_sources_icon() {
             .map(|profile| (profile.name.as_str(), profile.icon.clone()))
             .collect::<Vec<_>>(),
         [
-            ("Harbour Lights", Some(kestrel_icon())),
             ("Saltmarsh Ledger", Some(kestrel_icon())),
+            ("Harbour Lights", Some(kestrel_icon())),
         ]
     );
 }
@@ -154,7 +154,7 @@ fn the_profiles_of_a_source_share_the_bytes_of_its_icon_rather_than_copying_them
 }
 
 #[test]
-fn a_chromium_source_lists_each_profile_in_the_browsers_order_with_what_a_launch_needs() {
+fn a_chromium_source_lists_each_profile_with_what_a_launch_needs() {
     let root = TempDir::new().unwrap();
     let dir = chromium_dir(root.path(), "Tidewater");
 
@@ -166,32 +166,8 @@ fn a_chromium_source_lists_each_profile_in_the_browsers_order_with_what_a_launch
             Profile {
                 id: ProfileId {
                     data_dir: dir.clone(),
-                    selector: "Profile 7".into(),
-                },
-                source: 0,
-                browser: "Kestrel".to_owned(),
-                family: Family::Chromium,
-                launch: PERCH,
-                command: command("/opt/kestrel/run"),
-                name: "Harbour Lights".to_owned(),
-                account: Some("tamsin.okoro@birchgate.example".to_owned()),
-                account_name: Some("Tamsin Okoro".to_owned()),
-                picture: Picture::Chromium(ProfilePicture::Mark(Mark {
-                    initial: "H".to_owned(),
-                    fill: ArgbColor(0xFF2E_7D32),
-                    letter: ArgbColor(0xFFFF_F8E1),
-                })),
-                last_used: Some(UNIX_EPOCH + Duration::from_millis(1_700_000_000_500)),
-                browser_order: 0,
-                is_managed: true,
-                icon: None,
-            },
-            Profile {
-                id: ProfileId {
-                    data_dir: dir,
                     selector: "Default".into(),
                 },
-                source: 0,
                 browser: "Kestrel".to_owned(),
                 family: Family::Chromium,
                 launch: PERCH,
@@ -205,8 +181,28 @@ fn a_chromium_source_lists_each_profile_in_the_browsers_order_with_what_a_launch
                     letter: ArgbColor(0xFF00_0000),
                 })),
                 last_used: Some(UNIX_EPOCH + Duration::from_millis(1_650_000_000_250)),
-                browser_order: 1,
                 is_managed: false,
+                icon: None,
+            },
+            Profile {
+                id: ProfileId {
+                    data_dir: dir,
+                    selector: "Profile 7".into(),
+                },
+                browser: "Kestrel".to_owned(),
+                family: Family::Chromium,
+                launch: PERCH,
+                command: command("/opt/kestrel/run"),
+                name: "Harbour Lights".to_owned(),
+                account: Some("tamsin.okoro@birchgate.example".to_owned()),
+                account_name: Some("Tamsin Okoro".to_owned()),
+                picture: Picture::Chromium(ProfilePicture::Mark(Mark {
+                    initial: "H".to_owned(),
+                    fill: ArgbColor(0xFF2E_7D32),
+                    letter: ArgbColor(0xFFFF_F8E1),
+                })),
+                last_used: Some(UNIX_EPOCH + Duration::from_millis(1_700_000_000_500)),
+                is_managed: true,
                 icon: None,
             },
         ]
@@ -229,7 +225,6 @@ fn a_firefox_source_lists_each_profile_with_its_directory_as_the_selector_and_it
                     data_dir: dir.clone(),
                     selector: dir.join("Profiles").join("r5t6y7u8.Kiln").into(),
                 },
-                source: 0,
                 browser: "Wolfsbane".to_owned(),
                 family: Family::Firefox,
                 launch: PERCH,
@@ -243,7 +238,6 @@ fn a_firefox_source_lists_each_profile_with_its_directory_as_the_selector_and_it
                     theme_background: Some("#42414d".to_owned()),
                 }),
                 last_used: None,
-                browser_order: 0,
                 is_managed: false,
                 icon: None,
             },
@@ -252,7 +246,6 @@ fn a_firefox_source_lists_each_profile_with_its_directory_as_the_selector_and_it
                     data_dir: dir.clone(),
                     selector: dir.join("Profiles").join("a1s2d3f4.Quarry").into(),
                 },
-                source: 0,
                 browser: "Wolfsbane".to_owned(),
                 family: Family::Firefox,
                 launch: PERCH,
@@ -266,7 +259,6 @@ fn a_firefox_source_lists_each_profile_with_its_directory_as_the_selector_and_it
                     theme_background: Some("rgb(255,233,200)".to_owned()),
                 }),
                 last_used: None,
-                browser_order: 1,
                 is_managed: false,
                 icon: None,
             },
@@ -276,7 +268,7 @@ fn a_firefox_source_lists_each_profile_with_its_directory_as_the_selector_and_it
 }
 
 #[test]
-fn each_profile_carries_the_position_of_its_source_and_sources_are_listed_in_order() {
+fn the_profiles_of_each_source_follow_those_of_the_source_before_it() {
     let root = TempDir::new().unwrap();
     let firefox = firefox_dir(root.path(), "Fernhollow");
     let chromium = chromium_dir(root.path(), "Tidewater");
@@ -287,16 +279,12 @@ fn each_profile_carries_the_position_of_its_source_and_sources_are_listed_in_ord
     ]);
 
     assert_eq!(
-        catalog
-            .profiles
-            .iter()
-            .map(|profile| (profile.source, profile.name.as_str()))
-            .collect::<Vec<_>>(),
+        names(&catalog),
         [
-            (0, "Kiln Rota"),
-            (0, "Quarry Accounts"),
-            (1, "Harbour Lights"),
-            (1, "Saltmarsh Ledger"),
+            ("Wolfsbane", "Kiln Rota"),
+            ("Wolfsbane", "Quarry Accounts"),
+            ("Kestrel", "Saltmarsh Ledger"),
+            ("Kestrel", "Harbour Lights"),
         ]
     );
 }
@@ -412,8 +400,8 @@ fn a_firefox_source_whose_folder_is_a_file_is_reported_and_the_other_sources_are
     assert_eq!(
         names(&catalog),
         [
-            ("Kestrel", "Harbour Lights"),
-            ("Kestrel", "Saltmarsh Ledger")
+            ("Kestrel", "Saltmarsh Ledger"),
+            ("Kestrel", "Harbour Lights")
         ]
     );
     assert!(
