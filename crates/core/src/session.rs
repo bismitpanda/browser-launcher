@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 pub use self::view::{Filter, View, view};
 use crate::catalog::{CatalogError, Profile, ProfileId, Source, read_catalog, sources};
+use crate::icon::Icon;
 use crate::installed::{Installation, InstalledBrowsers, Listing};
 use crate::launch::{LaunchRequest, StartError, Starter, launch};
 use crate::layout::{Edit, Layout};
@@ -22,6 +23,7 @@ use crate::table::{Family, browser};
 pub struct Browser {
     pub name: String,
     pub family: Option<Family>,
+    pub icon: Option<Icon>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -191,6 +193,7 @@ fn browsers(
         Some(Browser {
             name: installation.name.clone(),
             family: Some(family),
+            icon: installation.icon.clone(),
         })
     });
     let added = added.iter().map(|added| Browser {
@@ -199,10 +202,14 @@ fn browsers(
             .iter()
             .find(|source| source.data_dir == added.data_dir)
             .map(|source| source.family),
+        icon: None,
     });
     let mut browsers: Vec<Browser> = Vec::new();
     for found in installed.chain(added) {
-        if !browsers.contains(&found) {
+        if !browsers
+            .iter()
+            .any(|listed| listed.name == found.name && listed.family == found.family)
+        {
             browsers.push(found);
         }
     }

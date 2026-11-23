@@ -12,32 +12,33 @@ use browser_launcher_core::table::{BrowserEntry, LinuxBase, browser_for_desktop_
 
 use super::LinuxDirectories;
 use super::desktop_entry::http_handler;
+use super::icon::desktop_icon;
 
 const DESKTOP_SUFFIX: &str = ".desktop";
 const DEFAULT_DATA_DIRS: [&str; 2] = ["/usr/local/share", "/usr/share"];
 const APPLICATIONS: &str = "applications";
-const FLATPAK_APPLICATIONS: &str = "flatpak/exports/share/applications";
-const SYSTEM_FLATPAK_APPLICATIONS: &str = "/var/lib/flatpak/exports/share/applications";
-const SNAP_APPLICATIONS: &str = "/var/lib/snapd/desktop/applications";
+const FLATPAK_EXPORTS: &str = "flatpak/exports/share";
+const SYSTEM_FLATPAK_EXPORTS: &str = "/var/lib/flatpak/exports/share";
+const SNAP_EXPORTS: &str = "/var/lib/snapd/desktop";
 const ANY_EXECUTE_BIT: u32 = 0o111;
 
 #[derive(Debug)]
 pub struct LinuxBrowsers {
     directories: LinuxDirectories,
-    applications_dirs: Vec<PathBuf>,
+    share_dirs: Vec<PathBuf>,
     path: Option<OsString>,
 }
 
 impl LinuxBrowsers {
     pub(crate) fn read() -> Self {
         let directories = LinuxDirectories::read();
-        let applications_dirs = applications_dirs(
+        let share_dirs = share_dirs(
             directories.data_home().as_deref(),
             env::var_os("XDG_DATA_DIRS").as_deref(),
         );
         Self {
             directories,
-            applications_dirs,
+            share_dirs,
             path: env::var_os("PATH"),
         }
     }
@@ -45,8 +46,8 @@ impl LinuxBrowsers {
     fn desktop_files(&self) -> Vec<PathBuf> {
         let mut seen = HashSet::new();
         let mut files = Vec::new();
-        for dir in &self.applications_dirs {
-            let Ok(entries) = fs::read_dir(dir) else {
+        for dir in self.share_dirs.iter().map(|dir| dir.join(APPLICATIONS)) {
+            let Ok(entries) = fs::read_dir(&dir) else {
                 continue;
             };
             let mut names: Vec<String> = entries
@@ -86,6 +87,9 @@ impl LinuxBrowsers {
             name: handler.name,
             command,
             matched,
+            icon: handler
+                .icon
+                .and_then(|icon| desktop_icon(&icon, &self.share_dirs)),
         })
     }
 
@@ -106,6 +110,7 @@ impl LinuxBrowsers {
                 entry,
                 through: Identifier::ExecutableName(name),
             },
+            icon: None,
         })
     }
 
@@ -161,7 +166,7 @@ fn registers(registration: &Registration, entry: &BrowserEntry) -> bool {
         )
 }
 
-fn applications_dirs(data_home: Option<&Path>, xdg_data_dirs: Option<&OsStr>) -> Vec<PathBuf> {
+fn share_dirs(data_home: Option<&Path>, xdg_data_dirs: Option<&OsStr>) -> Vec<PathBuf> {
     let mut data_dirs: Vec<PathBuf> = xdg_data_dirs
         .into_iter()
         .flat_map(env::split_paths)
@@ -172,10 +177,10 @@ fn applications_dirs(data_home: Option<&Path>, xdg_data_dirs: Option<&OsStr>) ->
     }
     data_home
         .into_iter()
-        .chain(data_dirs.iter().map(PathBuf::as_path))
-        .map(|dir| dir.join(APPLICATIONS))
-        .chain(data_home.map(|dir| dir.join(FLATPAK_APPLICATIONS)))
-        .chain([SYSTEM_FLATPAK_APPLICATIONS, SNAP_APPLICATIONS].map(PathBuf::from))
+        .map(Path::to_path_buf)
+        .chain(data_dirs)
+        .chain(data_home.map(|dir| dir.join(FLATPAK_EXPORTS)))
+        .chain([SYSTEM_FLATPAK_EXPORTS, SNAP_EXPORTS].map(PathBuf::from))
         .collect()
 }
 
@@ -193,24 +198,25 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
+    use browser_launcher_core::icon::{Icon, IconKind};
     use browser_launcher_core::installed::{
         Command, Identifier, Installation, InstalledBrowsers, Listing,
     };
     use browser_launcher_core::table::{Family, browsers};
     use tempfile::TempDir;
 
-    use super::{LinuxBrowsers, applications_dirs};
+    use super::{LinuxBrowsers, share_dirs};
     use crate::fixture::{chromium_dir, file, firefox_dir};
     use crate::linux::LinuxDirectories;
 
-    fn on(root: &Path, applications_dirs: &[&str], path_dirs: &[&str]) -> LinuxBrowsers {
+    fn on(root: &Path, share_dirs: &[&str], path_dirs: &[&str]) -> LinuxBrowsers {
         LinuxBrowsers {
             directories: LinuxDirectories {
                 home: Some(root.join("home").into()),
                 xdg_config_home: None,
                 xdg_data_home: None,
             },
-            applications_dirs: applications_dirs.iter().map(|dir| root.join(dir)).collect(),
+            share_dirs: share_dirs.iter().map(|dir| root.join(dir)).collect(),
             path: Some(env::join_paths(path_dirs.iter().map(|dir| root.join(dir))).unwrap()),
         }
     }
@@ -232,7 +238,11 @@ mod tests {
     }
 
     fn with_entry(root: &Path, desktop_file: &str, contents: &str) {
-        file(&root.join(desktop_file), contents);
+        let (share_dir, name) = desktop_file.split_once('/').unwrap();
+        file(
+            &root.join(share_dir).join("applications").join(name),
+            contents,
+        );
     }
 
     fn installation(name: &str, program: PathBuf, listing: Listing) -> Installation {
@@ -243,6 +253,7 @@ mod tests {
                 leading_arguments: Vec::new(),
             },
             listing,
+            icon: None,
         }
     }
 
@@ -275,6 +286,39 @@ mod tests {
                     through: Identifier::DesktopId("vivaldi-stable.desktop")
                 }
             )]
+        );
+    }
+
+    #[test]
+    fn an_entry_naming_an_icon_is_listed_with_the_icon_found_in_the_share_folders() {
+        let root = TempDir::new().unwrap();
+        let executable = program(&root.path().join("opt/wrenfield/wrenfield"));
+        with_entry(
+            root.path(),
+            "share/vivaldi-stable.desktop",
+            &format!(
+                "{}Icon=wrenfield\n",
+                http_entry("Wrenfield", &executable.display().to_string())
+            ),
+        );
+        file(
+            &root
+                .path()
+                .join("share/icons/hicolor/scalable/apps/wrenfield.svg"),
+            "<svg id=\"wrenfield\"/>",
+        );
+
+        let found = on(root.path(), &["share"], &[]).list();
+
+        assert_eq!(
+            found
+                .into_iter()
+                .map(|installation| installation.icon)
+                .collect::<Vec<_>>(),
+            [Some(Icon {
+                kind: IconKind::Svg,
+                bytes: b"<svg id=\"wrenfield\"/>".as_slice().into(),
+            })]
         );
     }
 
@@ -396,9 +440,10 @@ mod tests {
     fn an_entry_that_is_not_text_is_skipped_and_the_others_are_listed() {
         let root = TempDir::new().unwrap();
         let executable = program(&root.path().join("opt/wrenfield/wrenfield"));
-        fs::create_dir_all(root.path().join("applications")).unwrap();
+        fs::create_dir_all(root.path().join("applications/applications")).unwrap();
         fs::write(
-            root.path().join("applications/brave-browser.desktop"),
+            root.path()
+                .join("applications/applications/brave-browser.desktop"),
             [0xff, 0xfe, 0x5b],
         )
         .unwrap();
@@ -521,6 +566,7 @@ mod tests {
                     id: "firefox",
                     through: Identifier::DesktopId("org.mozilla.firefox.desktop")
                 },
+                icon: None,
             }]
         );
     }
@@ -602,6 +648,7 @@ mod tests {
                     id: "firefox",
                     through: Identifier::DesktopId("firefox_firefox.desktop")
                 },
+                icon: None,
             }]
         );
     }
@@ -921,8 +968,8 @@ mod tests {
     }
 
     #[test]
-    fn the_applications_dirs_are_the_data_home_then_each_data_dir_then_flatpak_and_snap() {
-        let dirs = applications_dirs(
+    fn the_share_dirs_are_the_data_home_then_each_data_dir_then_flatpak_and_snap() {
+        let dirs = share_dirs(
             Some(Path::new("/home/wren/.local/share")),
             Some(OsStr::new("/srv/alder:/srv/birch")),
         );
@@ -930,12 +977,12 @@ mod tests {
         assert_eq!(
             dirs,
             [
-                "/home/wren/.local/share/applications",
-                "/srv/alder/applications",
-                "/srv/birch/applications",
-                "/home/wren/.local/share/flatpak/exports/share/applications",
-                "/var/lib/flatpak/exports/share/applications",
-                "/var/lib/snapd/desktop/applications",
+                "/home/wren/.local/share",
+                "/srv/alder",
+                "/srv/birch",
+                "/home/wren/.local/share/flatpak/exports/share",
+                "/var/lib/flatpak/exports/share",
+                "/var/lib/snapd/desktop",
             ]
             .map(PathBuf::from)
         );
@@ -943,30 +990,30 @@ mod tests {
 
     #[test]
     fn an_unset_xdg_data_dirs_reads_usr_local_share_and_usr_share() {
-        let dirs = applications_dirs(Some(Path::new("/home/wren/.local/share")), None);
+        let dirs = share_dirs(Some(Path::new("/home/wren/.local/share")), None);
 
         assert_eq!(
             dirs[1..3],
-            ["/usr/local/share/applications", "/usr/share/applications"].map(PathBuf::from)
+            ["/usr/local/share", "/usr/share"].map(PathBuf::from)
         );
     }
 
     #[test]
     fn an_empty_xdg_data_dirs_reads_usr_local_share_and_usr_share() {
-        let dirs = applications_dirs(
+        let dirs = share_dirs(
             Some(Path::new("/home/wren/.local/share")),
             Some(OsStr::new("")),
         );
 
         assert_eq!(
             dirs[1..3],
-            ["/usr/local/share/applications", "/usr/share/applications"].map(PathBuf::from)
+            ["/usr/local/share", "/usr/share"].map(PathBuf::from)
         );
     }
 
     #[test]
     fn a_relative_entry_in_xdg_data_dirs_is_passed_over() {
-        let dirs = applications_dirs(
+        let dirs = share_dirs(
             Some(Path::new("/home/wren/.local/share")),
             Some(OsStr::new("share:/srv/birch")),
         );
@@ -974,26 +1021,26 @@ mod tests {
         assert_eq!(
             dirs,
             [
-                "/home/wren/.local/share/applications",
-                "/srv/birch/applications",
-                "/home/wren/.local/share/flatpak/exports/share/applications",
-                "/var/lib/flatpak/exports/share/applications",
-                "/var/lib/snapd/desktop/applications",
+                "/home/wren/.local/share",
+                "/srv/birch",
+                "/home/wren/.local/share/flatpak/exports/share",
+                "/var/lib/flatpak/exports/share",
+                "/var/lib/snapd/desktop",
             ]
             .map(PathBuf::from)
         );
     }
 
     #[test]
-    fn an_unknown_data_home_leaves_out_its_applications_and_flatpak_dirs() {
-        let dirs = applications_dirs(None, Some(OsStr::new("/srv/birch")));
+    fn an_unknown_data_home_leaves_out_its_own_and_its_flatpak_share_dirs() {
+        let dirs = share_dirs(None, Some(OsStr::new("/srv/birch")));
 
         assert_eq!(
             dirs,
             [
-                "/srv/birch/applications",
-                "/var/lib/flatpak/exports/share/applications",
-                "/var/lib/snapd/desktop/applications",
+                "/srv/birch",
+                "/var/lib/flatpak/exports/share",
+                "/var/lib/snapd/desktop",
             ]
             .map(PathBuf::from)
         );

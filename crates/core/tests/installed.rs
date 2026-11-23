@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use browser_launcher_core::chromium::UserDataError;
 use browser_launcher_core::firefox::BrowserDirError;
+use browser_launcher_core::icon::{Icon, IconKind};
 use browser_launcher_core::installed::{
     Command, DataDirError, Identifier, Installation, Listing, Match, Registration, data_dir_family,
     family_of, installations,
@@ -79,6 +80,7 @@ fn unlisted(name: &str, executable: &Path, candidate_data_dirs: Vec<PathBuf>) ->
         matched: Match::Unlisted {
             candidate_data_dirs,
         },
+        icon: None,
     }
 }
 
@@ -94,6 +96,7 @@ fn known(name: &str, executable: &Path, through: Identifier) -> Registration {
             entry: &QUILLMERE,
             through,
         },
+        icon: None,
     }
 }
 
@@ -255,6 +258,7 @@ fn a_registration_matched_to_an_entry_is_that_known_browser() {
                 id: "quillmere",
                 through: THROUGH_DESKTOP_ID,
             },
+            icon: None,
         }]
     );
 }
@@ -281,6 +285,7 @@ fn an_unlisted_registration_takes_the_first_candidate_with_a_family_shape() {
                 family: Family::Firefox,
                 data_dir: firefox,
             },
+            icon: None,
         }]
     );
 }
@@ -357,6 +362,7 @@ fn two_registrations_of_one_entry_with_different_commands_are_both_listed_in_ord
                     id: "quillmere",
                     through: THROUGH_DESKTOP_ID,
                 },
+                icon: None,
             },
             Installation {
                 name: "Quillmere".to_owned(),
@@ -365,8 +371,60 @@ fn two_registrations_of_one_entry_with_different_commands_are_both_listed_in_ord
                     id: "quillmere",
                     through: THROUGH_PATH,
                 },
+                icon: None,
             },
         ]
+    );
+}
+
+fn drawing(id: &str) -> Icon {
+    Icon {
+        kind: IconKind::Svg,
+        bytes: format!("<svg id=\"{id}\"/>").as_bytes().into(),
+    }
+}
+
+#[test]
+fn a_registrations_icon_reaches_its_installation() {
+    let root = TempDir::new().unwrap();
+    let executable = executable(root.path());
+
+    let found = installations([Registration {
+        icon: Some(drawing("quillmere")),
+        ..known("Quillmere", &executable, THROUGH_DESKTOP_ID)
+    }]);
+
+    assert_eq!(
+        found
+            .into_iter()
+            .map(|installation| installation.icon)
+            .collect::<Vec<_>>(),
+        [Some(drawing("quillmere"))]
+    );
+}
+
+#[test]
+fn a_registration_repeating_an_earlier_command_is_dropped_with_its_icon() {
+    let root = TempDir::new().unwrap();
+    let executable = executable(root.path());
+
+    let found = installations([
+        Registration {
+            icon: Some(drawing("nightly")),
+            ..known("Quillmere Nightly", &executable, THROUGH_DESKTOP_ID)
+        },
+        Registration {
+            icon: Some(drawing("stable")),
+            ..known("Quillmere", &executable, THROUGH_PATH)
+        },
+    ]);
+
+    assert_eq!(
+        found
+            .into_iter()
+            .map(|installation| installation.icon)
+            .collect::<Vec<_>>(),
+        [Some(drawing("nightly"))]
     );
 }
 
@@ -389,6 +447,7 @@ fn a_registration_repeating_an_earlier_command_is_listed_once() {
                 id: "quillmere",
                 through: THROUGH_DESKTOP_ID,
             },
+            icon: None,
         }]
     );
 }

@@ -37,6 +37,7 @@ fn profile(selector: &str, name: &str) -> Profile {
         last_used: Some(at(1_600_000_000)),
         browser_order: 4,
         is_managed: true,
+        icon: None,
     }
 }
 

@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use crate::chromium::{UserDataError, read_user_data_dir};
 use crate::directory::DirectoryError;
 use crate::firefox::{BrowserDirError, read_listed_profiles};
+use crate::icon::Icon;
 use crate::table::{BrowserEntry, Family, Location, MacosBase, WindowsBase};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +50,7 @@ pub struct Installation {
     pub name: String,
     pub command: Command,
     pub listing: Listing,
+    pub icon: Option<Icon>,
 }
 
 pub trait InstalledBrowsers {
@@ -83,6 +85,7 @@ pub struct Registration {
     pub name: String,
     pub command: Command,
     pub matched: Match,
+    pub icon: Option<Icon>,
 }
 
 #[must_use]
@@ -126,6 +129,7 @@ pub fn installations(registrations: impl IntoIterator<Item = Registration>) -> V
                 name: registration.name,
                 command,
                 listing,
+                icon: registration.icon,
             });
         }
     }

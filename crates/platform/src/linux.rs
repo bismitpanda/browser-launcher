@@ -1,5 +1,6 @@
 mod browsers;
 mod desktop_entry;
+mod icon;
 
 use std::env;
 use std::ffi::OsString;

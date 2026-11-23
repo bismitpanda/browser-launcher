@@ -55,6 +55,7 @@ fn profile(launch: LaunchArguments, selector: &str, leading_arguments: &[&str]) 
         last_used: None,
         browser_order: 5,
         is_managed: true,
+        icon: None,
     }
 }
 

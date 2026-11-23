@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use browser_launcher_core::DirectoryError;
@@ -9,6 +10,7 @@ use browser_launcher_core::catalog::{
 };
 use browser_launcher_core::chromium::{ArgbColor, Mark, ProfilePicture, UserDataError};
 use browser_launcher_core::firefox::{BrowserDirError, GroupDatabaseError, ProfileGroupsError};
+use browser_launcher_core::icon::{Icon, IconKind};
 use browser_launcher_core::installed::Command;
 use browser_launcher_core::table::{Family, LaunchArguments, ProfileSelector};
 use rusqlite::Connection;
@@ -70,6 +72,7 @@ fn source(browser: &str, family: Family, data_dir: &Path) -> Source {
         launch: PERCH,
         command: command(&format!("/opt/{}/run", browser.to_lowercase())),
         data_dir: data_dir.to_path_buf(),
+        icon: None,
     }
 }
 
@@ -97,6 +100,57 @@ fn names(catalog: &Catalog) -> Vec<(&str, &str)> {
         .iter()
         .map(|profile| (profile.browser.as_str(), profile.name.as_str()))
         .collect()
+}
+
+fn kestrel_icon() -> Icon {
+    Icon {
+        kind: IconKind::Png,
+        bytes: b"\x89PNG\r\n\x1a\nkestrel".as_slice().into(),
+    }
+}
+
+#[test]
+fn each_profile_of_a_source_carries_the_sources_icon() {
+    let root = TempDir::new().unwrap();
+    let dir = chromium_dir(root.path(), "Tidewater");
+    let with_icon = Source {
+        icon: Some(kestrel_icon()),
+        ..source("Kestrel", Family::Chromium, &dir)
+    };
+
+    let catalog = read_catalog(&[with_icon]);
+
+    assert_eq!(
+        catalog
+            .profiles
+            .iter()
+            .map(|profile| (profile.name.as_str(), profile.icon.clone()))
+            .collect::<Vec<_>>(),
+        [
+            ("Harbour Lights", Some(kestrel_icon())),
+            ("Saltmarsh Ledger", Some(kestrel_icon())),
+        ]
+    );
+}
+
+#[test]
+fn the_profiles_of_a_source_share_the_bytes_of_its_icon_rather_than_copying_them() {
+    let root = TempDir::new().unwrap();
+    let dir = chromium_dir(root.path(), "Tidewater");
+    let icon = kestrel_icon();
+    let with_icon = Source {
+        icon: Some(icon.clone()),
+        ..source("Kestrel", Family::Chromium, &dir)
+    };
+
+    let catalog = read_catalog(&[with_icon]);
+
+    assert!(catalog.profiles.iter().all(|profile| {
+        profile
+            .icon
+            .as_ref()
+            .is_some_and(|carried| Arc::ptr_eq(&carried.bytes, &icon.bytes))
+    }));
 }
 
 #[test]
@@ -130,6 +184,7 @@ fn a_chromium_source_lists_each_profile_in_the_browsers_order_with_what_a_launch
                 last_used: Some(UNIX_EPOCH + Duration::from_millis(1_700_000_000_500)),
                 browser_order: 0,
                 is_managed: true,
+                icon: None,
             },
             Profile {
                 id: ProfileId {
@@ -152,6 +207,7 @@ fn a_chromium_source_lists_each_profile_in_the_browsers_order_with_what_a_launch
                 last_used: Some(UNIX_EPOCH + Duration::from_millis(1_650_000_000_250)),
                 browser_order: 1,
                 is_managed: false,
+                icon: None,
             },
         ]
     );
@@ -189,6 +245,7 @@ fn a_firefox_source_lists_each_profile_with_its_directory_as_the_selector_and_it
                 last_used: None,
                 browser_order: 0,
                 is_managed: false,
+                icon: None,
             },
             Profile {
                 id: ProfileId {
@@ -211,6 +268,7 @@ fn a_firefox_source_lists_each_profile_with_its_directory_as_the_selector_and_it
                 last_used: None,
                 browser_order: 1,
                 is_managed: false,
+                icon: None,
             },
         ]
     );

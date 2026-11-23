@@ -2,6 +2,7 @@ use std::io;
 use std::path::PathBuf;
 
 use browser_launcher_core::catalog::{Source, sources};
+use browser_launcher_core::icon::{Icon, IconKind};
 use browser_launcher_core::installed::{Command, Identifier, Installation, Listing};
 use browser_launcher_core::locate::Directories;
 use browser_launcher_core::table::{BrowserEntry, Family, LaunchArguments, ProfileSelector};
@@ -40,6 +41,7 @@ fn installation(name: &str, program: &str, listing: Listing) -> Installation {
         name: name.to_owned(),
         command: command(program),
         listing,
+        icon: None,
     }
 }
 
@@ -97,6 +99,7 @@ fn source(
         launch,
         command: command(program),
         data_dir: PathBuf::from(data_dir),
+        icon: None,
     }
 }
 
@@ -123,6 +126,38 @@ fn a_known_installation_becomes_one_source_per_folder_its_install_kind_reads() {
                 FIREFOX,
                 "/opt/wolfsbane/wolfsbane",
                 "/srv/wren/.mozilla/firefox-esr"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn each_source_of_an_installation_carries_the_installations_icon() {
+    let wolfsbane = Icon {
+        kind: IconKind::Svg,
+        bytes: b"<svg id=\"wolfsbane\"/>".as_slice().into(),
+    };
+    let found = sources(
+        [Installation {
+            icon: Some(wolfsbane.clone()),
+            ..known("Wolfsbane", "/opt/wolfsbane/wolfsbane", NATIVE)
+        }],
+        &folders(),
+    );
+
+    assert_eq!(
+        found
+            .into_iter()
+            .map(|source| (source.data_dir, source.icon))
+            .collect::<Vec<_>>(),
+        [
+            (
+                PathBuf::from("/srv/wren/.mozilla/firefox"),
+                Some(wolfsbane.clone())
+            ),
+            (
+                PathBuf::from("/srv/wren/.mozilla/firefox-esr"),
+                Some(wolfsbane)
             ),
         ]
     );

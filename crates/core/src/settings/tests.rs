@@ -404,6 +404,7 @@ fn each_added_browser_is_read_and_started_as_its_folders_family_with_its_executa
                     leading_arguments: Vec::new(),
                 },
                 data_dir: machine.root.path().join("Tidewater"),
+                icon: None,
             },
             Source {
                 browser: "ospreyton".to_owned(),
@@ -417,6 +418,7 @@ fn each_added_browser_is_read_and_started_as_its_folders_family_with_its_executa
                     leading_arguments: Vec::new(),
                 },
                 data_dir: machine.root.path().join("Kiln"),
+                icon: None,
             },
         ]
     );

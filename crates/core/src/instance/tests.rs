@@ -363,7 +363,10 @@ proptest! {
     #[test]
     fn a_link_request_is_read_back_from_its_line_as_the_same_link(
         scheme in prop::sample::select(vec!["http", "https"]),
-        host in "[a-z][a-z0-9-]{0,12}(\\.[a-z]{2,6}){1,2}",
+        host in "[a-z][a-z0-9-]{0,12}(\\.[a-z]{2,6}){1,2}"
+            .prop_filter("a label beginning xn-- is punycode the parser decodes", |host| {
+                !host.starts_with("xn--")
+            }),
         rest in "[ -~\t\n\u{a0}-\u{2fff}]{0,60}",
     ) {
         let request = Request::Open(link(&format!("{scheme}://{host}/{rest}")));

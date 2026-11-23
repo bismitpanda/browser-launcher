@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use browser_launcher_core::icon::Icon;
 use browser_launcher_core::identity::WINDOWS_CLIENT;
 use browser_launcher_core::installed::{
     Command, Identifier, Installation, InstalledBrowsers, Match, Registration, installations,
@@ -7,6 +8,7 @@ use browser_launcher_core::installed::{
 use browser_launcher_core::table::{
     BrowserEntry, WindowsBase, browser_at, browser_for_windows_executable_name,
 };
+use windows_icons::{IconSize, get_icon_by_path_with_size};
 use windows_registry::{CURRENT_USER, Key, LOCAL_MACHINE};
 
 use super::WindowsDirectories;
@@ -28,6 +30,7 @@ struct StartMenuClient {
 pub struct WindowsBrowsers {
     directories: WindowsDirectories,
     clients: Vec<StartMenuClient>,
+    program_icon: fn(&Path) -> Option<Icon>,
 }
 
 impl WindowsBrowsers {
@@ -38,6 +41,7 @@ impl WindowsBrowsers {
                 .into_iter()
                 .flat_map(start_menu_clients)
                 .collect(),
+            program_icon: shell_icon,
         }
     }
 
@@ -58,6 +62,7 @@ impl WindowsBrowsers {
         );
         Some(Registration {
             name: name.to_owned(),
+            icon: (self.program_icon)(&executable),
             command: Command {
                 program: executable,
                 leading_arguments: Vec::new(),
@@ -121,6 +126,11 @@ fn start_menu_clients(root: &Key) -> Vec<StartMenuClient> {
         .collect()
 }
 
+fn shell_icon(program: &Path) -> Option<Icon> {
+    let image = get_icon_by_path_with_size(program, IconSize::ExtraLarge).ok()?;
+    Icon::from_rgba(image.width(), image.height(), image.as_raw())
+}
+
 fn command_program(command: &str) -> Option<&str> {
     let command = command.trim_start_matches(COMMAND_LINE_SPACE);
     let program = match command.strip_prefix('"') {
@@ -134,15 +144,17 @@ fn command_program(command: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    use std::env;
     use std::path::{Path, PathBuf};
 
+    use browser_launcher_core::icon::{Icon, IconKind};
     use browser_launcher_core::installed::{
         Command, Identifier, Installation, InstalledBrowsers, Listing,
     };
     use browser_launcher_core::table::{Family, Location, WindowsBase, browsers};
     use tempfile::TempDir;
 
-    use super::{StartMenuClient, WindowsBrowsers, command_program};
+    use super::{StartMenuClient, WindowsBrowsers, command_program, shell_icon};
     use crate::fixture::{chromium_dir, file, firefox_dir};
     use crate::windows::WindowsDirectories;
 
@@ -178,6 +190,19 @@ mod tests {
         }
     }
 
+    const KESTREL_PNG: &[u8] = b"\x89PNG\r\n\x1a\nkestrel";
+
+    const fn no_icon(_: &Path) -> Option<Icon> {
+        None
+    }
+
+    fn kestrel_icon(program: &Path) -> Option<Icon> {
+        (program.file_name()? == "kestrel.exe").then(|| Icon {
+            kind: IconKind::Png,
+            bytes: KESTREL_PNG.into(),
+        })
+    }
+
     fn on(root: &Path, clients: Vec<StartMenuClient>) -> WindowsBrowsers {
         WindowsBrowsers {
             directories: WindowsDirectories {
@@ -187,6 +212,7 @@ mod tests {
                 program_files_x86: Some(root.join("Program Files (x86)")),
             },
             clients,
+            program_icon: no_icon,
         }
     }
 
@@ -195,6 +221,44 @@ mod tests {
             .into_iter()
             .map(|installation| installation.listing)
             .collect()
+    }
+
+    #[test]
+    fn the_system_explorer_program_gives_its_own_icon_as_png_data() {
+        let explorer = PathBuf::from(env::var_os("SystemRoot").unwrap()).join("explorer.exe");
+
+        let icon = shell_icon(&explorer);
+
+        assert!(
+            icon.as_ref()
+                .is_some_and(|icon| icon.kind == IconKind::Png
+                    && icon.bytes.starts_with(b"\x89PNG\r\n\x1a\n")),
+            "{icon:?}"
+        );
+    }
+
+    #[test]
+    fn a_client_is_listed_with_the_icon_of_its_program() {
+        let root = TempDir::new().unwrap();
+        let executable = program(root.path(), &["Apps", "Kestrel", "kestrel.exe"]);
+        chromium_dir(&under(root.path(), &["Local", "Kestrel", "User Data"]));
+        let browsers = WindowsBrowsers {
+            program_icon: kestrel_icon,
+            ..on(root.path(), vec![client("Kestrel", &executable)])
+        };
+
+        let found = browsers.list();
+
+        assert_eq!(
+            found
+                .into_iter()
+                .map(|installation| installation.icon)
+                .collect::<Vec<_>>(),
+            [Some(Icon {
+                kind: IconKind::Png,
+                bytes: KESTREL_PNG.into(),
+            })]
+        );
     }
 
     #[test]
@@ -277,6 +341,7 @@ mod tests {
                     id: "chrome",
                     through: CHROME_IN_PROGRAM_FILES
                 },
+                icon: None,
             }]
         );
     }
@@ -325,6 +390,7 @@ mod tests {
                     family: Family::Chromium,
                     data_dir,
                 },
+                icon: None,
             }]
         );
     }
@@ -377,6 +443,7 @@ mod tests {
                     family: Family::Chromium,
                     data_dir,
                 },
+                icon: None,
             }]
         );
     }

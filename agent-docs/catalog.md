@@ -16,12 +16,13 @@ Where the sources come from is in [browsers.md](browsers.md), what each family's
 
 ## Rules
 
-- **The catalog is read from sources, and a source is a browser name, a family, launch arguments, a command and one data folder** (`Source`), so a browser from anywhere joins it without a change.
+- **The catalog is read from sources, and a source is a browser name, a family, launch arguments, a command, one data folder and the browser's icon** (`Source`), so a browser from anywhere joins it without a change.
   - `sources` gives each installation one source per data folder of its install kind; `added_sources` gives each browser added by hand one.
 - **A data folder is read once: the first source that names it lists its profiles, and they start with that source's command.**
 - **A profile's id is its data folder and its selector** (`ProfileId`): the Chromium profile key, or the Firefox profile's folder.
   - It is the key the database keeps ([store.md](store.md)) and the id a launch names; a selector listed twice in one folder is listed once.
 - **A profile carries everything its start needs**: the browser's name, its family, its launch arguments and its command ([launch.md](launch.md)).
+- **A profile carries its source's icon, sharing the source's bytes rather than copying them** ([browsers.md](browsers.md)).
 - **A source that cannot be read is a value, not an end**: it is kept as a `CatalogError` naming the browser and the folder, and the other sources are still read.
   - A folder that does not exist lists nothing and reports nothing.
   - A Firefox folder whose profile group cannot be read keeps its other profiles and reports the group.

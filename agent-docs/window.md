@@ -45,7 +45,8 @@ The session it holds is in [session.md](session.md), links and the single instan
 - **The window carries the launcher's app id and icon**: its `app_id` is the one the desktop entry names as `StartupWMClass`, so the desktop ties the window to its entry ([packaging.md](packaging.md)); the icon is `brand/icons/128.png`, compiled into the program.
 - **Every run of the launcher by a session, whatever the change, is off the person's screen with a data home of its own, and its screenshots are looked at.**
   - The run's own data home keeps it from the person's `instance.port`, which would raise their open window instead, and from their database, which it would write geometry into.
-  - Link the person's `~/.local/share/applications` into `<scratch>/data/applications` and `~/.local/share/flatpak` into `<scratch>/data/flatpak` first: `applications_dirs` finds browsers installed for one user through both. Reading the machine's browser folders is fine.
+  - Link the person's `~/.local/share/applications`, `~/.local/share/icons` and `~/.local/share/flatpak` into `<scratch>/data/applications`, `<scratch>/data/icons` and `<scratch>/data/flatpak` first: `share_dirs` finds browsers installed for one user through the first and last, and their icons through the last two.
+  - Reading the machine's browser folders is fine.
   - Run `env -u WAYLAND_DISPLAY XDG_DATA_HOME=<scratch>/data xvfb-run -a -s "-screen 0 1280x800x24" <command>`, then take the screen with `import -window root <file>.png` and read the picture.
   - GPUI draws under Xvfb with software rendering; its DRI3 warning is harmless. A window that starts and stays up proves nothing about what it draws.
 

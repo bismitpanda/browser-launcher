@@ -34,6 +34,7 @@ pub fn added_sources(added: &[AddedBrowser]) -> AddedSources {
                 launch: family.launch_arguments(),
                 command: browser.command(),
                 data_dir: browser.data_dir.clone(),
+                icon: None,
             }),
             Err(reason) => found.unreadable.push(UnreadableBrowser {
                 browser: browser.id,

@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use browser_launcher_core::icon::{Icon, read_icns};
 use browser_launcher_core::identity::BUNDLE_ID;
 use browser_launcher_core::installed::{
     Command, Identifier, Installation, InstalledBrowsers, Match, Registration, installations,
@@ -14,6 +15,8 @@ const BUNDLE_EXTENSION: &str = "app";
 const HOME_APPLICATIONS: &str = "Applications";
 const INFO_PLIST: [&str; 2] = ["Contents", "Info.plist"];
 const EXECUTABLES: [&str; 2] = ["Contents", "MacOS"];
+const RESOURCES: [&str; 2] = ["Contents", "Resources"];
+const ICNS_EXTENSION: &str = ".icns";
 const HTTP_SCHEME: &str = "http";
 
 #[derive(Debug)]
@@ -97,6 +100,7 @@ impl MacosBrowsers {
                 leading_arguments: Vec::new(),
             },
             matched,
+            icon: text(info, "CFBundleIconFile").and_then(|file| bundle_icon(bundle, file)),
         })
     }
 
@@ -129,6 +133,19 @@ impl InstalledBrowsers for MacosBrowsers {
     }
 }
 
+fn bundle_icon(bundle: &Path, file: &str) -> Option<Icon> {
+    if file.contains('/') {
+        return None;
+    }
+    let mut path = bundle.to_path_buf();
+    path.extend(RESOURCES);
+    path.push(format!(
+        "{}{ICNS_EXTENSION}",
+        file.strip_suffix(ICNS_EXTENSION).unwrap_or(file)
+    ));
+    read_icns(&path)
+}
+
 fn text<'a>(info: &'a Dictionary, key: &str) -> Option<&'a str> {
     info.get(key)?.as_string().filter(|value| !value.is_empty())
 }
@@ -147,8 +164,10 @@ fn url_schemes(info: &Dictionary) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::{Path, PathBuf};
 
+    use browser_launcher_core::icon::{Icon, IconKind};
     use browser_launcher_core::installed::{
         Command, Identifier, Installation, InstalledBrowsers, Listing,
     };
@@ -229,6 +248,117 @@ mod tests {
             .collect()
     }
 
+    const WRENFIELD_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\x02\0\0\0\x02\0wrenfield";
+
+    fn icns_holding(png: &[u8]) -> Vec<u8> {
+        let entry_length = u32::try_from(png.len() + 8).unwrap();
+        let file_length = entry_length + 8;
+        [
+            b"icns".as_slice(),
+            &file_length.to_be_bytes(),
+            b"ic09",
+            &entry_length.to_be_bytes(),
+            png,
+        ]
+        .concat()
+    }
+
+    fn with_icon_file(bundle: &Path, file: &str) {
+        let path = bundle.join("Contents").join("Resources").join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, icns_holding(WRENFIELD_PNG)).unwrap();
+    }
+
+    fn icons(found: Vec<Installation>) -> Vec<Option<Icon>> {
+        found
+            .into_iter()
+            .map(|installation| installation.icon)
+            .collect()
+    }
+
+    fn wrenfield_icon() -> Option<Icon> {
+        Some(Icon {
+            kind: IconKind::Png,
+            bytes: WRENFIELD_PNG.into(),
+        })
+    }
+
+    #[test]
+    fn a_bundle_naming_its_icon_file_without_the_extension_has_that_files_icon() {
+        let root = TempDir::new().unwrap();
+        let wrenfield = root.path().join("Applications").join("Wrenfield.app");
+        bundle(
+            &wrenfield,
+            &[
+                info("Wrenfield", "com.vivaldi.Vivaldi", "wrenfield"),
+                string("CFBundleIconFile", "Wrenfield"),
+            ]
+            .concat(),
+            "wrenfield",
+        );
+        with_icon_file(&wrenfield, "Wrenfield.icns");
+
+        let found = on(root.path()).list();
+
+        assert_eq!(icons(found), [wrenfield_icon()]);
+    }
+
+    #[test]
+    fn a_bundle_naming_its_icon_file_with_the_extension_has_that_files_icon() {
+        let root = TempDir::new().unwrap();
+        let wrenfield = root.path().join("Applications").join("Wrenfield.app");
+        bundle(
+            &wrenfield,
+            &[
+                info("Wrenfield", "com.vivaldi.Vivaldi", "wrenfield"),
+                string("CFBundleIconFile", "Wrenfield.icns"),
+            ]
+            .concat(),
+            "wrenfield",
+        );
+        with_icon_file(&wrenfield, "Wrenfield.icns");
+
+        let found = on(root.path()).list();
+
+        assert_eq!(icons(found), [wrenfield_icon()]);
+    }
+
+    #[test]
+    fn a_bundle_naming_no_icon_file_has_no_icon() {
+        let root = TempDir::new().unwrap();
+        let wrenfield = root.path().join("Applications").join("Wrenfield.app");
+        bundle(
+            &wrenfield,
+            &info("Wrenfield", "com.vivaldi.Vivaldi", "wrenfield"),
+            "wrenfield",
+        );
+        with_icon_file(&wrenfield, "Wrenfield.icns");
+
+        let found = on(root.path()).list();
+
+        assert_eq!(icons(found), [None]);
+    }
+
+    #[test]
+    fn an_icon_file_name_holding_a_path_separator_is_not_followed() {
+        let root = TempDir::new().unwrap();
+        let wrenfield = root.path().join("Applications").join("Wrenfield.app");
+        bundle(
+            &wrenfield,
+            &[
+                info("Wrenfield", "com.vivaldi.Vivaldi", "wrenfield"),
+                string("CFBundleIconFile", "Art/Wrenfield"),
+            ]
+            .concat(),
+            "wrenfield",
+        );
+        with_icon_file(&wrenfield, "Art/Wrenfield.icns");
+
+        let found = on(root.path()).list();
+
+        assert_eq!(icons(found), [None]);
+    }
+
     #[test]
     fn the_schemes_of_every_url_type_are_read_in_order() {
         let schemes = schemes_of(
@@ -291,6 +421,7 @@ mod tests {
                     id: "vivaldi",
                     through: Identifier::BundleId("com.vivaldi.Vivaldi")
                 },
+                icon: None,
             }]
         );
     }
@@ -347,6 +478,7 @@ mod tests {
                     id: "chrome",
                     through: CHROME_IN_HOME
                 },
+                icon: None,
             }]
         );
     }
@@ -549,6 +681,7 @@ mod tests {
                     family: Family::Chromium,
                     data_dir,
                 },
+                icon: None,
             }]
         );
     }
@@ -624,6 +757,7 @@ mod tests {
                     family: Family::Chromium,
                     data_dir,
                 },
+                icon: None,
             }]
         );
     }

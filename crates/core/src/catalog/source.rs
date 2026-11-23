@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use crate::icon::Icon;
 use crate::installed::{Command, Installation, Listing};
 use crate::locate::Directories;
 use crate::table::{Family, LaunchArguments, browser};
@@ -11,6 +12,7 @@ pub struct Source {
     pub launch: LaunchArguments,
     pub command: Command,
     pub data_dir: PathBuf,
+    pub icon: Option<Icon>,
 }
 
 pub fn sources(
@@ -47,6 +49,7 @@ fn installation_sources(installation: Installation, directories: &impl Directori
             launch,
             command: installation.command.clone(),
             data_dir,
+            icon: installation.icon.clone(),
         })
         .collect()
 }

@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use crate::chromium::ProfilePicture;
+use crate::icon::Icon;
 use crate::installed::Command;
 use crate::table::{Family, LaunchArguments};
 
@@ -33,6 +34,7 @@ pub struct Profile {
     pub family: Family,
     pub launch: LaunchArguments,
     pub command: Command,
+    pub icon: Option<Icon>,
     pub name: String,
     pub account: Option<String>,
     pub account_name: Option<String>,

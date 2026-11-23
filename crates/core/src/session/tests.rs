@@ -12,6 +12,7 @@ use crate::chromium::UserDataError;
 use crate::fixture::{
     Folders, add, chromium_dir, executable, firefox_dir, launcher_at, write_local_state,
 };
+use crate::icon::{Icon, IconKind};
 use crate::installed::{
     Command, Identifier, Installation, InstalledBrowsers, Listing, Match, Registration,
     installations,
@@ -59,6 +60,7 @@ impl InstalledBrowsers for Registered {
             matched: Match::Unlisted {
                 candidate_data_dirs: vec![self.data_dir.clone()],
             },
+            icon: None,
         }])
     }
 }
@@ -126,6 +128,21 @@ fn installation(name: &str, id: &'static str) -> Installation {
             id,
             through: Identifier::ExecutableName("wren-browser"),
         },
+        icon: None,
+    }
+}
+
+fn icon(drawing: &str) -> Icon {
+    Icon {
+        kind: IconKind::Svg,
+        bytes: drawing.as_bytes().into(),
+    }
+}
+
+fn with_icon(installation: Installation, drawing: &str) -> Installation {
+    Installation {
+        icon: Some(icon(drawing)),
+        ..installation
     }
 }
 
@@ -252,12 +269,80 @@ fn each_browser_found_is_listed_once_with_its_family() {
             Browser {
                 name: "Kestrel".to_owned(),
                 family: Some(Family::Chromium),
+                icon: None,
             },
             Browser {
                 name: "Wolfsbane".to_owned(),
                 family: Some(Family::Firefox),
+                icon: None,
             },
         ]
+    );
+}
+
+#[test]
+fn each_profile_carries_the_icon_of_the_browser_installation_that_lists_it() {
+    let (desk, recording) = (desk(), Recording::default());
+    let listed = Listed(RefCell::new(vec![
+        with_icon(installation("Kestrel", "brave"), "<svg id=\"kestrel\"/>"),
+        installation("Wolfsbane", "firefox"),
+    ]));
+
+    let session = start(&desk, &listed, &recording);
+
+    assert_eq!(
+        session
+            .profiles()
+            .iter()
+            .map(|profile| (profile.name.as_str(), profile.icon.clone()))
+            .collect::<Vec<_>>(),
+        [
+            ("Brackenfold", Some(icon("<svg id=\"kestrel\"/>"))),
+            ("Gullhaven", None),
+        ]
+    );
+}
+
+#[test]
+fn each_browser_found_is_listed_with_its_installations_icon() {
+    let (desk, recording) = (desk(), Recording::default());
+    let listed = Listed(RefCell::new(vec![with_icon(
+        installation("Kestrel", "brave"),
+        "<svg id=\"kestrel\"/>",
+    )]));
+
+    let session = start(&desk, &listed, &recording);
+
+    assert_eq!(
+        session.browsers(),
+        [Browser {
+            name: "Kestrel".to_owned(),
+            family: Some(Family::Chromium),
+            icon: Some(icon("<svg id=\"kestrel\"/>")),
+        }]
+    );
+}
+
+#[test]
+fn two_installations_of_one_name_and_family_with_other_icons_are_listed_once_with_the_first_icon() {
+    let (desk, recording) = (desk(), Recording::default());
+    let listed = Listed(RefCell::new(vec![
+        with_icon(installation("Wolfsbane", "firefox"), "<svg id=\"native\"/>"),
+        with_icon(
+            installation("Wolfsbane", "firefox"),
+            "<svg id=\"flatpak\"/>",
+        ),
+    ]));
+
+    let session = start(&desk, &listed, &recording);
+
+    assert_eq!(
+        session.browsers(),
+        [Browser {
+            name: "Wolfsbane".to_owned(),
+            family: Some(Family::Firefox),
+            icon: Some(icon("<svg id=\"native\"/>")),
+        }]
     );
 }
 
@@ -279,6 +364,7 @@ fn a_browser_the_table_does_not_list_is_listed_with_the_family_its_folder_has() 
         [Browser {
             name: "Osprey".to_owned(),
             family: Some(Family::Firefox),
+            icon: None,
         }]
     );
 }
@@ -301,6 +387,7 @@ fn a_browser_added_by_hand_whose_folder_cannot_be_read_is_listed_with_no_family(
         [Browser {
             name: "heronwick".to_owned(),
             family: None,
+            icon: None,
         }]
     );
 }
@@ -330,6 +417,7 @@ fn a_browser_added_by_hand_is_listed_with_the_family_its_folder_has() {
         [Browser {
             name: "heronwick".to_owned(),
             family: Some(Family::Chromium),
+            icon: None,
         }]
     );
 }
@@ -347,6 +435,7 @@ fn a_browser_installed_and_never_run_is_listed_with_no_profiles() {
             [Browser {
                 name: "Vivaldi".to_owned(),
                 family: Some(Family::Chromium),
+                icon: None,
             }]
             .as_slice(),
             0
@@ -422,6 +511,22 @@ fn a_refresh_that_finds_a_new_browser_without_profiles_reports_a_change() {
         .0
         .borrow_mut()
         .push(installation("Vivaldi", "vivaldi"));
+
+    assert_eq!(session.refresh(), Shown::Changed);
+}
+
+#[test]
+fn a_refresh_that_finds_another_icon_for_a_browser_reports_a_change() {
+    let (desk, recording) = (desk(), Recording::default());
+    let listed = Listed(RefCell::new(vec![with_icon(
+        installation("Vivaldi", "vivaldi"),
+        "<svg id=\"vivaldi-red\"/>",
+    )]));
+    let mut session = start(&desk, &listed, &recording);
+    listed.0.borrow_mut()[0] = with_icon(
+        installation("Vivaldi", "vivaldi"),
+        "<svg id=\"vivaldi-blue\"/>",
+    );
 
     assert_eq!(session.refresh(), Shown::Changed);
 }

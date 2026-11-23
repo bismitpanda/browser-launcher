@@ -34,6 +34,7 @@ fn listed(selector: &str, name: &str, last_used: u64, browser_order: usize) -> P
         last_used: Some(UNIX_EPOCH + Duration::from_secs(last_used)),
         browser_order,
         is_managed: true,
+        icon: None,
     }
 }
 

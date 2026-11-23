@@ -10,6 +10,7 @@ pub struct HttpHandler {
     pub name: String,
     pub program: String,
     pub leading_arguments: Vec<String>,
+    pub icon: Option<String>,
 }
 
 pub fn http_handler(text: &str) -> Option<HttpHandler> {
@@ -35,6 +36,7 @@ pub fn http_handler(text: &str) -> Option<HttpHandler> {
         name,
         program,
         leading_arguments: arguments.collect(),
+        icon: keys.get("Icon").map(|icon| unescape(icon)),
     })
 }
 
@@ -157,6 +159,7 @@ mod tests {
                 name: "Wrenfield".to_owned(),
                 program: "/opt/wrenfield/wrenfield".to_owned(),
                 leading_arguments: vec!["--new-window".to_owned()],
+                icon: None,
             })
         );
     }
@@ -277,6 +280,7 @@ mod tests {
                 name: "Wrenfield".to_owned(),
                 program: "wrenfield".to_owned(),
                 leading_arguments: vec![],
+                icon: None,
             })
         );
     }
@@ -296,6 +300,7 @@ mod tests {
                 name: "Wrenfield".to_owned(),
                 program: "wrenfield".to_owned(),
                 leading_arguments: vec![],
+                icon: None,
             })
         );
     }
@@ -468,5 +473,35 @@ mod tests {
         ]);
 
         assert_eq!(http_handler(&text), None);
+    }
+
+    #[test]
+    fn an_entry_names_the_unescaped_value_of_its_icon_key_as_its_icon() {
+        let text = entry(&[
+            "[Desktop Entry]",
+            "Name=Wrenfield",
+            "Exec=wrenfield %u",
+            "Icon=/opt/wren\\sfield/wrenfield.png",
+            "MimeType=x-scheme-handler/http;",
+        ]);
+
+        assert_eq!(
+            http_handler(&text).and_then(|handler| handler.icon),
+            Some("/opt/wren field/wrenfield.png".to_owned())
+        );
+    }
+
+    #[test]
+    fn an_entry_without_an_icon_key_names_no_icon() {
+        let text = entry(&[
+            "[Desktop Entry]",
+            "Name=Wrenfield",
+            "Exec=wrenfield %u",
+            "MimeType=x-scheme-handler/http;",
+            "[Desktop Action new-window]",
+            "Icon=wrenfield-window",
+        ]);
+
+        assert_eq!(http_handler(&text).map(|handler| handler.icon), Some(None));
     }
 }

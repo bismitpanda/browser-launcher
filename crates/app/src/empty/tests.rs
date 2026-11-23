@@ -9,6 +9,7 @@ fn found() -> Vec<Browser> {
     vec![Browser {
         name: "Quillmere".to_owned(),
         family: Some(Family::Firefox),
+        icon: None,
     }]
 }
 
