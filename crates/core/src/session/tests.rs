@@ -782,6 +782,15 @@ fn a_refused_addition_of_a_browser_reads_no_browser_again() {
 }
 
 #[test]
+fn the_session_names_the_folder_the_launcher_keeps_its_data_in() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+
+    let session = start(&desk, &listed, &recording);
+
+    assert_eq!(session.launcher_dir(), Some(desk.launcher_dir().as_path()));
+}
+
+#[test]
 fn a_database_that_failed_to_open_refuses_every_edit_with_its_failure() {
     let (desk, listed, recording) = (desk(), installed(), Recording::default());
     block_launcher_dir(&desk);

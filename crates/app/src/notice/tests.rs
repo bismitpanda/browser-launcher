@@ -6,7 +6,7 @@ use browser_launcher_core::layout::{FolderId, LayoutError};
 use browser_launcher_core::session::SessionError;
 use browser_launcher_core::store::{EditError, StoreError};
 
-use super::{edit_line, explained, start_line, store_line};
+use super::{chooser_line, edit_line, explained, start_line, store_line, unchangeable_line};
 
 fn refused(cause: &str) -> StartError {
     StartError::Refused {
@@ -74,5 +74,29 @@ fn a_refused_edit_says_the_change_was_not_kept_and_why() {
     assert_eq!(
         edit_line(&error),
         "The change was not kept. There is no folder with the id 7."
+    );
+}
+
+#[test]
+fn a_database_that_cannot_open_is_shown_among_the_files_as_blocking_every_change() {
+    let error = StoreError::NewerSchema {
+        path: PathBuf::from("/srv/wren/.local/share/browser-launcher/launcher.redb"),
+        version: 4,
+    };
+
+    assert_eq!(
+        unchangeable_line(&error),
+        "/srv/wren/.local/share/browser-launcher/launcher.redb was written by a newer version \
+         of the launcher, with schema version 4. Nothing can be changed until this is fixed."
+    );
+}
+
+#[test]
+fn a_file_chooser_that_did_not_open_says_so_and_why() {
+    let error = io::Error::other("no portal answers");
+
+    assert_eq!(
+        chooser_line(&error),
+        "The file chooser did not open. No portal answers."
     );
 }

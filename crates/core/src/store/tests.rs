@@ -512,6 +512,34 @@ fn a_launcher_folder_that_cannot_be_resolved_is_reported() {
 }
 
 #[test]
+fn an_opened_store_names_the_folder_it_keeps_its_database_in() {
+    let root = tempfile::tempdir().unwrap();
+    let launcher_dir = root.path().join("Wren").join("launcher");
+
+    let store = open(&launcher_dir);
+
+    assert_eq!(store.launcher_dir(), Some(launcher_dir.as_path()));
+}
+
+#[test]
+fn a_store_whose_folder_cannot_be_created_still_names_that_folder() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("Wren"), "a file in the way").unwrap();
+    let launcher_dir = root.path().join("Wren").join("launcher");
+
+    let store = open(&launcher_dir);
+
+    assert_eq!(store.launcher_dir(), Some(launcher_dir.as_path()));
+}
+
+#[test]
+fn a_store_whose_folder_cannot_be_resolved_names_no_folder() {
+    let store = Store::open(&NoLauncherDir);
+
+    assert_eq!(store.launcher_dir(), None);
+}
+
+#[test]
 fn a_launcher_folder_that_cannot_be_created_is_reported() {
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("Wren"), "a file in the way").unwrap();

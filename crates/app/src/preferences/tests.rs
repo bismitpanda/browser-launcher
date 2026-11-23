@@ -1,0 +1,157 @@
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use browser_launcher_core::DirectoryError;
+use browser_launcher_core::chromium::UserDataError;
+use browser_launcher_core::installed::DataDirError;
+use browser_launcher_core::session::SessionError;
+use browser_launcher_core::settings::{SettingsEdit, SettingsError};
+use browser_launcher_core::store::{EditError, StoreError};
+
+use super::{browser_refusal, browser_to_add, data_folder_line};
+
+fn refused(error: SettingsError) -> SessionError {
+    SessionError::Edit(EditError::Settings(error))
+}
+
+fn folder_refused(error: DirectoryError) -> SessionError {
+    refused(SettingsError::DataDir(DataDirError::Directory(error)))
+}
+
+#[test]
+fn the_data_folder_found_is_shown_as_its_path() {
+    assert_eq!(
+        data_folder_line(Some(Path::new("/srv/wren/.local/share/browser-launcher"))),
+        "/srv/wren/.local/share/browser-launcher"
+    );
+}
+
+#[test]
+fn a_data_folder_that_cannot_be_found_is_said_to_be_missing() {
+    assert_eq!(
+        data_folder_line(None),
+        "The launcher cannot find a folder to keep its data in."
+    );
+}
+
+#[test]
+fn a_browser_with_a_blank_program_is_not_sent_and_the_program_is_asked_for() {
+    assert_eq!(
+        browser_to_add("  ", "/srv/wren/.ospreyton"),
+        Err("Give the full path to the browser's program.")
+    );
+}
+
+#[test]
+fn a_browser_with_a_blank_data_folder_is_not_sent_and_the_folder_is_asked_for() {
+    assert_eq!(
+        browser_to_add("/opt/ospreyton/ospreyton", " \t "),
+        Err("Give the folder the browser keeps its profiles in.")
+    );
+}
+
+#[test]
+fn a_browser_with_both_paths_given_is_sent_as_those_paths() {
+    assert_eq!(
+        browser_to_add("/opt/ospreyton/ospreyton", "/srv/wren/.ospreyton"),
+        Ok(SettingsEdit::AddBrowser {
+            executable: PathBuf::from("/opt/ospreyton/ospreyton"),
+            data_dir: PathBuf::from("/srv/wren/.ospreyton"),
+        })
+    );
+}
+
+#[test]
+fn a_program_that_is_not_a_full_path_to_a_file_is_refused_by_naming_it() {
+    assert_eq!(
+        browser_refusal(&refused(SettingsError::NotAnExecutable {
+            executable: PathBuf::from("ospreyton"),
+        })),
+        "ospreyton is not a full path to a program file. Give the full path to the browser's program."
+    );
+}
+
+#[test]
+fn a_data_folder_that_is_missing_is_refused_by_naming_its_path() {
+    assert_eq!(
+        browser_refusal(&folder_refused(DirectoryError::Missing {
+            path: PathBuf::from("/srv/wren/.ospreyton"),
+        })),
+        "There is no folder at /srv/wren/.ospreyton. Check the path of the data folder."
+    );
+}
+
+#[test]
+fn a_data_folder_that_is_a_file_is_refused_by_saying_so() {
+    assert_eq!(
+        browser_refusal(&folder_refused(DirectoryError::NotADirectory {
+            path: PathBuf::from("/srv/wren/notes.txt"),
+        })),
+        "/srv/wren/notes.txt is a file. Give the folder the browser keeps its profiles in."
+    );
+}
+
+#[test]
+fn a_data_folder_that_cannot_be_opened_is_refused_by_saying_so() {
+    assert_eq!(
+        browser_refusal(&folder_refused(DirectoryError::Inaccessible {
+            path: PathBuf::from("/srv/marrow/.ospreyton"),
+            source: io::Error::from(io::ErrorKind::PermissionDenied),
+        })),
+        "The folder /srv/marrow/.ospreyton cannot be opened. Check that you may read it."
+    );
+}
+
+#[test]
+fn a_data_folder_that_is_not_a_browsers_is_refused_by_saying_it_holds_no_profiles() {
+    assert_eq!(
+        browser_refusal(&refused(SettingsError::DataDir(
+            DataDirError::NotABrowserFolder {
+                data_dir: PathBuf::from("/srv/wren/Pictures"),
+            }
+        ))),
+        "/srv/wren/Pictures holds no browser profiles. Give the folder the browser keeps its profiles in."
+    );
+}
+
+#[test]
+fn a_pair_already_added_is_refused_by_saying_so() {
+    assert_eq!(
+        browser_refusal(&refused(SettingsError::AlreadyAdded {
+            executable: PathBuf::from("/opt/ospreyton/ospreyton"),
+            data_dir: PathBuf::from("/srv/wren/.ospreyton"),
+        })),
+        "That program with that data folder is already added."
+    );
+}
+
+#[test]
+fn a_data_folder_whose_profile_list_cannot_be_read_is_refused_with_its_reason() {
+    assert_eq!(
+        browser_refusal(&refused(SettingsError::DataDir(DataDirError::Chromium(
+            UserDataError::Unreadable {
+                path: PathBuf::from("/srv/wren/.ospreyton/Local State"),
+                source: io::Error::other("input/output error"),
+            }
+        )))),
+        "The change was not kept. \
+         The browser's profile file at /srv/wren/.ospreyton/Local State cannot be read. \
+         Input/output error."
+    );
+}
+
+#[test]
+fn an_addition_refused_by_an_unavailable_database_says_the_change_was_not_kept_and_why() {
+    let failure = StoreError::InUse {
+        path: PathBuf::from("/srv/wren/.local/share/browser-launcher/launcher.redb"),
+    };
+
+    assert_eq!(
+        browser_refusal(&SessionError::Edit(EditError::Unavailable(Arc::new(
+            failure
+        )))),
+        "The change was not kept. The launcher's database is unavailable. \
+         /srv/wren/.local/share/browser-launcher/launcher.redb is held open by another running launcher."
+    );
+}

@@ -1,13 +1,18 @@
 mod action;
 mod card;
+mod empty;
 mod face;
 mod filter_row;
 #[cfg(test)]
 mod fixture;
+mod folders;
+mod folders_view;
 mod grid;
 mod notice;
 mod ordering;
 mod picker;
+mod preferences;
+mod settings_view;
 mod theme;
 mod toolbar;
 

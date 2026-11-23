@@ -24,6 +24,19 @@ pub fn store_line(error: &StoreError) -> String {
 }
 
 #[must_use]
+pub fn unchangeable_line(error: &StoreError) -> String {
+    format!(
+        "{} Nothing can be changed until this is fixed.",
+        explained(error)
+    )
+}
+
+#[must_use]
+pub fn chooser_line(error: &(dyn Error + 'static)) -> String {
+    format!("The file chooser did not open. {}", explained(error))
+}
+
+#[must_use]
 pub fn start_line(name: &str, browser: &str, error: &SessionError) -> String {
     format!("{name} in {browser} did not start. {}", explained(error))
 }

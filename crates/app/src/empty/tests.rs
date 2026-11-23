@@ -1,0 +1,159 @@
+use browser_launcher_core::layout::{Folder, FolderId, Layout};
+use browser_launcher_core::session::{Browser, Filter, View};
+use browser_launcher_core::table::Family;
+
+use super::{EmptyState, Remedy, empty_state};
+use crate::fixture::named;
+
+fn found() -> Vec<Browser> {
+    vec![Browser {
+        name: "Quillmere".to_owned(),
+        family: Some(Family::Firefox),
+    }]
+}
+
+fn filed() -> Layout {
+    Layout {
+        folders: vec![Folder {
+            id: FolderId(6),
+            name: "Tidewater".to_owned(),
+        }],
+        ..Layout::default()
+    }
+}
+
+const fn nothing() -> View<'static> {
+    View {
+        pinned: Vec::new(),
+        grid: Vec::new(),
+    }
+}
+
+fn passing_none(query: &str, selected: Filter) -> Option<EmptyState> {
+    empty_state(
+        &found(),
+        &[named("Harbour Lights")],
+        &nothing(),
+        query,
+        selected,
+        &filed(),
+    )
+}
+
+#[test]
+fn a_grid_showing_a_profile_has_no_empty_state() {
+    let tide = named("Tidewater");
+    let shown = View {
+        pinned: Vec::new(),
+        grid: vec![&tide],
+    };
+
+    assert_eq!(
+        empty_state(
+            &found(),
+            &[named("Tidewater")],
+            &shown,
+            "",
+            Filter::Every,
+            &filed()
+        ),
+        None
+    );
+}
+
+#[test]
+fn a_band_showing_a_profile_has_no_empty_state() {
+    let kiln = named("Kiln Rota");
+    let shown = View {
+        pinned: vec![&kiln],
+        grid: Vec::new(),
+    };
+
+    assert_eq!(
+        empty_state(
+            &found(),
+            &[named("Kiln Rota")],
+            &shown,
+            "",
+            Filter::Every,
+            &filed()
+        ),
+        None
+    );
+}
+
+#[test]
+fn a_machine_where_no_browser_was_found_says_so_and_offers_the_settings() {
+    assert_eq!(
+        empty_state(&[], &[], &nothing(), "", Filter::Every, &filed()),
+        Some(EmptyState {
+            sentence:
+                "No browser was found on this computer, and one can be added in the settings."
+                    .to_owned(),
+            remedy: Some(Remedy::OpenSettings),
+        })
+    );
+}
+
+#[test]
+fn browsers_found_without_a_profile_say_so_and_offer_nothing() {
+    assert_eq!(
+        empty_state(&found(), &[], &nothing(), "kiln", Filter::Every, &filed()),
+        Some(EmptyState {
+            sentence: "None of the browsers found has a profile.".to_owned(),
+            remedy: None,
+        })
+    );
+}
+
+#[test]
+fn a_search_nothing_passes_names_what_was_searched_for_and_offers_to_clear_it() {
+    assert_eq!(
+        passing_none(" kiln rota ", Filter::Every),
+        Some(EmptyState {
+            sentence: "No profile matches “kiln rota”.".to_owned(),
+            remedy: Some(Remedy::ClearSearch),
+        })
+    );
+}
+
+#[test]
+fn a_search_nothing_in_the_selected_folder_passes_names_that_folder_too() {
+    assert_eq!(
+        passing_none("kiln", Filter::Folder(FolderId(6))),
+        Some(EmptyState {
+            sentence: "No profile in Tidewater matches “kiln”.".to_owned(),
+            remedy: Some(Remedy::ClearSearch),
+        })
+    );
+}
+
+#[test]
+fn an_empty_folder_under_a_blank_query_says_so_and_offers_every_profile() {
+    assert_eq!(
+        passing_none("  ", Filter::Folder(FolderId(6))),
+        Some(EmptyState {
+            sentence: "No profile is in Tidewater.".to_owned(),
+            remedy: Some(Remedy::ShowEvery),
+        })
+    );
+}
+
+#[test]
+fn nothing_shown_under_a_blank_query_and_no_folder_says_so_and_offers_nothing() {
+    assert_eq!(
+        passing_none("", Filter::Every),
+        Some(EmptyState {
+            sentence: "No profile is shown.".to_owned(),
+            remedy: None,
+        })
+    );
+}
+
+#[test]
+fn each_remedy_is_offered_under_its_own_label() {
+    assert_eq!(
+        [Remedy::OpenSettings, Remedy::ClearSearch, Remedy::ShowEvery].map(Remedy::label),
+        ["Open settings", "Clear the search", "Show every profile"]
+    );
+}

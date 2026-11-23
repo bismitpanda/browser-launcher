@@ -120,22 +120,42 @@ pub struct Store {
     state: State,
     layout: Layout,
     settings: Settings,
+    launcher_dir: Option<PathBuf>,
 }
 
 impl Store {
     pub fn open(directories: &impl Directories) -> Self {
-        match open_database(directories) {
+        let (launcher_dir, opened) = match directories.launcher_dir() {
+            Ok(launcher_dir) => {
+                let opened = open_database(&launcher_dir);
+                (Some(launcher_dir), opened)
+            }
+            Err(source) => (
+                None,
+                Err(StoreError::LauncherDirUnresolved {
+                    source: Box::new(source),
+                }),
+            ),
+        };
+        match opened {
             Ok((database, path, Kept { layout, settings })) => Self {
                 state: State::Open { database, path },
                 layout,
                 settings,
+                launcher_dir,
             },
             Err(failure) => Self {
                 state: State::Failed(Arc::new(failure)),
                 layout: Layout::default(),
                 settings: Settings::default(),
+                launcher_dir,
             },
         }
+    }
+
+    #[must_use]
+    pub fn launcher_dir(&self) -> Option<&Path> {
+        self.launcher_dir.as_deref()
     }
 
     #[must_use]
@@ -210,15 +230,9 @@ struct Kept {
     settings: Settings,
 }
 
-fn open_database(directories: &impl Directories) -> Result<(Database, PathBuf, Kept), StoreError> {
-    let launcher_dir =
-        directories
-            .launcher_dir()
-            .map_err(|source| StoreError::LauncherDirUnresolved {
-                source: Box::new(source),
-            })?;
-    fs::create_dir_all(&launcher_dir).map_err(|source| StoreError::LauncherDirUncreatable {
-        path: launcher_dir.clone(),
+fn open_database(launcher_dir: &Path) -> Result<(Database, PathBuf, Kept), StoreError> {
+    fs::create_dir_all(launcher_dir).map_err(|source| StoreError::LauncherDirUncreatable {
+        path: launcher_dir.to_path_buf(),
         source,
     })?;
     let path = launcher_dir.join(DATABASE_FILE);

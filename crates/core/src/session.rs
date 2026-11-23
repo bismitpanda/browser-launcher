@@ -5,7 +5,7 @@ mod view;
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::iter;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub use self::view::{Filter, View, view};
@@ -108,6 +108,11 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
     #[must_use]
     pub const fn store_failure(&self) -> Option<&Arc<StoreError>> {
         self.store.failure()
+    }
+
+    #[must_use]
+    pub fn launcher_dir(&self) -> Option<&Path> {
+        self.store.launcher_dir()
     }
 
     pub fn refresh(&mut self) -> Shown {

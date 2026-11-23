@@ -3,19 +3,19 @@ use std::sync::Arc;
 
 use browser_launcher_core::catalog::Profile;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, v_flex};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, Image, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, Styled as _, Window, div, img, px,
 };
 
-use crate::action::{CardAction, menu, pin_toggle};
+use crate::action::{CardAction, Item, MenuEntry, pin_toggle};
 use crate::face::{Mark, MarkColours};
 
 const WIDTH: Pixels = px(168.);
-const HEIGHT: Pixels = px(184.);
+const HEIGHT: Pixels = px(200.);
 const PORTRAIT: Pixels = px(72.);
 
 pub enum Portrait {
@@ -25,14 +25,25 @@ pub enum Portrait {
 
 pub type Choose = Rc<dyn Fn(&CardAction, &mut Window, &mut App)>;
 
+pub struct Standing {
+    pub pinned: bool,
+    pub folder: Option<String>,
+    pub menu: Vec<MenuEntry>,
+}
+
 pub fn card(
     id: ElementId,
     profile: &Profile,
     portrait: Portrait,
-    pinned: bool,
+    standing: Standing,
     choose: &Choose,
     cx: &App,
 ) -> impl IntoElement + use<> {
+    let Standing {
+        pinned,
+        folder,
+        menu,
+    } = standing;
     let muted = cx.theme().muted_foreground;
     let line = || div().w_full().text_center().truncate();
     let face = Button::new("open")
@@ -61,7 +72,19 @@ pub fn card(
                         .text_xs()
                         .text_color(muted)
                         .child(profile.browser.clone()),
-                ),
+                )
+                .when_some(folder, |this, folder| {
+                    this.child(
+                        h_flex()
+                            .w_full()
+                            .justify_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(Icon::new(IconName::Folder).xsmall())
+                            .child(div().truncate().child(folder)),
+                    )
+                }),
         );
     let toggle = pin_toggle(pinned);
     let pin = Button::new("pin")
@@ -72,9 +95,9 @@ pub fn card(
         } else {
             IconName::Star
         })
-        .tooltip(toggle.label())
-        .accessibility_label(format!("{} {}", toggle.label(), profile.name))
-        .on_click(acting(choose, toggle));
+        .tooltip(toggle.label.clone())
+        .accessibility_label(format!("{} {}", toggle.label, profile.name))
+        .on_click(acting(choose, toggle.action));
     let entries = Rc::clone(choose);
     div()
         .id(id)
@@ -88,11 +111,29 @@ pub fn card(
                 .block_mouse_except_scroll()
                 .child(pin),
         )
-        .context_menu(move |popup, _, _| {
-            menu(pinned).into_iter().fold(popup, |popup, action| {
-                popup.item(PopupMenuItem::new(action.label()).on_click(acting(&entries, action)))
+        .context_menu(move |popup, window, cx| {
+            menu.iter().fold(popup, |popup, entry| match entry {
+                MenuEntry::Item(item) => popup.item(menu_item(item, &entries)),
+                MenuEntry::Submenu { label, items } => {
+                    let (items, entries) = (items.clone(), Rc::clone(&entries));
+                    popup.submenu(label.clone(), window, cx, move |submenu, _, _| {
+                        fill(submenu, &items, &entries)
+                    })
+                }
             })
         })
+}
+
+fn fill(menu: PopupMenu, items: &[Item], choose: &Choose) -> PopupMenu {
+    items
+        .iter()
+        .fold(menu, |menu, item| menu.item(menu_item(item, choose)))
+}
+
+fn menu_item(item: &Item, choose: &Choose) -> PopupMenuItem {
+    PopupMenuItem::new(item.label.clone())
+        .checked(item.checked)
+        .on_click(acting(choose, item.action))
 }
 
 fn acting(

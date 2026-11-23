@@ -1,6 +1,6 @@
 use browser_launcher_core::session::View;
 
-use super::{empty_line, first};
+use super::first;
 use crate::fixture::named;
 
 fn name_of(shown: &View<'_>) -> Option<String> {
@@ -41,52 +41,4 @@ fn enter_starts_nothing_when_no_profile_is_shown() {
     };
 
     assert_eq!(name_of(&shown), None);
-}
-
-#[test]
-fn a_grid_showing_a_profile_has_no_empty_line() {
-    let tide = named("Tidewater");
-    let shown = View {
-        pinned: Vec::new(),
-        grid: vec![&tide],
-    };
-
-    assert_eq!(empty_line(&[named("Tidewater")], &shown), None);
-}
-
-#[test]
-fn a_band_showing_a_profile_has_no_empty_line() {
-    let kiln = named("Kiln Rota");
-    let shown = View {
-        pinned: vec![&kiln],
-        grid: Vec::new(),
-    };
-
-    assert_eq!(empty_line(&[named("Kiln Rota")], &shown), None);
-}
-
-#[test]
-fn a_machine_without_profiles_says_none_were_found() {
-    let shown = View {
-        pinned: Vec::new(),
-        grid: Vec::new(),
-    };
-
-    assert_eq!(
-        empty_line(&[], &shown),
-        Some("No browser profiles were found.")
-    );
-}
-
-#[test]
-fn profiles_that_all_fail_the_search_or_folder_say_none_matches() {
-    let shown = View {
-        pinned: Vec::new(),
-        grid: Vec::new(),
-    };
-
-    assert_eq!(
-        empty_line(&[named("Harbour Lights")], &shown),
-        Some("No profile matches.")
-    );
 }

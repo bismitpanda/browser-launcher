@@ -1,0 +1,73 @@
+#[cfg(test)]
+mod tests;
+
+use std::path::{Path, PathBuf};
+
+use browser_launcher_core::DirectoryError;
+use browser_launcher_core::installed::DataDirError;
+use browser_launcher_core::session::SessionError;
+use browser_launcher_core::settings::{SettingsEdit, SettingsError};
+use browser_launcher_core::store::EditError;
+
+use crate::notice::edit_line;
+
+const GIVE_PROGRAM: &str = "Give the full path to the browser's program.";
+const GIVE_DATA_FOLDER: &str = "Give the folder the browser keeps its profiles in.";
+
+#[must_use]
+pub fn data_folder_line(launcher_dir: Option<&Path>) -> String {
+    launcher_dir.map_or_else(
+        || "The launcher cannot find a folder to keep its data in.".to_owned(),
+        |dir| dir.display().to_string(),
+    )
+}
+
+pub fn browser_to_add(program: &str, data_folder: &str) -> Result<SettingsEdit, &'static str> {
+    if program.trim().is_empty() {
+        return Err(GIVE_PROGRAM);
+    }
+    if data_folder.trim().is_empty() {
+        return Err(GIVE_DATA_FOLDER);
+    }
+    Ok(SettingsEdit::AddBrowser {
+        executable: PathBuf::from(program),
+        data_dir: PathBuf::from(data_folder),
+    })
+}
+
+#[must_use]
+pub fn browser_refusal(error: &SessionError) -> String {
+    let SessionError::Edit(EditError::Settings(refused)) = error else {
+        return edit_line(error);
+    };
+    match refused {
+        SettingsError::NotAnExecutable { executable } => format!(
+            "{} is not a full path to a program file. {GIVE_PROGRAM}",
+            executable.display()
+        ),
+        SettingsError::DataDir(DataDirError::Directory(DirectoryError::Missing { path })) => {
+            format!(
+                "There is no folder at {}. Check the path of the data folder.",
+                path.display()
+            )
+        }
+        SettingsError::DataDir(DataDirError::Directory(DirectoryError::NotADirectory { path })) => {
+            format!("{} is a file. {GIVE_DATA_FOLDER}", path.display())
+        }
+        SettingsError::DataDir(DataDirError::Directory(DirectoryError::Inaccessible {
+            path,
+            ..
+        })) => format!(
+            "The folder {} cannot be opened. Check that you may read it.",
+            path.display()
+        ),
+        SettingsError::DataDir(DataDirError::NotABrowserFolder { data_dir }) => format!(
+            "{} holds no browser profiles. {GIVE_DATA_FOLDER}",
+            data_dir.display()
+        ),
+        SettingsError::AlreadyAdded { .. } => {
+            "That program with that data folder is already added.".to_owned()
+        }
+        _ => edit_line(error),
+    }
+}

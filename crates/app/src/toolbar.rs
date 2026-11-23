@@ -14,8 +14,16 @@ use crate::ordering::{ORDERS, label};
 
 const SEARCH: &str = "Search profiles";
 const REFRESH: &str = "Read the profiles again";
+const FOLDERS: &str = "Folders";
+const SETTINGS: &str = "Settings";
 
 pub type ChooseOrder = Rc<dyn Fn(&Order, &mut Window, &mut App)>;
+
+pub struct Actions<R, F, S> {
+    pub refresh: R,
+    pub folders: F,
+    pub settings: S,
+}
 
 pub fn search_field(window: &mut Window, cx: &mut Context<InputState>) -> InputState {
     InputState::new(window, cx)
@@ -23,12 +31,17 @@ pub fn search_field(window: &mut Window, cx: &mut Context<InputState>) -> InputS
         .clean_on_escape()
 }
 
-pub fn top_row(
+pub fn top_row<R, F, S>(
     search: &Entity<InputState>,
     order: Order,
     choose_order: ChooseOrder,
-    refresh: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
+    actions: Actions<R, F, S>,
+) -> Div
+where
+    R: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    S: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+{
     let ordering = Button::new("order")
         .outline()
         .label(label(order))
@@ -53,14 +66,17 @@ pub fn top_row(
                 .cleanable(true),
         )
         .child(ordering)
-        .child(
-            Button::new("refresh")
-                .ghost()
-                .icon(IconName::RefreshCw)
-                .tooltip(REFRESH)
-                .accessibility_label(REFRESH)
-                .on_click(refresh),
-        )
+        .child(icon_button("refresh", IconName::RefreshCw, REFRESH).on_click(actions.refresh))
+        .child(icon_button("folders", IconName::Folder, FOLDERS).on_click(actions.folders))
+        .child(icon_button("settings", IconName::Settings, SETTINGS).on_click(actions.settings))
+}
+
+fn icon_button(id: &'static str, icon: IconName, label: &'static str) -> Button {
+    Button::new(id)
+        .ghost()
+        .icon(icon)
+        .tooltip(label)
+        .accessibility_label(label)
 }
 
 pub fn filter_row(
