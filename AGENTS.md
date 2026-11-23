@@ -4,7 +4,7 @@
 
 browser-launcher is a desktop picker for browser profiles on Linux, macOS and Windows, written in Rust with a GPUI interface through `gpui-kit`. It finds the browsers installed on the machine, reads each one's profiles from that browser's own files, shows them as one grid with search, folders and pins, and starts the chosen browser in the chosen profile. It registers with the operating system as a web browser, so a link opened anywhere arrives here and goes to the profile the person picks.
 
-Its own arrangement and settings live in files of its own. A browser's files are only ever read.
+Its own arrangement and settings live in one database of its own. A browser's files are only ever read.
 
 **The code is a scaffold.** The three crates compile and hold nothing. This file states what every change follows as the code is written, and a change that makes a line here wrong updates that line in the same change.
 
@@ -21,11 +21,11 @@ Opera is in neither family. Nothing checked confirms that its profile list is in
 
 A browser is found three ways, and each later way covers what the earlier one misses:
 
-1. **The built-in table**: one entry per known browser, holding its family, its data directories and executables on each operating system, and its launch arguments. The table is data. A person extends it from their own configuration file, where an unknown key is a load error.
+1. **The built-in table**: one entry per known browser, holding its family, its data directories and executables on each operating system, and its launch arguments. The table is Rust code in `core`.
 2. **What the operating system has registered** as a handler for `http`.
 3. **The data directory's own shape**: a directory holding a `Local State` with `profile.info_cache` is read by the Chromium reader, and one holding `profiles.ini` by the Firefox reader. A derivative nobody listed is read through its family.
 
-A browser none of the three finds is added by hand, as an executable and a data directory.
+A browser none of the three finds is added by hand from the settings screen, as an executable and a data directory, and is kept in the launcher's database.
 
 Outside the scope: creating, renaming, reordering or deleting a browser's profiles, which stay in the browser's own interface; syncing the arrangement between machines; a tray icon, a background process, a file watcher and starting at login. The launcher is opened, used and dismissed, and a link that arrives starts it for that one choice.
 
@@ -33,7 +33,7 @@ Outside the scope: creating, renaming, reordering or deleting a browser's profil
 
 | Path              | Crate                                               | Holds                                                                                              |
 | ----------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `crates/core`     | `browser-launcher-core`                             | Profile models, both families' parsers, the catalog, the layout and settings documents             |
+| `crates/core`     | `browser-launcher-core`                             | Profile models, both families' parsers, the browser table, the catalog, the launcher's own store    |
 | `crates/platform` | `browser-launcher-platform`                         | Everything the three operating systems do differently: one trait per capability, one module per OS |
 | `crates/app`      | `browser-launcher-app`, binary `browser-launcher`   | The GPUI window and the wiring between the other two                                               |
 
@@ -47,7 +47,8 @@ Where new code goes, in order:
 
 - ⚠ **A green run on one machine proves that machine's backend only.** The macOS and Windows modules of `platform` do not compile on Linux, and the Linux one does not compile there. `.github/workflows/ci.yml` runs Clippy and the tests on all three, and it is the only place the other two are checked.
 - ⚠ **`gpui-kit` is pinned exactly, as `=<version>`.** It releases weekly and pins the GPUI snapshot it was built against, so a caret requirement moves the app onto a snapshot the kit's own release did not compile with. Add it with `cargo add -p browser-launcher-app gpui-kit@=<version>`, and move it in a change that does nothing else.
-- ⚠ **CI's Linux job installs no system libraries.** The change that first adds `gpui-kit` adds the packages its Linux build needs to the workflow in the same change, and to `README.md`. The kit's own `script/install-linux.sh`, tested on Ubuntu 24.04, installs `gcc g++ clang libfontconfig-dev libwayland-dev libwebkit2gtk-4.1-dev libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libasound2-dev vulkan-validationlayers libvulkan1`. A macOS build needs macOS 15 and the Xcode command line tools; a Windows build needs the Visual Studio C++ build tools, the MSVC Rust toolchain and CMake on the `PATH`.
+- ⚠ **CI's Linux job installs no system libraries.** The change that first adds `gpui-kit` adds the packages its Linux build needs to the workflow in the same change, and to `README.md`. The kit's own `script/install-linux.sh`, tested on Ubuntu 24.04, installs `gcc g++ clang libfontconfig-dev libwayland-dev libwebkit2gtk-4.1-dev libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libasound2-dev vulkan-validationlayers libvulkan1`. A macOS build needs macOS 15 and the Xcode command line tools; a Windows build needs the Visual Studio C++ build tools, the MSVC Rust toolchain and CMake on the `PATH`. A window opens on Wayland without `vulkan-validationlayers`.
+- ⚠ **`cargo deny check` fails on the kit's dependency graph until `deny.toml` grows with it.** The graph carries fifteen licences, all compatible with GPL-3.0-or-later (`self_cell` is taken under Apache-2.0), and eight advisories for unmaintained crates with no upgrade: `chrono`, `instant`, `paste`, `rustybuzz`, `ttf-parser`, `zbus_names`, `zvariant` and `zvariant_derive`. The change that adds the kit adds each licence to `allow` and each advisory to `ignore` with a `reason` naming the crate that pulls it in.
 - ⚠ **`profiles.ini` alone undercounts a Firefox-family browser's profiles.** A profile made in the browser's own profile manager lives in the `Profiles` table (`path`, `name`, `avatar`, theme columns) of `Profile Groups/<store id>.sqlite`. Its group keeps one entry in `profiles.ini`, whose `Path` moves to whichever profile of the group was used last. The Firefox reader joins both, and a `Path` in the table is relative to the browser's directory unless it is absolute.
 - ⚠ **That database is never opened where it lies.** It is in write-ahead-log mode, and opening it in place takes a lock and can create files beside it, which the first invariant forbids. The reader copies the database and its `-wal` file into a temporary directory and reads the copy.
 - ⚠ **One browser has several data directories on Linux, by how it was installed.** Firefox keeps `~/.mozilla/firefox` natively, `~/snap/firefox/common/.mozilla/firefox` as a snap and `~/.var/app/org.mozilla.firefox/.mozilla/firefox` as a Flatpak; LibreWolf keeps `~/.config/librewolf/librewolf`, and `~/.librewolf` where that older folder exists. A table entry lists every one, and each that exists is read.
@@ -73,6 +74,7 @@ The last line is the comment gate, and it passes when it prints nothing. Run all
 - **Comments.** No `///` or `//!` doc comments and no explanatory inline comments. The only comments are decisions a reader cannot recover from the code, prefixed `NOTE:`, `TODO:` or `FIXME:`, two lines at most. The prefix is not a loophole: a `NOTE:` that paraphrases the code, restates a fact visible in the code or the tests, or justifies an obvious choice is deleted, and its reasoning moves to the commit message or a test name. A comment that needs a third line means the code under it changes. When in doubt, rename or restructure.
 - **Lints.** `clippy::pedantic` and `clippy::nursery` are denied across the workspace, and `unsafe_code` is forbidden. The workspace allows are the four in the root `Cargo.toml`, and no line is added to them. `#[allow]` is not used. A lint that restructuring cannot satisfy takes `#[expect(lint, reason = "…")]` on the one item it concerns.
 - **Imports** are grouped std, external crates, then the workspace's own, one `use` per module, and struct fields use the shorthand. `rustfmt.toml` keeps them so; run `cargo fmt --all`, never format by hand.
+- **Storage.** Everything the launcher keeps of its own (folders, pins, the sort, settings, window geometry, hand-added browsers) is in one `redb` database in the launcher's directory. No TOML or JSON file holds launcher state, and no configuration file is read. `serde_json` reads a Chromium browser's `Local State` and nothing else; `rusqlite` with `bundled` reads a Firefox-family browser's `Profile Groups` database and nothing else.
 - **Errors are values.** Each module has its own `thiserror` enum naming the cases that module reports, and distinct failures get distinct variants: a missing data directory and a directory that is not a browser's are told apart, because the person fixes them differently. `unwrap`, `expect` and `panic!` are for tests.
 - **Dependencies** are added with `cargo add -p <crate>` and removed with `cargo rm`; a dependency block is never edited by hand. `Cargo.lock` is committed.
 - **Facts about a crate come from its documentation or source.** GPUI's API moves between snapshots, so check an interface in the pinned version before using it.
@@ -97,8 +99,8 @@ Breaking one of these is a defect in what the application is.
 - A browser is started with an argument list taken whole from its entry in the browser table: the profile selector, the private-window flag where the launch asks for one, and one URL where a link arrived. The profile key is the only value read from a browser's files that reaches the argument list.
 - A URL reaches a browser only when it parses with the scheme `http` or `https`, and it is passed as one argument of its own.
 - A browser is started detached, with its standard streams discarded, and is never waited on.
-- A key written into the launcher's layout names a profile that was in the catalog when it was written. Reconciling drops the rest.
-- A layout that failed to read is never written over. The failure is shown, and the first edit is refused with it.
+- A key written into the launcher's database names a profile that was in the catalog when it was written. Reconciling drops the rest.
+- A database that fails to open is never recreated or written over. The failure is shown, and every edit is refused with it.
 
 A change to a parser, the layout or the launch arguments carries a test that fails before it and passes after.
 
