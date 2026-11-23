@@ -6,7 +6,7 @@ browser-launcher is a desktop picker for browser profiles on Linux, macOS and Wi
 
 Its own arrangement and settings live in one database of its own. A browser's files are only ever read.
 
-**The code is a scaffold.** `core` holds the Chromium reader, `crates/core/src/chromium.rs`; `platform` and `app` compile and hold nothing. This file states what every change follows as the code is written, and a change that makes a line here wrong updates that line in the same change.
+This file states what every change follows, and a change that makes a line here wrong updates that line in the same change. Parts of what it describes are not built yet, and the status line of `README.md` says which are.
 
 ## Scope
 

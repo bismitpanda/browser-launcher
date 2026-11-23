@@ -2,7 +2,7 @@
 
 A picker for browser profiles, for Linux, macOS and Windows.
 
-> **Status: scaffold.** The workspace builds and the launcher does nothing yet. Everything under "What it is built to do" is the design, and the only part of it written is reading the profiles of a Chromium-family browser and choosing the picture each one shows.
+> **Status: scaffold.** The workspace builds and the launcher does nothing yet. Everything under "What it is built to do" is the design, and the only parts of it written are reading the profiles of a Chromium-family browser, choosing the picture each one shows, and reading the profile list of a Firefox-family browser.
 
 Each browser shows its own profiles in its own picker, in a fixed order, with no search and no grouping, and no picker knows about another browser's profiles. browser-launcher reads the profiles of every browser on the machine and shows them as one grid.
 

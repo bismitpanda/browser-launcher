@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use browser_launcher_core::DirectoryError;
 use browser_launcher_core::chromium::{
     LocalStateError, ProfileKey, UserDataError, read_user_data_dir,
 };
@@ -80,7 +81,7 @@ fn a_directory_that_does_not_exist_is_reported_as_missing() {
     let result = read_user_data_dir(&missing);
 
     assert!(
-        matches!(&result, Err(UserDataError::DirectoryMissing { path }) if *path == missing),
+        matches!(&result, Err(UserDataError::Directory(DirectoryError::Missing { path })) if *path == missing),
         "{result:?}"
     );
     assert!(!missing.exists());
@@ -95,7 +96,7 @@ fn a_file_in_place_of_the_directory_is_reported_as_not_a_directory() {
     let result = read_user_data_dir(&file);
 
     assert!(
-        matches!(&result, Err(UserDataError::NotADirectory { path }) if *path == file),
+        matches!(&result, Err(UserDataError::Directory(DirectoryError::NotADirectory { path })) if *path == file),
         "{result:?}"
     );
 }
@@ -153,7 +154,7 @@ fn a_directory_below_a_file_is_reported_as_missing() {
     let result = read_user_data_dir(&below);
 
     assert!(
-        matches!(&result, Err(UserDataError::DirectoryMissing { path }) if *path == below),
+        matches!(&result, Err(UserDataError::Directory(DirectoryError::Missing { path })) if *path == below),
         "{result:?}"
     );
 }
