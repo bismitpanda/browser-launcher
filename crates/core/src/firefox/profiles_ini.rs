@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::str::Utf8Error;
 
-use crate::firefox::profile::FirefoxProfile;
+use crate::firefox::profile::{FirefoxProfile, name_from_directory, relative_directory};
 
 const BYTE_ORDER_MARK: char = '\u{feff}';
 const PROFILE_SECTION_PREFIX: &str = "Profile";
@@ -34,19 +34,24 @@ pub fn parse_profiles_ini(
         .filter_map(|(_, section)| section.get("Default").copied())
         .collect();
 
-    let mut profiles: Vec<FirefoxProfile> = sections
+    let mut profile_sections: Vec<(usize, &str, &Section<'_>)> = sections
         .iter()
         .filter_map(|(name, section)| {
-            read_profile(
-                profile_number(name)?,
-                section,
-                browser_dir,
-                &install_defaults,
-            )
+            let path = section
+                .get("Path")
+                .copied()
+                .filter(|path| !path.is_empty())?;
+            Some((profile_number(name)?, path, section))
         })
         .collect();
-    profiles.sort_by_key(|profile| profile.browser_order);
-    Ok(profiles)
+    profile_sections.sort_by_key(|(number, _, _)| *number);
+    Ok(profile_sections
+        .into_iter()
+        .enumerate()
+        .map(|(browser_order, (_, path, section))| {
+            read_profile(browser_order, path, section, browser_dir, &install_defaults)
+        })
+        .collect())
 }
 
 fn sections(text: &str) -> HashMap<&str, Section<'_>> {
@@ -76,37 +81,23 @@ fn profile_number(section_name: &str) -> Option<usize> {
 
 fn read_profile(
     browser_order: usize,
+    path: &str,
     section: &Section<'_>,
     browser_dir: &Path,
     install_defaults: &[&str],
-) -> Option<FirefoxProfile> {
-    let path = section
-        .get("Path")
-        .copied()
-        .filter(|path| !path.is_empty())?;
+) -> FirefoxProfile {
     let directory = if section.get("IsRelative").copied() == Some("0") {
         PathBuf::from(path)
     } else {
-        path.split('/')
-            .fold(browser_dir.to_path_buf(), |directory, component| {
-                directory.join(component)
-            })
+        relative_directory(browser_dir, path)
     };
     let name = section
         .get("Name")
         .copied()
         .filter(|name| !name.is_empty())
-        .map_or_else(
-            || {
-                directory.file_name().map_or_else(
-                    || path.to_owned(),
-                    |last| last.to_string_lossy().into_owned(),
-                )
-            },
-            str::to_owned,
-        );
+        .map_or_else(|| name_from_directory(&directory, path), str::to_owned);
 
-    Some(FirefoxProfile {
+    FirefoxProfile {
         name,
         is_default: section.get("Default").copied() == Some("1")
             || install_defaults.contains(&path),
@@ -116,5 +107,8 @@ fn read_profile(
             .map(|store_id| (*store_id).to_owned()),
         directory,
         browser_order,
-    })
+        avatar: None,
+        theme_foreground: None,
+        theme_background: None,
+    }
 }
