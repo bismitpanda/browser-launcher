@@ -9,7 +9,7 @@ use browser_launcher_core::catalog::{
 use browser_launcher_core::chromium::{ArgbColor, Mark, ProfilePicture, UserDataError};
 use browser_launcher_core::firefox::{BrowserDirError, GroupDatabaseError, ProfileGroupsError};
 use browser_launcher_core::installed::Command;
-use browser_launcher_core::table::Family;
+use browser_launcher_core::table::{Family, LaunchArguments, ProfileSelector};
 use rusqlite::Connection;
 use tempfile::TempDir;
 
@@ -50,6 +50,11 @@ const PROFILES_TABLE: &str = r#"CREATE TABLE "Profiles" (id INTEGER NOT NULL, pa
 INSERT INTO "Profiles" VALUES (2, 'Profiles/r5t6y7u8.Kiln', 'Kiln Rota', 'briefcase', 'alpenglow@mozilla.org', '#fbfbfe', '#42414d');
 INSERT INTO "Profiles" VALUES (6, 'Profiles/a1s2d3f4.Quarry', 'Quarry Accounts', 'shopping', 'lush-bold@mozilla.org', 'rgb(21,20,26)', 'rgb(255,233,200)');"#;
 
+const PERCH: LaunchArguments = LaunchArguments {
+    profile: ProfileSelector::Separate { flag: "--perch" },
+    private_window: "--hood",
+};
+
 fn command(program: &str) -> Command {
     Command {
         program: PathBuf::from(program),
@@ -61,6 +66,7 @@ fn source(browser: &str, family: Family, data_dir: &Path) -> Source {
     Source {
         browser: browser.to_owned(),
         family,
+        launch: PERCH,
         command: command(&format!("/opt/{}/run", browser.to_lowercase())),
         data_dir: data_dir.to_path_buf(),
     }
@@ -110,6 +116,7 @@ fn a_chromium_source_lists_each_profile_in_the_browsers_order_with_what_a_launch
                 source: 0,
                 browser: "Kestrel".to_owned(),
                 family: Family::Chromium,
+                launch: PERCH,
                 command: command("/opt/kestrel/run"),
                 name: "Harbour Lights".to_owned(),
                 account: Some("tamsin.okoro@birchgate.example".to_owned()),
@@ -131,6 +138,7 @@ fn a_chromium_source_lists_each_profile_in_the_browsers_order_with_what_a_launch
                 source: 0,
                 browser: "Kestrel".to_owned(),
                 family: Family::Chromium,
+                launch: PERCH,
                 command: command("/opt/kestrel/run"),
                 name: "Saltmarsh Ledger".to_owned(),
                 account: None,
@@ -167,6 +175,7 @@ fn a_firefox_source_lists_each_profile_with_its_directory_as_the_selector_and_it
                 source: 0,
                 browser: "Wolfsbane".to_owned(),
                 family: Family::Firefox,
+                launch: PERCH,
                 command: command("/opt/wolfsbane/run"),
                 name: "Kiln Rota".to_owned(),
                 account: None,
@@ -188,6 +197,7 @@ fn a_firefox_source_lists_each_profile_with_its_directory_as_the_selector_and_it
                 source: 0,
                 browser: "Wolfsbane".to_owned(),
                 family: Family::Firefox,
+                launch: PERCH,
                 command: command("/opt/wolfsbane/run"),
                 name: "Quarry Accounts".to_owned(),
                 account: None,

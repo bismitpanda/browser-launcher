@@ -6,6 +6,24 @@ pub enum Family {
     Firefox,
 }
 
+impl Family {
+    #[must_use]
+    pub const fn launch_arguments(self) -> LaunchArguments {
+        match self {
+            Self::Chromium => LaunchArguments {
+                profile: ProfileSelector::Joined {
+                    prefix: "--profile-directory=",
+                },
+                private_window: "--incognito",
+            },
+            Self::Firefox => LaunchArguments {
+                profile: ProfileSelector::Separate { flag: "--profile" },
+                private_window: "--private-window",
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LinuxBase {
     Home,

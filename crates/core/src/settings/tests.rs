@@ -12,7 +12,7 @@ use crate::settings::{
     AddedBrowser, BrowserId, Geometry, Position, Settings, SettingsEdit, SettingsError, Size,
     Theme, UnreadableBrowser, added_sources,
 };
-use crate::table::Family;
+use crate::table::{Family, LaunchArguments, ProfileSelector};
 
 fn applied(edits: &[SettingsEdit]) -> Settings {
     edits.iter().fold(Settings::default(), |settings, edit| {
@@ -378,7 +378,7 @@ fn removing_a_browser_that_is_not_there_is_refused() {
 }
 
 #[test]
-fn each_added_browser_is_read_through_its_folders_family_with_its_executable_alone() {
+fn each_added_browser_is_read_and_started_as_its_folders_family_with_its_executable_alone() {
     let machine = machine();
     let settings = applied(&[
         add(&machine.heronwick, &machine.tidewater),
@@ -393,6 +393,12 @@ fn each_added_browser_is_read_through_its_folders_family_with_its_executable_alo
             Source {
                 browser: "heronwick".to_owned(),
                 family: Family::Chromium,
+                launch: LaunchArguments {
+                    profile: ProfileSelector::Joined {
+                        prefix: "--profile-directory=",
+                    },
+                    private_window: "--incognito",
+                },
                 command: Command {
                     program: machine.root.path().join("heronwick.AppImage"),
                     leading_arguments: Vec::new(),
@@ -402,6 +408,10 @@ fn each_added_browser_is_read_through_its_folders_family_with_its_executable_alo
             Source {
                 browser: "ospreyton".to_owned(),
                 family: Family::Firefox,
+                launch: LaunchArguments {
+                    profile: ProfileSelector::Separate { flag: "--profile" },
+                    private_window: "--private-window",
+                },
                 command: Command {
                     program: machine.root.path().join("ospreyton"),
                     leading_arguments: Vec::new(),

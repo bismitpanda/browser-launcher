@@ -25,6 +25,7 @@ pub fn added_sources(added: &[AddedBrowser]) -> AddedSources {
             Ok(family) => found.sources.push(Source {
                 browser: browser.name.clone(),
                 family,
+                launch: family.launch_arguments(),
                 command: browser.command(),
                 data_dir: browser.data_dir.clone(),
             }),

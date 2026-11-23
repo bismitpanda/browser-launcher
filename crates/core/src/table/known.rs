@@ -2,21 +2,7 @@ use std::path::{Path, PathBuf};
 
 use crate::table::entry::{
     BrowserEntry, Family, LaunchArguments, Linux, LinuxBase, Location, Macos, MacosBase, Native,
-    Package, ProfileSelector, Sandbox, Windows, WindowsBase,
-};
-
-const CHROMIUM_PROFILE: ProfileSelector = ProfileSelector::Joined {
-    prefix: "--profile-directory=",
-};
-
-const CHROMIUM_LAUNCH: LaunchArguments = LaunchArguments {
-    profile: CHROMIUM_PROFILE,
-    private_window: "--incognito",
-};
-
-const FIREFOX_LAUNCH: LaunchArguments = LaunchArguments {
-    profile: ProfileSelector::Separate { flag: "--profile" },
-    private_window: "--private-window",
+    Package, Sandbox, Windows, WindowsBase,
 };
 
 const fn linux(base: LinuxBase, relative: &'static [&'static str]) -> Location<LinuxBase> {
@@ -56,7 +42,7 @@ static BROWSERS: [BrowserEntry; 9] = [
         id: "chrome",
         name: "Google Chrome",
         family: Family::Chromium,
-        launch: CHROMIUM_LAUNCH,
+        launch: Family::Chromium.launch_arguments(),
         linux: Linux {
             native: Native {
                 data_dirs: &[linux(LinuxBase::XdgConfigHome, &["google-chrome"])],
@@ -108,7 +94,7 @@ static BROWSERS: [BrowserEntry; 9] = [
         id: "chromium",
         name: "Chromium",
         family: Family::Chromium,
-        launch: CHROMIUM_LAUNCH,
+        launch: Family::Chromium.launch_arguments(),
         linux: Linux {
             native: Native {
                 data_dirs: &[linux(LinuxBase::XdgConfigHome, &["chromium"])],
@@ -144,7 +130,7 @@ static BROWSERS: [BrowserEntry; 9] = [
         id: "brave",
         name: "Brave",
         family: Family::Chromium,
-        launch: CHROMIUM_LAUNCH,
+        launch: Family::Chromium.launch_arguments(),
         linux: Linux {
             native: Native {
                 data_dirs: &[linux(
@@ -189,7 +175,7 @@ static BROWSERS: [BrowserEntry; 9] = [
         family: Family::Chromium,
         launch: LaunchArguments {
             private_window: "--inprivate",
-            ..CHROMIUM_LAUNCH
+            ..Family::Chromium.launch_arguments()
         },
         linux: Linux {
             native: Native {
@@ -226,7 +212,7 @@ static BROWSERS: [BrowserEntry; 9] = [
         id: "vivaldi",
         name: "Vivaldi",
         family: Family::Chromium,
-        launch: CHROMIUM_LAUNCH,
+        launch: Family::Chromium.launch_arguments(),
         linux: Linux {
             native: Native {
                 data_dirs: &[linux(LinuxBase::XdgConfigHome, &["vivaldi"])],
@@ -256,7 +242,7 @@ static BROWSERS: [BrowserEntry; 9] = [
         id: "firefox",
         name: "Firefox",
         family: Family::Firefox,
-        launch: FIREFOX_LAUNCH,
+        launch: Family::Firefox.launch_arguments(),
         linux: Linux {
             native: Native {
                 data_dirs: &[linux(LinuxBase::Home, &[".mozilla", "firefox"])],
@@ -292,7 +278,7 @@ static BROWSERS: [BrowserEntry; 9] = [
         id: "zen",
         name: "Zen",
         family: Family::Firefox,
-        launch: FIREFOX_LAUNCH,
+        launch: Family::Firefox.launch_arguments(),
         linux: Linux {
             native: Native {
                 data_dirs: &[linux(LinuxBase::Home, &[".zen"])],
@@ -322,7 +308,7 @@ static BROWSERS: [BrowserEntry; 9] = [
         id: "librewolf",
         name: "LibreWolf",
         family: Family::Firefox,
-        launch: FIREFOX_LAUNCH,
+        launch: Family::Firefox.launch_arguments(),
         linux: Linux {
             native: Native {
                 data_dirs: &[
@@ -358,7 +344,7 @@ static BROWSERS: [BrowserEntry; 9] = [
         id: "floorp",
         name: "Floorp",
         family: Family::Firefox,
-        launch: FIREFOX_LAUNCH,
+        launch: Family::Firefox.launch_arguments(),
         linux: Linux {
             native: Native {
                 data_dirs: &[],

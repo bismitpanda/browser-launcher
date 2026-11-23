@@ -5,6 +5,7 @@ pub mod firefox;
 #[cfg(test)]
 mod fixture;
 pub mod installed;
+pub mod launch;
 pub mod layout;
 pub mod locate;
 pub mod settings;

@@ -74,6 +74,7 @@ pub fn read_catalog(sources: &[Source]) -> Catalog {
                 source: index,
                 browser: source.browser.clone(),
                 family: source.family,
+                launch: source.launch,
                 command: source.command.clone(),
                 name: listed.name,
                 account: listed.account,

@@ -4,7 +4,7 @@ use std::time::SystemTime;
 
 use crate::chromium::ProfilePicture;
 use crate::installed::Command;
-use crate::table::Family;
+use crate::table::{Family, LaunchArguments};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ProfileId {
@@ -31,6 +31,7 @@ pub struct Profile {
     pub source: usize,
     pub browser: String,
     pub family: Family,
+    pub launch: LaunchArguments,
     pub command: Command,
     pub name: String,
     pub account: Option<String>,

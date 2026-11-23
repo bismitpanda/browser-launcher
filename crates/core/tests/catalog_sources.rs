@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use browser_launcher_core::catalog::{Source, sources};
 use browser_launcher_core::installed::{Command, Identifier, Installation, Listing};
 use browser_launcher_core::locate::Directories;
-use browser_launcher_core::table::{BrowserEntry, Family};
+use browser_launcher_core::table::{BrowserEntry, Family, LaunchArguments, ProfileSelector};
 
 struct ReadingFolders(Vec<(&'static str, Identifier, Vec<PathBuf>)>);
 
@@ -72,10 +72,29 @@ fn folders() -> ReadingFolders {
     ])
 }
 
-fn source(browser: &str, family: Family, program: &str, data_dir: &str) -> Source {
+const CHROMIUM: LaunchArguments = LaunchArguments {
+    profile: ProfileSelector::Joined {
+        prefix: "--profile-directory=",
+    },
+    private_window: "--incognito",
+};
+
+const FIREFOX: LaunchArguments = LaunchArguments {
+    profile: ProfileSelector::Separate { flag: "--profile" },
+    private_window: "--private-window",
+};
+
+fn source(
+    browser: &str,
+    family: Family,
+    launch: LaunchArguments,
+    program: &str,
+    data_dir: &str,
+) -> Source {
     Source {
         browser: browser.to_owned(),
         family,
+        launch,
         command: command(program),
         data_dir: PathBuf::from(data_dir),
     }
@@ -94,12 +113,14 @@ fn a_known_installation_becomes_one_source_per_folder_its_install_kind_reads() {
             source(
                 "Wolfsbane",
                 Family::Firefox,
+                FIREFOX,
                 "/opt/wolfsbane/wolfsbane",
                 "/srv/wren/.mozilla/firefox"
             ),
             source(
                 "Wolfsbane",
                 Family::Firefox,
+                FIREFOX,
                 "/opt/wolfsbane/wolfsbane",
                 "/srv/wren/.mozilla/firefox-esr"
             ),
@@ -119,6 +140,7 @@ fn a_known_installation_reads_the_folders_of_the_identifier_it_was_matched_throu
         vec![source(
             "Wolfsbane",
             Family::Firefox,
+            FIREFOX,
             "/usr/bin/flatpak",
             "/srv/wren/.var/app/firefox"
         )]
@@ -140,7 +162,7 @@ fn a_known_installation_whose_install_kind_reads_no_existing_folder_yields_no_so
 }
 
 #[test]
-fn an_unlisted_installation_becomes_one_source_with_its_family_and_folder() {
+fn an_unlisted_installation_becomes_one_source_with_its_family_its_familys_launch_and_folder() {
     let found = sources(
         [installation(
             "Thornbury",
@@ -158,6 +180,7 @@ fn an_unlisted_installation_becomes_one_source_with_its_family_and_folder() {
         vec![source(
             "Thornbury",
             Family::Chromium,
+            CHROMIUM,
             "/opt/thornbury/thornbury",
             "/srv/wren/.config/thornbury"
         )]
@@ -210,5 +233,57 @@ fn sources_follow_the_order_of_their_installations() {
             .map(|source| source.browser.as_str())
             .collect::<Vec<_>>(),
         ["Wolfsbane Flatpak", "Thornbury"]
+    );
+}
+
+#[test]
+fn a_known_installation_is_started_with_its_own_entrys_arguments() {
+    let edge = Identifier::DesktopId("microsoft-edge.desktop");
+    let directories = ReadingFolders(vec![(
+        "edge",
+        edge,
+        vec![PathBuf::from("/srv/wren/.config/microsoft-edge")],
+    )]);
+
+    let found = sources(
+        [installation(
+            "Wolfsbane",
+            "/opt/wolfsbane/wolfsbane",
+            Listing::Known {
+                id: "edge",
+                through: edge,
+            },
+        )],
+        &directories,
+    );
+
+    assert_eq!(
+        found.iter().map(|source| source.launch).collect::<Vec<_>>(),
+        [LaunchArguments {
+            profile: ProfileSelector::Joined {
+                prefix: "--profile-directory="
+            },
+            private_window: "--inprivate",
+        }]
+    );
+}
+
+#[test]
+fn an_unlisted_firefox_family_installation_is_started_with_the_firefox_familys_arguments() {
+    let found = sources(
+        [installation(
+            "Wolfsbane",
+            "/opt/wolfsbane/wolfsbane",
+            Listing::Unlisted {
+                family: Family::Firefox,
+                data_dir: PathBuf::from("/srv/wren/.wolfsbane"),
+            },
+        )],
+        &folders(),
+    );
+
+    assert_eq!(
+        found.iter().map(|source| source.launch).collect::<Vec<_>>(),
+        [FIREFOX]
     );
 }

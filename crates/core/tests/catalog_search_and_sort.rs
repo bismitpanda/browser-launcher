@@ -6,7 +6,7 @@ use browser_launcher_core::catalog::{
     FirefoxPicture, Order, Picture, Profile, ProfileId, search, sort,
 };
 use browser_launcher_core::installed::Command;
-use browser_launcher_core::table::Family;
+use browser_launcher_core::table::{Family, LaunchArguments, ProfileSelector};
 use proptest::prelude::*;
 
 fn profile(selector: &str, name: &str) -> Profile {
@@ -18,6 +18,10 @@ fn profile(selector: &str, name: &str) -> Profile {
         source: 2,
         browser: "Quillmere".to_owned(),
         family: Family::Firefox,
+        launch: LaunchArguments {
+            profile: ProfileSelector::Separate { flag: "--quill" },
+            private_window: "--hush",
+        },
         command: Command {
             program: PathBuf::from("/opt/quillmere/quillmere"),
             leading_arguments: vec!["--class=Quill".to_owned()],

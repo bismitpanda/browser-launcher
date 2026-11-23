@@ -2,12 +2,13 @@ use std::path::PathBuf;
 
 use crate::installed::{Command, Installation, Listing};
 use crate::locate::Directories;
-use crate::table::{Family, browser};
+use crate::table::{Family, LaunchArguments, browser};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
     pub browser: String,
     pub family: Family,
+    pub launch: LaunchArguments,
     pub command: Command,
     pub data_dir: PathBuf,
 }
@@ -23,20 +24,27 @@ pub fn sources(
 }
 
 fn installation_sources(installation: Installation, directories: &impl Directories) -> Vec<Source> {
-    let (family, data_dirs) = match installation.listing {
+    let (family, launch, data_dirs) = match installation.listing {
         Listing::Known { id, through } => {
             let Some(entry) = browser(id) else {
                 return Vec::new();
             };
-            (entry.family, directories.data_dirs(entry, through))
+            (
+                entry.family,
+                entry.launch,
+                directories.data_dirs(entry, through),
+            )
         }
-        Listing::Unlisted { family, data_dir } => (family, vec![data_dir]),
+        Listing::Unlisted { family, data_dir } => {
+            (family, family.launch_arguments(), vec![data_dir])
+        }
     };
     data_dirs
         .into_iter()
         .map(|data_dir| Source {
             browser: installation.name.clone(),
             family,
+            launch,
             command: installation.command.clone(),
             data_dir,
         })

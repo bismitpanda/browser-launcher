@@ -1,4 +1,5 @@
 mod browsers;
+mod starter;
 
 use std::path::PathBuf;
 
@@ -8,6 +9,7 @@ use browser_launcher_core::table::{BrowserEntry, WindowsBase};
 use known_folders::{KnownFolder, get_known_folder_path};
 
 pub use self::browsers::WindowsBrowsers;
+pub use self::starter::WindowsStarter;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LauncherDirError {
