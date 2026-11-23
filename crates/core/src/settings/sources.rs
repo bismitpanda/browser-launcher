@@ -1,12 +1,18 @@
+use std::path::PathBuf;
+
 use crate::catalog::Source;
 use crate::installed::{DataDirError, data_dir_family};
 use crate::settings::model::{AddedBrowser, BrowserId};
 
 #[derive(Debug, thiserror::Error)]
-#[error("The profiles of {name}, a browser added by hand, cannot be read")]
+#[error(
+    "The profiles of {name}, a browser added by hand, in {} cannot be read",
+    data_dir.display()
+)]
 pub struct UnreadableBrowser {
     pub browser: BrowserId,
     pub name: String,
+    pub data_dir: PathBuf,
     #[source]
     pub reason: DataDirError,
 }
@@ -32,6 +38,7 @@ pub fn added_sources(added: &[AddedBrowser]) -> AddedSources {
             Err(reason) => found.unreadable.push(UnreadableBrowser {
                 browser: browser.id,
                 name: browser.name.clone(),
+                data_dir: browser.data_dir.clone(),
                 reason,
             }),
         }

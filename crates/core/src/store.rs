@@ -156,20 +156,21 @@ impl Store {
         }
     }
 
-    pub fn reconcile(&mut self, catalog: &BTreeSet<ProfileId>) {
-        self.layout = reconcile(&self.layout, catalog);
+    pub fn reconcile(&mut self, catalog: &BTreeSet<ProfileId>, read_whole: &BTreeSet<PathBuf>) {
+        self.layout = reconcile(&self.layout, catalog, read_whole);
     }
 
     pub fn edit_layout(
         &mut self,
         edit: &Edit,
         catalog: &BTreeSet<ProfileId>,
+        read_whole: &BTreeSet<PathBuf>,
     ) -> Result<&Layout, EditError> {
         let (database, path) = self.state.open()?;
         if let Some(profile) = edit.profile() {
             layout_tables::key(profile).ok_or_else(|| profile_not_unicode(profile))?;
         }
-        let reconciled = reconcile(&self.layout, catalog);
+        let reconciled = reconcile(&self.layout, catalog, read_whole);
         let edited = reconciled.apply(edit, catalog)?;
         if edited != reconciled {
             let encoded = layout_tables::encode(&edited).map_err(profile_not_unicode)?;

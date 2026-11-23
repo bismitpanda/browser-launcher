@@ -1,32 +1,81 @@
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use proptest::prelude::*;
+use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
 use crate::catalog::ProfileId;
+use crate::installed::Identifier;
+use crate::locate::Directories;
 use crate::settings::{BrowserId, Position, SettingsEdit, Theme};
+use crate::table::BrowserEntry;
 
-pub fn profile(selector: &str) -> ProfileId {
+pub const QUILLMERE: &str = "/srv/wren/.quillmere";
+
+pub const KESTREL: &str = "/srv/wren/.config/kestrel";
+
+pub fn profile_in(data_dir: &str, selector: &str) -> ProfileId {
     ProfileId {
-        data_dir: PathBuf::from("/srv/wren/.quillmere"),
+        data_dir: PathBuf::from(data_dir),
         selector: selector.into(),
     }
+}
+
+pub fn profile(selector: &str) -> ProfileId {
+    profile_in(QUILLMERE, selector)
+}
+
+pub fn read_whole(data_dirs: &[&str]) -> BTreeSet<PathBuf> {
+    data_dirs.iter().map(PathBuf::from).collect()
 }
 
 pub fn catalog(selectors: &[&str]) -> BTreeSet<ProfileId> {
     selectors.iter().map(|selector| profile(selector)).collect()
 }
 
+pub struct Folders {
+    pub launcher_dir: PathBuf,
+    pub data_dirs: Vec<(&'static str, PathBuf)>,
+}
+
+impl Directories for Folders {
+    type LauncherDirError = io::Error;
+
+    fn data_dirs(&self, entry: &BrowserEntry, _: Identifier) -> Vec<PathBuf> {
+        self.data_dirs
+            .iter()
+            .filter(|(id, data_dir)| *id == entry.id && data_dir.is_dir())
+            .map(|(_, data_dir)| data_dir.clone())
+            .collect()
+    }
+
+    fn launcher_dir(&self) -> Result<PathBuf, io::Error> {
+        Ok(self.launcher_dir.clone())
+    }
+}
+
+pub fn launcher_at(launcher_dir: &Path) -> Folders {
+    Folders {
+        launcher_dir: launcher_dir.to_path_buf(),
+        data_dirs: Vec::new(),
+    }
+}
+
+pub fn write_local_state(dir: &Path, profiles: &[(&str, &str)]) {
+    let info_cache: Map<String, Value> = profiles
+        .iter()
+        .map(|(key, name)| ((*key).to_owned(), json!({ "name": name })))
+        .collect();
+    let document = json!({ "profile": { "info_cache": info_cache } });
+    fs::write(dir.join("Local State"), document.to_string()).unwrap();
+}
+
 pub fn chromium_dir(root: &Path, name: &str) -> PathBuf {
     let dir = root.join(name);
     fs::create_dir_all(&dir).unwrap();
-    fs::write(
-        dir.join("Local State"),
-        r#"{ "profile": { "info_cache": { "Profile 4": { "name": "Brackenfold" } } } }"#,
-    )
-    .unwrap();
+    write_local_state(&dir, &[("Profile 4", "Brackenfold")]);
     dir
 }
 

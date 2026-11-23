@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
@@ -438,5 +439,90 @@ fn a_group_database_that_cannot_be_read_is_described_with_the_browser_and_the_fo
             "A profile group of Wolfsbane in {} cannot be read",
             dir.display()
         )]
+    );
+}
+
+#[test]
+fn every_folder_read_without_a_failure_is_read_whole() {
+    let root = TempDir::new().unwrap();
+    let firefox = firefox_dir(root.path(), "Fernhollow");
+    let chromium = chromium_dir(root.path(), "Tidewater");
+
+    let catalog = read_catalog(&[
+        source("Wolfsbane", Family::Firefox, &firefox),
+        source("Kestrel", Family::Chromium, &chromium),
+    ]);
+
+    assert_eq!(
+        catalog.read_whole,
+        BTreeSet::from([
+            root.path().join("Fernhollow"),
+            root.path().join("Tidewater")
+        ])
+    );
+}
+
+#[test]
+fn a_folder_that_does_not_exist_is_not_read_whole() {
+    let root = TempDir::new().unwrap();
+
+    let catalog = read_catalog(&[
+        source("Kestrel", Family::Chromium, &root.path().join("Never Run")),
+        source(
+            "Wolfsbane",
+            Family::Firefox,
+            &root.path().join("Never Run Either"),
+        ),
+    ]);
+
+    assert_eq!(catalog.read_whole, BTreeSet::new());
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_is_not_read_whole() {
+    let root = TempDir::new().unwrap();
+    let chromium = root.path().join("Tidewater");
+    fs::write(&chromium, "").unwrap();
+    let firefox = root.path().join("Fernhollow");
+    fs::write(&firefox, "").unwrap();
+
+    let catalog = read_catalog(&[
+        source("Kestrel", Family::Chromium, &chromium),
+        source("Wolfsbane", Family::Firefox, &firefox),
+    ]);
+
+    assert_eq!(catalog.read_whole, BTreeSet::new());
+}
+
+#[test]
+fn a_firefox_folder_whose_group_database_cannot_be_read_is_not_read_whole() {
+    let root = TempDir::new().unwrap();
+    let dir = firefox_dir(root.path(), "Fernhollow");
+    fs::write(
+        dir.join("Profile Groups").join("5be0c2d4.sqlite"),
+        "not a database at all",
+    )
+    .unwrap();
+
+    let catalog = read_catalog(&[source("Wolfsbane", Family::Firefox, &dir)]);
+
+    assert_eq!(catalog.read_whole, BTreeSet::new());
+}
+
+#[test]
+fn a_failure_in_one_folder_leaves_the_folders_read_after_it_read_whole() {
+    let root = TempDir::new().unwrap();
+    let file = root.path().join("Tidewater");
+    fs::write(&file, "").unwrap();
+    let firefox = firefox_dir(root.path(), "Fernhollow");
+
+    let catalog = read_catalog(&[
+        source("Kestrel", Family::Chromium, &file),
+        source("Wolfsbane", Family::Firefox, &firefox),
+    ]);
+
+    assert_eq!(
+        catalog.read_whole,
+        BTreeSet::from([root.path().join("Fernhollow")])
     );
 }

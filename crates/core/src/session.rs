@@ -1,0 +1,218 @@
+#[cfg(test)]
+mod tests;
+mod view;
+
+use std::collections::BTreeSet;
+use std::error::Error;
+use std::iter;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+pub use self::view::{Filter, View, view};
+use crate::catalog::{CatalogError, Profile, ProfileId, Source, read_catalog, sources};
+use crate::installed::{Installation, InstalledBrowsers, Listing};
+use crate::launch::{LaunchRequest, StartError, Starter, launch};
+use crate::layout::{Edit, Layout};
+use crate::locate::Directories;
+use crate::settings::{AddedBrowser, Settings, SettingsEdit, UnreadableBrowser, added_sources};
+use crate::store::{EditError, Store, StoreError};
+use crate::table::{Family, browser};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Browser {
+    pub name: String,
+    pub family: Option<Family>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RefreshFailure {
+    #[error(transparent)]
+    Catalog(#[from] CatalogError),
+    #[error(transparent)]
+    AddedBrowser(#[from] UnreadableBrowser),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    #[error(transparent)]
+    Edit(#[from] EditError),
+    #[error(
+        "No profile {} of the browser data in {} is in the catalog, so it cannot be started",
+        profile.selector.display(),
+        profile.data_dir.display()
+    )]
+    NoSuchProfile { profile: ProfileId },
+    #[error(transparent)]
+    Start(#[from] StartError),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    Changed,
+    Unchanged,
+}
+
+pub struct Session<D, I, S> {
+    directories: D,
+    installed: I,
+    starter: S,
+    store: Store,
+    profiles: Vec<Profile>,
+    browsers: Vec<Browser>,
+    failures: Vec<RefreshFailure>,
+    read_whole: BTreeSet<PathBuf>,
+}
+
+impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
+    pub fn start(directories: D, installed: I, starter: S) -> Self {
+        let store = Store::open(&directories);
+        let mut session = Self {
+            directories,
+            installed,
+            starter,
+            store,
+            profiles: Vec::new(),
+            browsers: Vec::new(),
+            failures: Vec::new(),
+            read_whole: BTreeSet::new(),
+        };
+        session.refresh();
+        session
+    }
+
+    #[must_use]
+    pub fn profiles(&self) -> &[Profile] {
+        &self.profiles
+    }
+
+    #[must_use]
+    pub fn browsers(&self) -> &[Browser] {
+        &self.browsers
+    }
+
+    #[must_use]
+    pub fn failures(&self) -> &[RefreshFailure] {
+        &self.failures
+    }
+
+    #[must_use]
+    pub const fn layout(&self) -> &Layout {
+        self.store.layout()
+    }
+
+    #[must_use]
+    pub const fn settings(&self) -> &Settings {
+        self.store.settings()
+    }
+
+    #[must_use]
+    pub const fn store_failure(&self) -> Option<&Arc<StoreError>> {
+        self.store.failure()
+    }
+
+    pub fn refresh(&mut self) -> Shown {
+        let installations = self.installed.list();
+        let added = added_sources(&self.store.settings().added);
+        let browsers = browsers(&installations, &self.store.settings().added, &added.sources);
+        let mut read_from = sources(installations, &self.directories);
+        read_from.extend(added.sources);
+        let catalog = read_catalog(&read_from);
+        let failures: Vec<RefreshFailure> = catalog
+            .failures
+            .into_iter()
+            .map(RefreshFailure::from)
+            .chain(added.unreadable.into_iter().map(RefreshFailure::from))
+            .collect();
+        let shown = if catalog.profiles == self.profiles
+            && browsers == self.browsers
+            && described(&failures) == described(&self.failures)
+        {
+            Shown::Unchanged
+        } else {
+            Shown::Changed
+        };
+        self.profiles = catalog.profiles;
+        self.browsers = browsers;
+        self.failures = failures;
+        self.read_whole = catalog.read_whole;
+        self.store.reconcile(&self.catalog(), &self.read_whole);
+        shown
+    }
+
+    pub fn edit_layout(&mut self, edit: &Edit) -> Result<(), SessionError> {
+        let catalog = self.catalog();
+        self.store.edit_layout(edit, &catalog, &self.read_whole)?;
+        Ok(())
+    }
+
+    pub fn edit_settings(&mut self, edit: &SettingsEdit) -> Result<(), SessionError> {
+        let added = self.store.settings().added.clone();
+        if self.store.edit_settings(edit)?.added != added {
+            self.refresh();
+        }
+        Ok(())
+    }
+
+    pub fn launch(&self, profile: &ProfileId, request: &LaunchRequest) -> Result<(), SessionError> {
+        let listed = self
+            .profiles
+            .iter()
+            .find(|listed| listed.id == *profile)
+            .ok_or_else(|| SessionError::NoSuchProfile {
+                profile: profile.clone(),
+            })?;
+        launch(listed, request, &self.starter)?;
+        Ok(())
+    }
+
+    fn catalog(&self) -> BTreeSet<ProfileId> {
+        self.profiles
+            .iter()
+            .map(|profile| profile.id.clone())
+            .collect()
+    }
+}
+
+fn browsers(
+    installations: &[Installation],
+    added: &[AddedBrowser],
+    readable: &[Source],
+) -> Vec<Browser> {
+    let installed = installations.iter().filter_map(|installation| {
+        let family = match &installation.listing {
+            Listing::Known { id, .. } => browser(id)?.family,
+            Listing::Unlisted { family, .. } => *family,
+        };
+        Some(Browser {
+            name: installation.name.clone(),
+            family: Some(family),
+        })
+    });
+    let added = added.iter().map(|added| Browser {
+        name: added.name.clone(),
+        family: readable
+            .iter()
+            .find(|source| source.data_dir == added.data_dir)
+            .map(|source| source.family),
+    });
+    let mut browsers: Vec<Browser> = Vec::new();
+    for found in installed.chain(added) {
+        if !browsers.contains(&found) {
+            browsers.push(found);
+        }
+    }
+    browsers
+}
+
+fn described(failures: &[RefreshFailure]) -> Vec<Vec<String>> {
+    failures
+        .iter()
+        .map(|failure| {
+            iter::successors(Some(failure as &(dyn Error + 'static)), |error| {
+                (*error).source()
+            })
+            .map(ToString::to_string)
+            .collect()
+        })
+        .collect()
+}

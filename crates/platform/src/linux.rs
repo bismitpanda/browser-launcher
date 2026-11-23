@@ -360,7 +360,11 @@ mod tests {
         ];
         let catalog = BTreeSet::from(unstorable.clone());
         store
-            .edit_layout(&Edit::CreateFolder("Tidewater".to_owned()), &catalog)
+            .edit_layout(
+                &Edit::CreateFolder("Tidewater".to_owned()),
+                &catalog,
+                &BTreeSet::new(),
+            )
             .unwrap();
 
         for profile in unstorable {
@@ -373,7 +377,7 @@ mod tests {
                 },
                 Edit::Unfile(profile.clone()),
             ] {
-                let refused = store.edit_layout(&edit, &catalog);
+                let refused = store.edit_layout(&edit, &catalog, &BTreeSet::new());
 
                 assert!(
                     matches!(&refused, Err(EditError::ProfileNotUnicode { profile: named }) if *named == profile),

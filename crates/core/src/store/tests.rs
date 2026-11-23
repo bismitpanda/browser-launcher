@@ -9,7 +9,8 @@ use tempfile::TempDir;
 
 use crate::catalog::{Order, ProfileId};
 use crate::fixture::{
-    Machine, add, any_settings_edits, catalog, machine, profile, record, settings_edits,
+    KESTREL, Machine, QUILLMERE, add, any_settings_edits, catalog, launcher_at, machine, profile,
+    profile_in, read_whole, record, settings_edits,
 };
 use crate::installed::Identifier;
 use crate::layout::{Edit, Folder, FolderId, Layout, LayoutError};
@@ -26,20 +27,6 @@ const UNCLEAN_FLAG_BYTE: usize = 9;
 
 const UNCLEAN_FLAG: u8 = 2;
 
-struct LauncherAt(PathBuf);
-
-impl Directories for LauncherAt {
-    type LauncherDirError = io::Error;
-
-    fn data_dirs(&self, _: &BrowserEntry, _: Identifier) -> Vec<PathBuf> {
-        Vec::new()
-    }
-
-    fn launcher_dir(&self) -> Result<PathBuf, io::Error> {
-        Ok(self.0.clone())
-    }
-}
-
 struct NoLauncherDir;
 
 impl Directories for NoLauncherDir {
@@ -55,7 +42,7 @@ impl Directories for NoLauncherDir {
 }
 
 fn open(launcher_dir: &Path) -> Store {
-    Store::open(&LauncherAt(launcher_dir.to_path_buf()))
+    Store::open(&launcher_at(launcher_dir))
 }
 
 fn database_path(launcher_dir: &Path) -> PathBuf {
@@ -68,7 +55,9 @@ fn the_catalog() -> BTreeSet<ProfileId> {
 
 fn edited(store: &mut Store, edits: &[Edit]) -> Layout {
     for edit in edits {
-        store.edit_layout(edit, &the_catalog()).unwrap();
+        store
+            .edit_layout(edit, &the_catalog(), &BTreeSet::new())
+            .unwrap();
     }
     store.layout().clone()
 }
@@ -106,7 +95,9 @@ fn assert_every_edit_refused_with_the_failure(store: &mut Store) {
     let failure = Arc::clone(store.failure().unwrap());
     let refused_with_the_failure = |refused: &Result<_, EditError>| matches!(refused, Err(EditError::Unavailable(kept)) if Arc::ptr_eq(kept, &failure));
     for edit in every_edit() {
-        let refused = store.edit_layout(&edit, &the_catalog()).map(drop);
+        let refused = store
+            .edit_layout(&edit, &the_catalog(), &BTreeSet::new())
+            .map(drop);
         assert!(refused_with_the_failure(&refused), "{edit:?}: {refused:?}");
     }
     let machine = machine();
@@ -193,7 +184,7 @@ fn an_edit_returns_the_layout_it_made() {
     let mut store = open(launcher_dir.path());
 
     let layout = store
-        .edit_layout(&Edit::Pin(profile("p2")), &the_catalog())
+        .edit_layout(&Edit::Pin(profile("p2")), &the_catalog(), &BTreeSet::new())
         .unwrap()
         .clone();
 
@@ -312,7 +303,7 @@ fn a_refused_edit_leaves_the_layout_as_it_was() {
     let mut store = open(launcher_dir.path());
     let layout = edited(&mut store, &[Edit::Pin(profile("p1"))]);
 
-    let refused = store.edit_layout(&Edit::Pin(profile("p9")), &the_catalog());
+    let refused = store.edit_layout(&Edit::Pin(profile("p9")), &the_catalog(), &BTreeSet::new());
 
     assert!(
         matches!(
@@ -343,7 +334,11 @@ fn an_edit_drops_from_the_database_the_keys_of_profiles_gone_from_the_catalog() 
     );
 
     store
-        .edit_layout(&Edit::ChooseOrder(Order::Name), &catalog(&["p3"]))
+        .edit_layout(
+            &Edit::ChooseOrder(Order::Name),
+            &catalog(&["p3"]),
+            &read_whole(&[QUILLMERE]),
+        )
         .unwrap();
     drop(store);
 
@@ -363,7 +358,7 @@ fn reconciling_the_store_drops_keys_from_the_layout_and_writes_nothing() {
         &[Edit::Pin(profile("p2")), Edit::Pin(profile("p3"))],
     );
 
-    store.reconcile(&catalog(&["p3"]));
+    store.reconcile(&catalog(&["p3"]), &read_whole(&[QUILLMERE]));
     let reconciled = store.layout().pinned.clone();
     drop(store);
 
@@ -373,6 +368,43 @@ fn reconciling_the_store_drops_keys_from_the_layout_and_writes_nothing() {
             open(launcher_dir.path()).layout().pinned.clone()
         ),
         (vec![profile("p3")], vec![profile("p2"), profile("p3")])
+    );
+}
+
+#[test]
+fn an_edit_keeps_in_the_database_the_keys_under_a_folder_that_was_not_read_whole() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut store = open(launcher_dir.path());
+    let kestrel = profile_in(KESTREL, "Profile 2");
+    let read = BTreeSet::from([kestrel.clone(), profile("p1")]);
+    for edit in [
+        Edit::CreateFolder("Tidewater".to_owned()),
+        Edit::File {
+            profile: kestrel.clone(),
+            folder: FolderId(1),
+        },
+        Edit::Pin(kestrel.clone()),
+        Edit::Pin(profile("p1")),
+    ] {
+        store.edit_layout(&edit, &read, &BTreeSet::new()).unwrap();
+    }
+
+    store
+        .edit_layout(
+            &Edit::ChooseOrder(Order::Name),
+            &BTreeSet::new(),
+            &read_whole(&[QUILLMERE]),
+        )
+        .unwrap();
+    drop(store);
+
+    let reopened = open(launcher_dir.path());
+    assert_eq!(
+        (&reopened.layout().pinned, &reopened.layout().filed),
+        (
+            &vec![kestrel.clone()],
+            &BTreeMap::from([(kestrel, FolderId(1))])
+        )
     );
 }
 

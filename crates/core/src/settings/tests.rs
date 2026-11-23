@@ -448,8 +448,11 @@ fn an_added_browser_whose_folder_is_gone_is_reported_and_the_others_still_read()
             [UnreadableBrowser {
                 browser: BrowserId(1),
                 name,
+                data_dir,
                 reason: DataDirError::Directory(DirectoryError::Missing { path }),
-            }] if name == "heronwick" && *path == machine.root.path().join("Tidewater")
+            }] if name == "heronwick"
+                && *data_dir == machine.root.path().join("Tidewater")
+                && *path == machine.root.path().join("Tidewater")
         ),
         "{:?}",
         found.unreadable
@@ -471,8 +474,11 @@ fn an_added_browser_whose_folder_lost_its_profile_file_is_reported() {
             [UnreadableBrowser {
                 browser: BrowserId(1),
                 name,
-                reason: DataDirError::NotABrowserFolder { data_dir },
-            }] if name == "ospreyton" && *data_dir == machine.root.path().join("Kiln")
+                data_dir,
+                reason: DataDirError::NotABrowserFolder { data_dir: named },
+            }] if name == "ospreyton"
+                && *data_dir == machine.root.path().join("Kiln")
+                && *named == machine.root.path().join("Kiln")
         ),
         "{:?}",
         found.unreadable

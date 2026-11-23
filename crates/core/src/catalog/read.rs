@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -39,6 +39,7 @@ pub enum CatalogError {
 pub struct Catalog {
     pub profiles: Vec<Profile>,
     pub failures: Vec<CatalogError>,
+    pub read_whole: BTreeSet<PathBuf>,
 }
 
 struct Listed {
@@ -61,7 +62,14 @@ pub fn read_catalog(sources: &[Source]) -> Catalog {
         if !read_dirs.insert(&source.data_dir) {
             continue;
         }
-        for listed in read_source(source, &mut catalog.failures) {
+        let failures_before = catalog.failures.len();
+        let Some(read) = read_source(source, &mut catalog.failures) else {
+            continue;
+        };
+        if catalog.failures.len() == failures_before {
+            catalog.read_whole.insert(source.data_dir.clone());
+        }
+        for listed in read {
             let id = ProfileId {
                 data_dir: source.data_dir.clone(),
                 selector: listed.selector,
@@ -89,27 +97,27 @@ pub fn read_catalog(sources: &[Source]) -> Catalog {
     catalog
 }
 
-fn read_source(source: &Source, failures: &mut Vec<CatalogError>) -> Vec<Listed> {
+fn read_source(source: &Source, failures: &mut Vec<CatalogError>) -> Option<Vec<Listed>> {
     match source.family {
         Family::Chromium => read_chromium(source, failures),
         Family::Firefox => read_firefox(source, failures),
     }
 }
 
-fn read_chromium(source: &Source, failures: &mut Vec<CatalogError>) -> Vec<Listed> {
+fn read_chromium(source: &Source, failures: &mut Vec<CatalogError>) -> Option<Vec<Listed>> {
     let state = match read_user_data_dir(&source.data_dir) {
         Ok(state) => state,
-        Err(UserDataError::Directory(DirectoryError::Missing { .. })) => return Vec::new(),
+        Err(UserDataError::Directory(DirectoryError::Missing { .. })) => return None,
         Err(error) => {
             failures.push(CatalogError::Chromium {
                 browser: source.browser.clone(),
                 data_dir: source.data_dir.clone(),
                 source: error,
             });
-            return Vec::new();
+            return None;
         }
     };
-    state
+    let listed = state
         .profiles
         .into_iter()
         .map(|profile| Listed {
@@ -122,20 +130,21 @@ fn read_chromium(source: &Source, failures: &mut Vec<CatalogError>) -> Vec<Liste
             browser_order: profile.browser_order,
             is_managed: profile.is_managed,
         })
-        .collect()
+        .collect();
+    Some(listed)
 }
 
-fn read_firefox(source: &Source, failures: &mut Vec<CatalogError>) -> Vec<Listed> {
+fn read_firefox(source: &Source, failures: &mut Vec<CatalogError>) -> Option<Vec<Listed>> {
     let read = match read_browser_dir(&source.data_dir) {
         Ok(read) => read,
-        Err(BrowserDirError::Directory(DirectoryError::Missing { .. })) => return Vec::new(),
+        Err(BrowserDirError::Directory(DirectoryError::Missing { .. })) => return None,
         Err(error) => {
             failures.push(CatalogError::Firefox {
                 browser: source.browser.clone(),
                 data_dir: source.data_dir.clone(),
                 source: error,
             });
-            return Vec::new();
+            return None;
         }
     };
     failures.extend(
@@ -147,7 +156,8 @@ fn read_firefox(source: &Source, failures: &mut Vec<CatalogError>) -> Vec<Listed
                 source: error,
             }),
     );
-    read.profiles
+    let listed = read
+        .profiles
         .into_iter()
         .map(|profile| Listed {
             selector: profile.directory.into_os_string(),
@@ -163,5 +173,6 @@ fn read_firefox(source: &Source, failures: &mut Vec<CatalogError>) -> Vec<Listed
             browser_order: profile.browser_order,
             is_managed: false,
         })
-        .collect()
+        .collect();
+    Some(listed)
 }

@@ -31,11 +31,11 @@ Outside the scope: creating, renaming, reordering or deleting a browser's profil
 
 ## Layout
 
-| Path              | Crate                                             | Holds                                                                                                                                     |
-| ----------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `crates/core`     | `browser-launcher-core`                           | Profile models, both families' parsers, the browser table, the catalog, the arguments a profile is started with, the launcher's own store |
-| `crates/platform` | `browser-launcher-platform`                       | What the three operating systems do differently: one module per OS implementing `core`'s traits, beside what they share                   |
-| `crates/app`      | `browser-launcher-app`, binary `browser-launcher` | The GPUI window and the wiring between the other two                                                                                      |
+| Path              | Crate                                             | Holds                                                                                                                                                  |
+| ----------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `crates/core`     | `browser-launcher-core`                           | Profile models, both families' parsers, the browser table, the catalog, the arguments a profile is started with, the launcher's own store, the session |
+| `crates/platform` | `browser-launcher-platform`                       | What the three operating systems do differently: one module per OS implementing `core`'s traits, beside what they share                                |
+| `crates/app`      | `browser-launcher-app`, binary `browser-launcher` | The GPUI window and the wiring between the other two                                                                                                   |
 
 Where new code goes, in order:
 
@@ -99,7 +99,7 @@ Breaking one of these is a defect in what the application is.
 - A browser is started with the leading arguments of its command, then an argument list taken whole from the browser table, from its own entry or else its family's: the profile selector, the private-window flag where the launch asks for one, and one URL where a link arrived. The profile key is the only value read from a browser's files that reaches the argument list.
 - A URL reaches a browser only when it parses with the scheme `http` or `https`, and it is passed as one argument of its own.
 - A browser is started detached, with its standard streams discarded, and is never waited on.
-- A key written into the launcher's database names a profile that was in the catalog when it was written. Reconciling drops the rest.
+- A key written into the launcher's database names a profile that was in the catalog when it was written. Reconciling drops a key only when its data directory was read whole and holds no such profile.
 - A database that fails to open is never recreated or written over. The failure is shown, and every edit is refused with it.
 
 A change to a parser, the layout or the launch arguments carries a test that fails before it and passes after.

@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::PathBuf;
 
 use proptest::prelude::*;
 
 use crate::catalog::{Order, ProfileId};
-use crate::fixture::{catalog, profile};
+use crate::fixture::{KESTREL, QUILLMERE, catalog, profile, profile_in, read_whole};
 use crate::layout::{Edit, Folder, FolderId, Layout, LayoutError, reconcile};
 
 fn folder(id: u64, name: &str) -> Folder {
@@ -352,7 +353,7 @@ fn reconciling_drops_pins_outside_the_catalog_and_keeps_the_rest_in_order() {
         Edit::Pin(profile("p1")),
     ]);
 
-    let reconciled = reconcile(&layout, &catalog(&["p1", "p3"]));
+    let reconciled = reconcile(&layout, &catalog(&["p1", "p3"]), &read_whole(&[QUILLMERE]));
 
     assert_eq!(reconciled.pinned, [profile("p3"), profile("p1")]);
 }
@@ -361,7 +362,7 @@ fn reconciling_drops_pins_outside_the_catalog_and_keeps_the_rest_in_order() {
 fn reconciling_drops_filed_profiles_outside_the_catalog() {
     let layout = applied(&[create("Tidewater"), file("p1", 1), file("p2", 1)]);
 
-    let reconciled = reconcile(&layout, &catalog(&["p2"]));
+    let reconciled = reconcile(&layout, &catalog(&["p2"]), &read_whole(&[QUILLMERE]));
 
     assert_eq!(
         reconciled.filed,
@@ -377,7 +378,7 @@ fn reconciling_drops_filed_profiles_naming_no_folder() {
         ..Layout::default()
     };
 
-    let reconciled = reconcile(&layout, &catalog(&["p1", "p2"]));
+    let reconciled = reconcile(&layout, &catalog(&["p1", "p2"]), &read_whole(&[QUILLMERE]));
 
     assert_eq!(
         reconciled.filed,
@@ -393,11 +394,67 @@ fn reconciling_keeps_the_folders_and_the_ordering() {
         Edit::ChooseOrder(Order::Name),
     ]);
 
-    let reconciled = reconcile(&layout, &BTreeSet::new());
+    let reconciled = reconcile(&layout, &BTreeSet::new(), &read_whole(&[QUILLMERE]));
 
     assert_eq!(
         (reconciled.folders, reconciled.order),
         (vec![folder(1, "Tidewater"), folder(2, "Kiln")], Order::Name)
+    );
+}
+
+#[test]
+fn reconciling_keeps_the_pins_and_filed_profiles_under_a_folder_that_was_not_read_whole() {
+    let layout = Layout {
+        folders: vec![folder(1, "Tidewater")],
+        filed: BTreeMap::from([(profile_in(KESTREL, "Profile 2"), FolderId(1))]),
+        pinned: vec![profile_in(KESTREL, "Profile 5")],
+        ..Layout::default()
+    };
+
+    let reconciled = reconcile(&layout, &catalog(&["p1"]), &read_whole(&[QUILLMERE]));
+
+    assert_eq!(reconciled, layout);
+}
+
+#[test]
+fn reconciling_drops_keys_naming_no_profile_under_a_folder_read_whole_while_another_was_not() {
+    let layout = Layout {
+        folders: vec![folder(1, "Tidewater")],
+        filed: BTreeMap::from([
+            (profile("p2"), FolderId(1)),
+            (profile_in(KESTREL, "Profile 2"), FolderId(1)),
+        ]),
+        pinned: vec![profile("p1"), profile_in(KESTREL, "Profile 5")],
+        ..Layout::default()
+    };
+
+    let reconciled = reconcile(&layout, &catalog(&["p3"]), &read_whole(&[QUILLMERE]));
+
+    assert_eq!(
+        (reconciled.pinned, reconciled.filed),
+        (
+            vec![profile_in(KESTREL, "Profile 5")],
+            BTreeMap::from([(profile_in(KESTREL, "Profile 2"), FolderId(1))])
+        )
+    );
+}
+
+#[test]
+fn reconciling_drops_a_profile_under_a_folder_not_read_whole_when_it_is_filed_in_no_folder() {
+    let layout = Layout {
+        folders: vec![folder(2, "Kiln")],
+        filed: BTreeMap::from([
+            (profile_in(KESTREL, "Profile 2"), FolderId(1)),
+            (profile_in(KESTREL, "Profile 5"), FolderId(2)),
+        ]),
+        ..Layout::default()
+    };
+
+    let reconciled = reconcile(&layout, &BTreeSet::new(), &BTreeSet::new());
+
+    assert_eq!(
+        reconciled.filed,
+        BTreeMap::from([(profile_in(KESTREL, "Profile 5"), FolderId(2))])
     );
 }
 
@@ -410,6 +467,10 @@ fn any_selector() -> impl Strategy<Value = &'static str> {
 fn any_catalog() -> impl Strategy<Value = BTreeSet<ProfileId>> {
     prop::sample::subsequence(SELECTORS.as_slice(), 0..=SELECTORS.len())
         .prop_map(|selectors| catalog(&selectors))
+}
+
+fn any_catalog_in_any_folder() -> impl Strategy<Value = BTreeSet<ProfileId>> {
+    prop::collection::btree_set(any_profile_in_any_folder(), 0..8)
 }
 
 fn any_name() -> impl Strategy<Value = String> {
@@ -453,11 +514,23 @@ fn any_edit() -> impl Strategy<Value = Edit> {
     ]
 }
 
+const DATA_DIRS: [&str; 2] = [QUILLMERE, KESTREL];
+
+fn any_profile_in_any_folder() -> impl Strategy<Value = ProfileId> {
+    (prop::sample::select(DATA_DIRS.as_slice()), any_selector())
+        .prop_map(|(data_dir, selector)| profile_in(data_dir, selector))
+}
+
+fn any_read_whole() -> impl Strategy<Value = BTreeSet<PathBuf>> {
+    prop::sample::subsequence(DATA_DIRS.as_slice(), 0..=DATA_DIRS.len())
+        .prop_map(|data_dirs| read_whole(&data_dirs))
+}
+
 fn any_layout() -> impl Strategy<Value = Layout> {
     (
         prop::collection::vec((any_folder_id(), any_name()), 0..4),
-        prop::collection::btree_map(any_selector().prop_map(profile), any_folder_id(), 0..4),
-        prop::collection::vec(any_selector().prop_map(profile), 0..5),
+        prop::collection::btree_map(any_profile_in_any_folder(), any_folder_id(), 0..6),
+        prop::collection::vec(any_profile_in_any_folder(), 0..7),
         any_order(),
     )
         .prop_map(|(folders, filed, pinned, order)| Layout {
@@ -520,22 +593,82 @@ proptest! {
     #[test]
     fn reconciling_twice_gives_what_reconciling_once_gave(
         layout in any_layout(),
-        catalog in any_catalog(),
+        catalog in any_catalog_in_any_folder(),
+        read_whole in any_read_whole(),
     ) {
-        let once = reconcile(&layout, &catalog);
+        let once = reconcile(&layout, &catalog, &read_whole);
 
-        prop_assert_eq!(reconcile(&once, &catalog), once);
+        prop_assert_eq!(reconcile(&once, &catalog, &read_whole), once);
     }
 
     #[test]
-    fn after_reconciling_every_key_names_a_catalog_profile_and_every_filed_one_a_folder(
+    fn after_reconciling_every_filed_profile_names_a_folder(
         layout in any_layout(),
-        catalog in any_catalog(),
+        catalog in any_catalog_in_any_folder(),
+        read_whole in any_read_whole(),
     ) {
-        let reconciled = reconcile(&layout, &catalog);
+        let reconciled = reconcile(&layout, &catalog, &read_whole);
 
-        prop_assert!(reconciled.pinned.iter().all(|profile| catalog.contains(profile)));
-        let names_a_folder = |folder: &FolderId| reconciled.folder(*folder).is_some();
-        prop_assert!(reconciled.filed.iter().all(|(profile, folder)| catalog.contains(profile) && names_a_folder(folder)));
+        prop_assert!(reconciled.filed.values().all(|folder| reconciled.folder(*folder).is_some()));
+    }
+
+    #[test]
+    fn a_pin_under_a_folder_not_read_whole_always_survives_reconciling(
+        layout in any_layout(),
+        catalog in any_catalog_in_any_folder(),
+        read_whole in any_read_whole(),
+    ) {
+        let reconciled = reconcile(&layout, &catalog, &read_whole);
+
+        for pinned in layout.pinned.iter().filter(|pinned| !read_whole.contains(&pinned.data_dir)) {
+            prop_assert!(reconciled.is_pinned(pinned), "{:?}", pinned);
+        }
+    }
+
+    #[test]
+    fn a_pin_under_a_folder_read_whole_survives_reconciling_exactly_when_the_catalog_holds_it(
+        layout in any_layout(),
+        catalog in any_catalog_in_any_folder(),
+        read_whole in any_read_whole(),
+    ) {
+        let reconciled = reconcile(&layout, &catalog, &read_whole);
+
+        for pinned in layout.pinned.iter().filter(|pinned| read_whole.contains(&pinned.data_dir)) {
+            prop_assert_eq!(reconciled.is_pinned(pinned), catalog.contains(pinned), "{:?}", pinned);
+        }
+    }
+
+    #[test]
+    fn a_profile_filed_in_a_folder_under_a_data_folder_not_read_whole_always_survives_reconciling(
+        layout in any_layout(),
+        catalog in any_catalog_in_any_folder(),
+        read_whole in any_read_whole(),
+    ) {
+        let reconciled = reconcile(&layout, &catalog, &read_whole);
+
+        for (filed, folder) in layout
+            .filed
+            .iter()
+            .filter(|(filed, folder)| !read_whole.contains(&filed.data_dir) && layout.folder(**folder).is_some())
+        {
+            prop_assert_eq!(reconciled.filed.get(filed), Some(folder));
+        }
+    }
+
+    #[test]
+    fn a_profile_filed_in_a_folder_under_a_data_folder_read_whole_survives_exactly_when_the_catalog_holds_it(
+        layout in any_layout(),
+        catalog in any_catalog_in_any_folder(),
+        read_whole in any_read_whole(),
+    ) {
+        let reconciled = reconcile(&layout, &catalog, &read_whole);
+
+        for (filed, folder) in layout
+            .filed
+            .iter()
+            .filter(|(filed, folder)| read_whole.contains(&filed.data_dir) && layout.folder(**folder).is_some())
+        {
+            prop_assert_eq!(reconciled.filed.contains_key(filed), catalog.contains(filed), "{:?} in {:?}", filed, folder);
+        }
     }
 }
