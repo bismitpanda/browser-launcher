@@ -1,3 +1,4 @@
+pub mod catalog;
 pub mod chromium;
 mod directory;
 pub mod firefox;

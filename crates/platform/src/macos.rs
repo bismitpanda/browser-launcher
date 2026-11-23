@@ -3,6 +3,7 @@ mod browsers;
 use std::env;
 use std::path::{Path, PathBuf};
 
+use browser_launcher_core::installed::Identifier;
 use browser_launcher_core::locate::{Directories, LAUNCHER_DIR, existing_dirs};
 use browser_launcher_core::table::{BrowserEntry, MacosBase};
 
@@ -44,7 +45,7 @@ impl MacosDirectories {
 impl Directories for MacosDirectories {
     type LauncherDirError = LauncherDirError;
 
-    fn data_dirs(&self, entry: &BrowserEntry) -> Vec<PathBuf> {
+    fn data_dirs(&self, entry: &BrowserEntry, _through: Identifier) -> Vec<PathBuf> {
         existing_dirs(entry.macos.data_dirs, |base| self.base(base))
     }
 
@@ -59,6 +60,7 @@ impl Directories for MacosDirectories {
 mod tests {
     use std::path::PathBuf;
 
+    use browser_launcher_core::installed::Identifier;
     use browser_launcher_core::locate::Directories;
     use browser_launcher_core::table::{BrowserEntry, Location, Macos, MacosBase};
 
@@ -76,6 +78,8 @@ mod tests {
         }
     }
 
+    const THROUGH_BUNDLE_ID: Identifier = Identifier::BundleId("org.quillmere.Quillmere");
+
     fn with_home(home: Option<PathBuf>) -> MacosDirectories {
         MacosDirectories { home }
     }
@@ -85,10 +89,13 @@ mod tests {
         let home = folders(&[".quillmere/nest"]);
         let directories = with_home(Some(home.path().to_path_buf()));
 
-        let found = directories.data_dirs(&entry(&[Location {
-            base: MacosBase::Home,
-            relative: &[".quillmere", "nest"],
-        }]));
+        let found = directories.data_dirs(
+            &entry(&[Location {
+                base: MacosBase::Home,
+                relative: &[".quillmere", "nest"],
+            }]),
+            THROUGH_BUNDLE_ID,
+        );
 
         assert_eq!(found, vec![home.path().join(".quillmere/nest")]);
     }
@@ -98,10 +105,13 @@ mod tests {
         let home = folders(&["Library/Application Support/Quillmere", "Quillmere"]);
         let directories = with_home(Some(home.path().to_path_buf()));
 
-        let found = directories.data_dirs(&entry(&[Location {
-            base: MacosBase::ApplicationSupport,
-            relative: &["Quillmere"],
-        }]));
+        let found = directories.data_dirs(
+            &entry(&[Location {
+                base: MacosBase::ApplicationSupport,
+                relative: &["Quillmere"],
+            }]),
+            THROUGH_BUNDLE_ID,
+        );
 
         assert_eq!(
             found,

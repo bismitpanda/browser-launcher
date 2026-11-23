@@ -2,6 +2,7 @@ mod browsers;
 
 use std::path::PathBuf;
 
+use browser_launcher_core::installed::Identifier;
 use browser_launcher_core::locate::{Directories, LAUNCHER_DIR, existing_dirs};
 use browser_launcher_core::table::{BrowserEntry, WindowsBase};
 use known_folders::{KnownFolder, get_known_folder_path};
@@ -45,7 +46,7 @@ impl WindowsDirectories {
 impl Directories for WindowsDirectories {
     type LauncherDirError = LauncherDirError;
 
-    fn data_dirs(&self, entry: &BrowserEntry) -> Vec<PathBuf> {
+    fn data_dirs(&self, entry: &BrowserEntry, _through: Identifier) -> Vec<PathBuf> {
         existing_dirs(entry.windows.data_dirs, |base| self.base(base))
     }
 
@@ -61,12 +62,15 @@ impl Directories for WindowsDirectories {
 mod tests {
     use std::path::Path;
 
+    use browser_launcher_core::installed::Identifier;
     use browser_launcher_core::locate::Directories;
     use browser_launcher_core::table::{BrowserEntry, Location, Windows, WindowsBase};
     use tempfile::TempDir;
 
     use super::{LauncherDirError, WindowsDirectories};
     use crate::fixture::{self, folders};
+
+    const THROUGH_NAME: Identifier = Identifier::ExecutableName("quillmere.exe");
 
     const LOCAL: &str = "Local";
     const ROAMING: &str = "Roaming";
@@ -126,7 +130,7 @@ mod tests {
     fn a_local_app_data_location_resolves_under_the_local_app_data_folder() {
         let root = every_folder_holding_quillmere();
 
-        let found = reporting_every_folder(root.path()).data_dirs(&entry(IN_LOCAL));
+        let found = reporting_every_folder(root.path()).data_dirs(&entry(IN_LOCAL), THROUGH_NAME);
 
         assert_eq!(found, vec![root.path().join("Local").join("Quillmere")]);
     }
@@ -135,7 +139,7 @@ mod tests {
     fn a_roaming_app_data_location_resolves_under_the_roaming_app_data_folder() {
         let root = every_folder_holding_quillmere();
 
-        let found = reporting_every_folder(root.path()).data_dirs(&entry(IN_ROAMING));
+        let found = reporting_every_folder(root.path()).data_dirs(&entry(IN_ROAMING), THROUGH_NAME);
 
         assert_eq!(found, vec![root.path().join("Roaming").join("Quillmere")]);
     }
@@ -144,7 +148,8 @@ mod tests {
     fn a_program_files_location_resolves_under_the_program_files_folder() {
         let root = every_folder_holding_quillmere();
 
-        let found = reporting_every_folder(root.path()).data_dirs(&entry(IN_PROGRAM_FILES));
+        let found =
+            reporting_every_folder(root.path()).data_dirs(&entry(IN_PROGRAM_FILES), THROUGH_NAME);
 
         assert_eq!(
             found,
@@ -156,7 +161,8 @@ mod tests {
     fn a_program_files_x86_location_resolves_under_the_program_files_x86_folder() {
         let root = every_folder_holding_quillmere();
 
-        let found = reporting_every_folder(root.path()).data_dirs(&entry(IN_PROGRAM_FILES_X86));
+        let found = reporting_every_folder(root.path())
+            .data_dirs(&entry(IN_PROGRAM_FILES_X86), THROUGH_NAME);
 
         assert_eq!(
             found,
@@ -172,16 +178,19 @@ mod tests {
             ..reporting_every_folder(root.path())
         };
 
-        let found = directories.data_dirs(&entry(&[
-            Location {
-                base: WindowsBase::RoamingAppData,
-                relative: &["Quillmere"],
-            },
-            Location {
-                base: WindowsBase::LocalAppData,
-                relative: &["Quillmere"],
-            },
-        ]));
+        let found = directories.data_dirs(
+            &entry(&[
+                Location {
+                    base: WindowsBase::RoamingAppData,
+                    relative: &["Quillmere"],
+                },
+                Location {
+                    base: WindowsBase::LocalAppData,
+                    relative: &["Quillmere"],
+                },
+            ]),
+            THROUGH_NAME,
+        );
 
         assert_eq!(found, vec![root.path().join("Local").join("Quillmere")]);
     }

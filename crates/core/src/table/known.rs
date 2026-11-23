@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::table::entry::{
-    BrowserEntry, Family, LaunchArguments, Linux, LinuxBase, Location, Macos, MacosBase,
-    ProfileSelector, Windows, WindowsBase,
+    BrowserEntry, Family, LaunchArguments, Linux, LinuxBase, Location, Macos, MacosBase, Native,
+    Package, ProfileSelector, Sandbox, Windows, WindowsBase,
 };
 
 const CHROMIUM_PROFILE: ProfileSelector = ProfileSelector::Joined {
@@ -21,6 +21,22 @@ const FIREFOX_LAUNCH: LaunchArguments = LaunchArguments {
 
 const fn linux(base: LinuxBase, relative: &'static [&'static str]) -> Location<LinuxBase> {
     Location { base, relative }
+}
+
+const fn flatpak(desktop_id: &'static str, relative: &'static [&'static str]) -> Package {
+    Package {
+        sandbox: Sandbox::Flatpak,
+        desktop_id,
+        data_dir: Some(linux(LinuxBase::Home, relative)),
+    }
+}
+
+const fn snap(desktop_id: &'static str, relative: &'static [&'static str]) -> Package {
+    Package {
+        sandbox: Sandbox::Snap,
+        desktop_id,
+        data_dir: Some(linux(LinuxBase::Home, relative)),
+    }
 }
 
 const fn macos(base: MacosBase, relative: &'static [&'static str]) -> Location<MacosBase> {
@@ -42,9 +58,21 @@ static BROWSERS: [BrowserEntry; 9] = [
         family: Family::Chromium,
         launch: CHROMIUM_LAUNCH,
         linux: Linux {
-            data_dirs: &[linux(LinuxBase::XdgConfigHome, &["google-chrome"])],
-            executables: &["google-chrome", "google-chrome-stable"],
-            desktop_ids: &["google-chrome.desktop", "com.google.Chrome.desktop"],
+            native: Native {
+                data_dirs: &[linux(LinuxBase::XdgConfigHome, &["google-chrome"])],
+                executables: &["google-chrome", "google-chrome-stable"],
+                desktop_ids: &["google-chrome.desktop"],
+            },
+            packages: &[flatpak(
+                "com.google.Chrome.desktop",
+                &[
+                    ".var",
+                    "app",
+                    "com.google.Chrome",
+                    "config",
+                    "google-chrome",
+                ],
+            )],
         },
         macos: Macos {
             data_dirs: &[macos(MacosBase::ApplicationSupport, &["Google", "Chrome"])],
@@ -82,15 +110,20 @@ static BROWSERS: [BrowserEntry; 9] = [
         family: Family::Chromium,
         launch: CHROMIUM_LAUNCH,
         linux: Linux {
-            data_dirs: &[
-                linux(LinuxBase::XdgConfigHome, &["chromium"]),
-                linux(LinuxBase::Home, &["snap", "chromium", "common", "chromium"]),
-            ],
-            executables: &["chromium", "chromium-browser"],
-            desktop_ids: &[
-                "chromium.desktop",
-                "chromium-browser.desktop",
-                "org.chromium.Chromium.desktop",
+            native: Native {
+                data_dirs: &[linux(LinuxBase::XdgConfigHome, &["chromium"])],
+                executables: &["chromium", "chromium-browser"],
+                desktop_ids: &["chromium.desktop", "chromium-browser.desktop"],
+            },
+            packages: &[
+                flatpak(
+                    "org.chromium.Chromium.desktop",
+                    &[".var", "app", "org.chromium.Chromium", "config", "chromium"],
+                ),
+                snap(
+                    "chromium_chromium.desktop",
+                    &["snap", "chromium", "common", "chromium"],
+                ),
             ],
         },
         macos: Macos {
@@ -113,12 +146,25 @@ static BROWSERS: [BrowserEntry; 9] = [
         family: Family::Chromium,
         launch: CHROMIUM_LAUNCH,
         linux: Linux {
-            data_dirs: &[linux(
-                LinuxBase::XdgConfigHome,
-                &["BraveSoftware", "Brave-Browser"],
+            native: Native {
+                data_dirs: &[linux(
+                    LinuxBase::XdgConfigHome,
+                    &["BraveSoftware", "Brave-Browser"],
+                )],
+                executables: &["brave-browser"],
+                desktop_ids: &["brave-browser.desktop"],
+            },
+            packages: &[flatpak(
+                "com.brave.Browser.desktop",
+                &[
+                    ".var",
+                    "app",
+                    "com.brave.Browser",
+                    "config",
+                    "BraveSoftware",
+                    "Brave-Browser",
+                ],
             )],
-            executables: &["brave-browser"],
-            desktop_ids: &["brave-browser.desktop", "com.brave.Browser.desktop"],
         },
         macos: Macos {
             data_dirs: &[macos(
@@ -146,9 +192,21 @@ static BROWSERS: [BrowserEntry; 9] = [
             ..CHROMIUM_LAUNCH
         },
         linux: Linux {
-            data_dirs: &[linux(LinuxBase::XdgConfigHome, &["microsoft-edge"])],
-            executables: &["microsoft-edge"],
-            desktop_ids: &["microsoft-edge.desktop", "com.microsoft.Edge.desktop"],
+            native: Native {
+                data_dirs: &[linux(LinuxBase::XdgConfigHome, &["microsoft-edge"])],
+                executables: &["microsoft-edge"],
+                desktop_ids: &["microsoft-edge.desktop"],
+            },
+            packages: &[flatpak(
+                "com.microsoft.Edge.desktop",
+                &[
+                    ".var",
+                    "app",
+                    "com.microsoft.Edge",
+                    "config",
+                    "microsoft-edge",
+                ],
+            )],
         },
         macos: Macos {
             data_dirs: &[macos(MacosBase::ApplicationSupport, &["Microsoft Edge"])],
@@ -170,9 +228,15 @@ static BROWSERS: [BrowserEntry; 9] = [
         family: Family::Chromium,
         launch: CHROMIUM_LAUNCH,
         linux: Linux {
-            data_dirs: &[linux(LinuxBase::XdgConfigHome, &["vivaldi"])],
-            executables: &["vivaldi-stable"],
-            desktop_ids: &["vivaldi-stable.desktop", "com.vivaldi.Vivaldi.desktop"],
+            native: Native {
+                data_dirs: &[linux(LinuxBase::XdgConfigHome, &["vivaldi"])],
+                executables: &["vivaldi-stable"],
+                desktop_ids: &["vivaldi-stable.desktop"],
+            },
+            packages: &[flatpak(
+                "com.vivaldi.Vivaldi.desktop",
+                &[".var", "app", "com.vivaldi.Vivaldi", "config", "vivaldi"],
+            )],
         },
         macos: Macos {
             data_dirs: &[macos(MacosBase::ApplicationSupport, &["Vivaldi"])],
@@ -194,23 +258,20 @@ static BROWSERS: [BrowserEntry; 9] = [
         family: Family::Firefox,
         launch: FIREFOX_LAUNCH,
         linux: Linux {
-            data_dirs: &[
-                linux(LinuxBase::Home, &[".mozilla", "firefox"]),
-                linux(
-                    LinuxBase::Home,
-                    &["snap", "firefox", "common", ".mozilla", "firefox"],
-                ),
-                linux(
-                    LinuxBase::Home,
+            native: Native {
+                data_dirs: &[linux(LinuxBase::Home, &[".mozilla", "firefox"])],
+                executables: &["firefox", "firefox-esr"],
+                desktop_ids: &["firefox.desktop", "firefox-esr.desktop"],
+            },
+            packages: &[
+                flatpak(
+                    "org.mozilla.firefox.desktop",
                     &[".var", "app", "org.mozilla.firefox", ".mozilla", "firefox"],
                 ),
-            ],
-            executables: &["firefox", "firefox-esr"],
-            desktop_ids: &[
-                "firefox.desktop",
-                "firefox-esr.desktop",
-                "org.mozilla.firefox.desktop",
-                "firefox_firefox.desktop",
+                snap(
+                    "firefox_firefox.desktop",
+                    &["snap", "firefox", "common", ".mozilla", "firefox"],
+                ),
             ],
         },
         macos: Macos {
@@ -233,9 +294,15 @@ static BROWSERS: [BrowserEntry; 9] = [
         family: Family::Firefox,
         launch: FIREFOX_LAUNCH,
         linux: Linux {
-            data_dirs: &[linux(LinuxBase::Home, &[".zen"])],
-            executables: &["zen"],
-            desktop_ids: &["zen.desktop", "app.zen_browser.zen.desktop"],
+            native: Native {
+                data_dirs: &[linux(LinuxBase::Home, &[".zen"])],
+                executables: &["zen"],
+                desktop_ids: &["zen.desktop"],
+            },
+            packages: &[flatpak(
+                "app.zen_browser.zen.desktop",
+                &[".var", "app", "app.zen_browser.zen", ".zen"],
+            )],
         },
         macos: Macos {
             data_dirs: &[macos(MacosBase::ApplicationSupport, &["Zen"])],
@@ -257,12 +324,18 @@ static BROWSERS: [BrowserEntry; 9] = [
         family: Family::Firefox,
         launch: FIREFOX_LAUNCH,
         linux: Linux {
-            data_dirs: &[
-                linux(LinuxBase::XdgConfigHome, &["librewolf", "librewolf"]),
-                linux(LinuxBase::Home, &[".librewolf"]),
-            ],
-            executables: &["librewolf"],
-            desktop_ids: &["librewolf.desktop", "io.gitlab.librewolf-community.desktop"],
+            native: Native {
+                data_dirs: &[
+                    linux(LinuxBase::XdgConfigHome, &["librewolf", "librewolf"]),
+                    linux(LinuxBase::Home, &[".librewolf"]),
+                ],
+                executables: &["librewolf"],
+                desktop_ids: &["librewolf.desktop"],
+            },
+            packages: &[flatpak(
+                "io.gitlab.librewolf-community.desktop",
+                &[".var", "app", "io.gitlab.librewolf-community", ".librewolf"],
+            )],
         },
         macos: Macos {
             data_dirs: &[macos(MacosBase::ApplicationSupport, &["LibreWolf"])],
@@ -287,9 +360,15 @@ static BROWSERS: [BrowserEntry; 9] = [
         family: Family::Firefox,
         launch: FIREFOX_LAUNCH,
         linux: Linux {
-            data_dirs: &[],
-            executables: &["floorp"],
-            desktop_ids: &["floorp.desktop", "one.ablaze.floorp.desktop"],
+            native: Native {
+                data_dirs: &[],
+                executables: &["floorp"],
+                desktop_ids: &["floorp.desktop"],
+            },
+            packages: &[flatpak(
+                "one.ablaze.floorp.desktop",
+                &[".var", "app", "one.ablaze.floorp", ".floorp"],
+            )],
         },
         macos: Macos {
             data_dirs: &[macos(MacosBase::ApplicationSupport, &["Floorp"])],
@@ -316,13 +395,17 @@ pub fn browser(id: &str) -> Option<&'static BrowserEntry> {
 
 #[must_use]
 pub fn browser_for_desktop_id(desktop_id: &str) -> Option<(&'static BrowserEntry, &'static str)> {
-    held_by(|entry| entry.linux.desktop_ids, |held| *held == desktop_id).next()
+    held_by(
+        |entry| entry.linux.desktop_ids(),
+        |held| *held == desktop_id,
+    )
+    .next()
 }
 
 #[must_use]
 pub fn browser_for_bundle_id(bundle_id: &str) -> Option<(&'static BrowserEntry, &'static str)> {
     held_by(
-        |entry| entry.macos.bundle_ids,
+        |entry| entry.macos.bundle_ids.iter().copied(),
         |held| held.eq_ignore_ascii_case(bundle_id),
     )
     .next()
@@ -333,7 +416,7 @@ pub fn browser_for_windows_executable_name(
     file_name: &str,
 ) -> Option<(&'static BrowserEntry, &'static str)> {
     let mut claiming = held_by(
-        |entry| entry.windows.executable_name.as_slice(),
+        |entry| entry.windows.executable_name,
         |held| held.eq_ignore_ascii_case(file_name),
     );
     let claim = claiming.next()?;
@@ -346,24 +429,27 @@ pub fn browser_at<Base: Copy + 'static>(
     base_path: impl Fn(Base) -> Option<PathBuf>,
     same_path: impl Fn(&Path, &Path) -> bool,
 ) -> Option<(&'static BrowserEntry, Location<Base>)> {
-    held_by(locations, |location| {
-        location
-            .path(&base_path)
-            .is_some_and(|path| same_path(&path, executable))
-    })
+    held_by(
+        |entry| locations(entry).iter().copied(),
+        |location| {
+            location
+                .path(&base_path)
+                .is_some_and(|path| same_path(&path, executable))
+        },
+    )
     .next()
 }
 
-fn held_by<Identifier: Copy + 'static>(
-    held: impl Fn(&'static BrowserEntry) -> &'static [Identifier],
+fn held_by<Identifier: Copy + 'static, Held: IntoIterator<Item = Identifier>>(
+    held: impl Fn(&'static BrowserEntry) -> Held,
     matches: impl Fn(&Identifier) -> bool,
 ) -> impl Iterator<Item = (&'static BrowserEntry, Identifier)> {
     BROWSERS
         .iter()
         .flat_map(move |entry| {
             held(entry)
-                .iter()
-                .map(move |identifier| (entry, *identifier))
+                .into_iter()
+                .map(move |identifier| (entry, identifier))
         })
         .filter(move |(_, identifier)| matches(identifier))
 }

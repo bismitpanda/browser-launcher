@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use browser_launcher_core::table::{
-    BrowserEntry, Family, LaunchArguments, Linux, Macos, ProfileSelector, Windows,
+    BrowserEntry, Family, LaunchArguments, Linux, Macos, Native, ProfileSelector, Windows,
 };
 use tempfile::TempDir;
 
@@ -16,9 +16,12 @@ pub const fn entry() -> BrowserEntry {
             private_window: "--hush",
         },
         linux: Linux {
-            data_dirs: &[],
-            executables: &["quillmere"],
-            desktop_ids: &["quillmere.desktop"],
+            native: Native {
+                data_dirs: &[],
+                executables: &["quillmere"],
+                desktop_ids: &["quillmere.desktop"],
+            },
+            packages: &[],
         },
         macos: Macos {
             data_dirs: &[],

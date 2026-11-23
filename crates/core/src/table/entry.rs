@@ -43,9 +43,38 @@ impl<Base: Copy> Location<Base> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Linux {
+    pub native: Native,
+    pub packages: &'static [Package],
+}
+
+impl Linux {
+    pub fn desktop_ids(&self) -> impl Iterator<Item = &'static str> + use<> {
+        self.native
+            .desktop_ids
+            .iter()
+            .copied()
+            .chain(self.packages.iter().map(|package| package.desktop_id))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Native {
     pub data_dirs: &'static [Location<LinuxBase>],
     pub executables: &'static [&'static str],
     pub desktop_ids: &'static [&'static str],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Sandbox {
+    Flatpak,
+    Snap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Package {
+    pub sandbox: Sandbox,
+    pub desktop_id: &'static str,
+    pub data_dir: Option<Location<LinuxBase>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

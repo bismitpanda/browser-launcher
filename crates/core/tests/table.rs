@@ -3,9 +3,9 @@ use std::hash::Hash;
 use std::path::{Path, PathBuf};
 
 use browser_launcher_core::table::{
-    BrowserEntry, Family, LinuxBase, Location, MacosBase, ProfileSelector, WindowsBase, browser,
-    browser_at, browser_for_bundle_id, browser_for_desktop_id, browser_for_windows_executable_name,
-    browsers,
+    BrowserEntry, Family, LinuxBase, Location, MacosBase, Package, ProfileSelector, Sandbox,
+    WindowsBase, browser, browser_at, browser_for_bundle_id, browser_for_desktop_id,
+    browser_for_windows_executable_name, browsers,
 };
 use proptest::prelude::*;
 
@@ -19,11 +19,36 @@ fn in_family(family: Family) -> impl Iterator<Item = &'static BrowserEntry> {
         .filter(move |entry| entry.family == family)
 }
 
+fn linux_data_dirs(
+    entry: &'static BrowserEntry,
+) -> impl Iterator<Item = &'static Location<LinuxBase>> {
+    entry.linux.native.data_dirs.iter().chain(
+        entry
+            .linux
+            .packages
+            .iter()
+            .filter_map(|package| package.data_dir.as_ref()),
+    )
+}
+
+fn packages_with_a_folder(
+    sandbox: Sandbox,
+) -> impl Iterator<Item = (&'static BrowserEntry, &'static Package, Location<LinuxBase>)> {
+    browsers().iter().flat_map(move |entry| {
+        entry
+            .linux
+            .packages
+            .iter()
+            .filter(move |package| package.sandbox == sandbox)
+            .filter_map(move |package| Some((entry, package, package.data_dir?)))
+    })
+}
+
 fn every_relative_path() -> Vec<(&'static str, &'static [&'static str])> {
     browsers()
         .iter()
         .flat_map(|entry| {
-            let linux = entry.linux.data_dirs.iter().map(|dir| dir.relative);
+            let linux = linux_data_dirs(entry).map(|dir| dir.relative);
             let macos = entry
                 .macos
                 .data_dirs
@@ -149,7 +174,7 @@ fn every_relative_path_is_a_non_empty_list_of_plain_components() {
 
 #[test]
 fn no_two_entries_share_a_linux_data_directory() {
-    let dirs = browsers().iter().flat_map(|entry| entry.linux.data_dirs);
+    let dirs = browsers().iter().flat_map(linux_data_dirs);
 
     assert_eq!(claimed_twice(dirs), Vec::<&Location<LinuxBase>>::new());
 }
@@ -192,10 +217,10 @@ fn an_id_the_table_does_not_hold_finds_no_entry() {
 #[test]
 fn every_entry_is_found_by_each_of_its_desktop_ids() {
     for entry in browsers() {
-        for desktop_id in entry.linux.desktop_ids {
+        for desktop_id in entry.linux.desktop_ids() {
             assert_eq!(
                 browser_for_desktop_id(desktop_id),
-                Some((entry, *desktop_id)),
+                Some((entry, desktop_id)),
                 "{desktop_id}"
             );
         }
@@ -218,7 +243,7 @@ fn every_entry_is_found_by_each_of_its_bundle_ids() {
 #[test]
 fn every_desktop_id_names_a_desktop_entry_file() {
     for entry in browsers() {
-        for desktop_id in entry.linux.desktop_ids {
+        for desktop_id in entry.linux.desktop_ids() {
             assert!(
                 desktop_id.len() > ".desktop".len() && desktop_id.ends_with(".desktop"),
                 "{desktop_id}"
@@ -230,7 +255,7 @@ fn every_desktop_id_names_a_desktop_entry_file() {
 #[test]
 fn a_desktop_id_in_capitals_finds_no_entry() {
     for entry in browsers() {
-        for desktop_id in entry.linux.desktop_ids {
+        for desktop_id in entry.linux.desktop_ids() {
             assert_eq!(
                 browser_for_desktop_id(&desktop_id.to_ascii_uppercase()),
                 None
@@ -251,14 +276,18 @@ fn a_bundle_id_the_table_does_not_hold_finds_no_entry() {
 
 #[test]
 fn no_desktop_id_is_claimed_by_two_entries() {
-    let desktop_ids = browsers().iter().flat_map(|entry| entry.linux.desktop_ids);
+    let desktop_ids = browsers()
+        .iter()
+        .flat_map(|entry| entry.linux.desktop_ids());
 
-    assert_eq!(claimed_twice(desktop_ids), Vec::<&&str>::new());
+    assert_eq!(claimed_twice(desktop_ids), Vec::<&str>::new());
 }
 
 #[test]
 fn no_linux_executable_name_is_claimed_by_two_entries() {
-    let executables = browsers().iter().flat_map(|entry| entry.linux.executables);
+    let executables = browsers()
+        .iter()
+        .flat_map(|entry| entry.linux.native.executables);
 
     assert_eq!(claimed_twice(executables), Vec::<&&str>::new());
 }
@@ -484,5 +513,190 @@ fn every_windows_executable_location_finds_its_entry() {
 
             assert_eq!(found, Some((entry, *location)), "{}", executable.display());
         }
+    }
+}
+
+type HeldPackage = (
+    Sandbox,
+    &'static str,
+    Option<(LinuxBase, &'static [&'static str])>,
+);
+
+#[test]
+fn the_linux_packages_hold_these_desktop_ids_and_read_these_folders_under_home() {
+    let held: Vec<HeldPackage> = browsers()
+        .iter()
+        .flat_map(|entry| entry.linux.packages)
+        .map(|package| {
+            (
+                package.sandbox,
+                package.desktop_id,
+                package
+                    .data_dir
+                    .map(|location| (location.base, location.relative)),
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        held,
+        vec![
+            (
+                Sandbox::Flatpak,
+                "com.google.Chrome.desktop",
+                Some((
+                    LinuxBase::Home,
+                    &[
+                        ".var",
+                        "app",
+                        "com.google.Chrome",
+                        "config",
+                        "google-chrome"
+                    ][..]
+                ))
+            ),
+            (
+                Sandbox::Flatpak,
+                "org.chromium.Chromium.desktop",
+                Some((
+                    LinuxBase::Home,
+                    &[".var", "app", "org.chromium.Chromium", "config", "chromium"][..]
+                ))
+            ),
+            (
+                Sandbox::Snap,
+                "chromium_chromium.desktop",
+                Some((
+                    LinuxBase::Home,
+                    &["snap", "chromium", "common", "chromium"][..]
+                ))
+            ),
+            (
+                Sandbox::Flatpak,
+                "com.brave.Browser.desktop",
+                Some((
+                    LinuxBase::Home,
+                    &[
+                        ".var",
+                        "app",
+                        "com.brave.Browser",
+                        "config",
+                        "BraveSoftware",
+                        "Brave-Browser"
+                    ][..]
+                ))
+            ),
+            (
+                Sandbox::Flatpak,
+                "com.microsoft.Edge.desktop",
+                Some((
+                    LinuxBase::Home,
+                    &[
+                        ".var",
+                        "app",
+                        "com.microsoft.Edge",
+                        "config",
+                        "microsoft-edge"
+                    ][..]
+                ))
+            ),
+            (
+                Sandbox::Flatpak,
+                "com.vivaldi.Vivaldi.desktop",
+                Some((
+                    LinuxBase::Home,
+                    &[".var", "app", "com.vivaldi.Vivaldi", "config", "vivaldi"][..]
+                ))
+            ),
+            (
+                Sandbox::Flatpak,
+                "org.mozilla.firefox.desktop",
+                Some((
+                    LinuxBase::Home,
+                    &[".var", "app", "org.mozilla.firefox", ".mozilla", "firefox"][..]
+                ))
+            ),
+            (
+                Sandbox::Snap,
+                "firefox_firefox.desktop",
+                Some((
+                    LinuxBase::Home,
+                    &["snap", "firefox", "common", ".mozilla", "firefox"][..]
+                ))
+            ),
+            (
+                Sandbox::Flatpak,
+                "app.zen_browser.zen.desktop",
+                Some((
+                    LinuxBase::Home,
+                    &[".var", "app", "app.zen_browser.zen", ".zen"][..]
+                ))
+            ),
+            (
+                Sandbox::Flatpak,
+                "io.gitlab.librewolf-community.desktop",
+                Some((
+                    LinuxBase::Home,
+                    &[".var", "app", "io.gitlab.librewolf-community", ".librewolf"][..]
+                ))
+            ),
+            (
+                Sandbox::Flatpak,
+                "one.ablaze.floorp.desktop",
+                Some((
+                    LinuxBase::Home,
+                    &[".var", "app", "one.ablaze.floorp", ".floorp"][..]
+                ))
+            ),
+        ]
+    );
+}
+
+#[test]
+fn every_flatpak_folder_is_under_the_apps_own_folder_named_by_its_desktop_id() {
+    for (entry, package, location) in packages_with_a_folder(Sandbox::Flatpak) {
+        let app_id = package.desktop_id.strip_suffix(".desktop").unwrap();
+
+        assert_eq!(location.base, LinuxBase::Home, "{}", entry.id);
+        assert_eq!(
+            location.relative[..3],
+            [".var", "app", app_id],
+            "{}",
+            entry.id
+        );
+    }
+}
+
+#[test]
+fn every_snap_folder_is_under_the_common_folder_of_the_snap_its_desktop_id_names() {
+    for (entry, package, location) in packages_with_a_folder(Sandbox::Snap) {
+        let (snap, _) = package.desktop_id.split_once('_').unwrap();
+
+        assert_eq!(location.base, LinuxBase::Home, "{}", entry.id);
+        assert_eq!(
+            location.relative[..3],
+            ["snap", snap, "common"],
+            "{}",
+            entry.id
+        );
+    }
+}
+
+#[test]
+fn every_chromium_family_flatpak_folder_is_the_native_config_folder_inside_the_apps_config() {
+    for (entry, _, flatpak) in packages_with_a_folder(Sandbox::Flatpak) {
+        if entry.family != Family::Chromium {
+            continue;
+        }
+        let native = entry
+            .linux
+            .native
+            .data_dirs
+            .iter()
+            .find(|location| location.base == LinuxBase::XdgConfigHome)
+            .unwrap();
+
+        assert_eq!(flatpak.relative[3], "config", "{}", entry.id);
+        assert_eq!(flatpak.relative[4..], *native.relative, "{}", entry.id);
     }
 }

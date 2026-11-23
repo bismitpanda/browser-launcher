@@ -89,6 +89,7 @@ impl LinuxBrowsers {
     fn on_path(&self, entry: &'static BrowserEntry) -> Option<Registration> {
         let (name, program) = entry
             .linux
+            .native
             .executables
             .iter()
             .find_map(|name| Some((*name, self.resolve(name)?)))?;
@@ -150,7 +151,11 @@ impl InstalledBrowsers for LinuxBrowsers {
 
 fn registers(registration: &Registration, entry: &BrowserEntry) -> bool {
     registration.command.program_is_an_absolute_file()
-        && matches!(registration.matched, Match::Entry { entry: found, .. } if found.id == entry.id)
+        && matches!(
+            registration.matched,
+            Match::Entry { entry: found, through: Identifier::DesktopId(desktop_id) }
+                if found.id == entry.id && entry.linux.native.desktop_ids.contains(&desktop_id)
+        )
 }
 
 fn applications_dirs(data_home: Option<&Path>, xdg_data_dirs: Option<&OsStr>) -> Vec<PathBuf> {
@@ -601,7 +606,7 @@ mod tests {
     #[test]
     fn every_table_entry_is_matched_through_each_desktop_id_it_holds() {
         for entry in browsers() {
-            for desktop_id in entry.linux.desktop_ids {
+            for desktop_id in entry.linux.desktop_ids() {
                 let root = TempDir::new().unwrap();
                 let executable = program(&root.path().join("opt/kestrel/kestrel"));
                 with_entry(
@@ -809,6 +814,46 @@ mod tests {
                     through: Identifier::ExecutableName("librewolf")
                 }
             )]
+        );
+    }
+
+    #[test]
+    fn a_table_executable_on_path_is_listed_beside_a_registered_flatpak_of_the_same_browser() {
+        let root = TempDir::new().unwrap();
+        let flatpak = program(&root.path().join("usr/bin/flatpak"));
+        let native = program(&root.path().join("bin/firefox"));
+        with_entry(
+            root.path(),
+            "flatpak/org.mozilla.firefox.desktop",
+            &http_entry(
+                "Wolfsbane",
+                &format!("{} run org.mozilla.firefox @@u %u @@", flatpak.display()),
+            ),
+        );
+
+        let found = on(root.path(), &["flatpak"], &["bin"]).list();
+
+        assert_eq!(
+            found
+                .into_iter()
+                .map(|installation| (installation.command.program, installation.listing))
+                .collect::<Vec<_>>(),
+            vec![
+                (
+                    flatpak,
+                    Listing::Known {
+                        id: "firefox",
+                        through: Identifier::DesktopId("org.mozilla.firefox.desktop"),
+                    }
+                ),
+                (
+                    native,
+                    Listing::Known {
+                        id: "firefox",
+                        through: Identifier::ExecutableName("firefox"),
+                    }
+                ),
+            ]
         );
     }
 

@@ -5,7 +5,7 @@ use browser_launcher_core::installed::{
     Command, Identifier, Installation, Listing, Match, Registration, family_of, installations,
 };
 use browser_launcher_core::table::{
-    BrowserEntry, Family, LaunchArguments, Linux, Macos, ProfileSelector, Windows,
+    BrowserEntry, Family, LaunchArguments, Linux, Macos, Native, ProfileSelector, Windows,
 };
 use tempfile::TempDir;
 
@@ -18,9 +18,12 @@ static QUILLMERE: BrowserEntry = BrowserEntry {
         private_window: "--hush",
     },
     linux: Linux {
-        data_dirs: &[],
-        executables: &["quillmere"],
-        desktop_ids: &["quillmere.desktop"],
+        native: Native {
+            data_dirs: &[],
+            executables: &["quillmere"],
+            desktop_ids: &["quillmere.desktop"],
+        },
+        packages: &[],
     },
     macos: Macos {
         data_dirs: &[],

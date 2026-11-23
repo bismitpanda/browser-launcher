@@ -5,7 +5,8 @@ use std::env;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use browser_launcher_core::locate::{Directories, LAUNCHER_DIR, existing_dirs};
+use browser_launcher_core::installed::Identifier;
+use browser_launcher_core::locate::{Directories, LAUNCHER_DIR, existing_dirs, linux_data_dirs};
 use browser_launcher_core::table::{BrowserEntry, LinuxBase};
 
 pub use self::browsers::LinuxBrowsers;
@@ -61,8 +62,10 @@ fn absolute(value: Option<&OsString>) -> Option<&Path> {
 impl Directories for LinuxDirectories {
     type LauncherDirError = LauncherDirError;
 
-    fn data_dirs(&self, entry: &BrowserEntry) -> Vec<PathBuf> {
-        existing_dirs(entry.linux.data_dirs, |base| self.base(base))
+    fn data_dirs(&self, entry: &BrowserEntry, through: Identifier) -> Vec<PathBuf> {
+        existing_dirs(linux_data_dirs(&entry.linux, through), |base| {
+            self.base(base)
+        })
     }
 
     fn launcher_dir(&self) -> Result<PathBuf, LauncherDirError> {
@@ -77,17 +80,25 @@ mod tests {
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
 
+    use browser_launcher_core::installed::Identifier;
     use browser_launcher_core::locate::Directories;
-    use browser_launcher_core::table::{BrowserEntry, Linux, LinuxBase, Location};
+    use browser_launcher_core::table::{
+        BrowserEntry, Linux, LinuxBase, Location, Native, Package, Sandbox,
+    };
 
     use super::{LauncherDirError, LinuxDirectories};
     use crate::fixture::{self, folders};
+
+    const THROUGH_PATH: Identifier = Identifier::ExecutableName("quillmere");
 
     fn entry(data_dirs: &'static [Location<LinuxBase>]) -> BrowserEntry {
         let entry = fixture::entry();
         BrowserEntry {
             linux: Linux {
-                data_dirs,
+                native: Native {
+                    data_dirs,
+                    ..entry.linux.native
+                },
                 ..entry.linux
             },
             ..entry
@@ -142,9 +153,39 @@ mod tests {
         let home = folders(&[".quillmere/nest"]);
         let directories = with_config_home(home.path(), None);
 
-        let found = directories.data_dirs(&entry(UNDER_HOME));
+        let found = directories.data_dirs(&entry(UNDER_HOME), THROUGH_PATH);
 
         assert_eq!(found, vec![home.path().join(".quillmere/nest")]);
+    }
+
+    #[test]
+    fn a_flatpak_installation_reads_its_own_folder_under_home_and_not_the_native_one() {
+        let home = folders(&[".config/quillmere", ".var/app/org.quillmere.Quillmere/nest"]);
+        let directories = with_config_home(home.path(), None);
+        let entry = BrowserEntry {
+            linux: Linux {
+                packages: &[Package {
+                    sandbox: Sandbox::Flatpak,
+                    desktop_id: "org.quillmere.Quillmere.desktop",
+                    data_dir: Some(Location {
+                        base: LinuxBase::Home,
+                        relative: &[".var", "app", "org.quillmere.Quillmere", "nest"],
+                    }),
+                }],
+                ..entry(UNDER_CONFIG).linux
+            },
+            ..entry(UNDER_CONFIG)
+        };
+
+        let found = directories.data_dirs(
+            &entry,
+            Identifier::DesktopId("org.quillmere.Quillmere.desktop"),
+        );
+
+        assert_eq!(
+            found,
+            vec![home.path().join(".var/app/org.quillmere.Quillmere/nest")]
+        );
     }
 
     #[test]
@@ -155,7 +196,7 @@ mod tests {
             Some(root.path().join("settings").into()),
         );
 
-        let found = directories.data_dirs(&entry(UNDER_CONFIG));
+        let found = directories.data_dirs(&entry(UNDER_CONFIG), THROUGH_PATH);
 
         assert_eq!(found, vec![root.path().join("settings/quillmere")]);
     }
@@ -165,7 +206,7 @@ mod tests {
         let home = folders(&[".config/quillmere"]);
         let directories = with_config_home(home.path(), None);
 
-        let found = directories.data_dirs(&entry(UNDER_CONFIG));
+        let found = directories.data_dirs(&entry(UNDER_CONFIG), THROUGH_PATH);
 
         assert_eq!(found, vec![home.path().join(".config/quillmere")]);
     }
@@ -175,7 +216,7 @@ mod tests {
         let home = folders(&[".config/quillmere"]);
         let directories = with_config_home(home.path(), Some(OsString::new()));
 
-        let found = directories.data_dirs(&entry(UNDER_CONFIG));
+        let found = directories.data_dirs(&entry(UNDER_CONFIG), THROUGH_PATH);
 
         assert_eq!(found, vec![home.path().join(".config/quillmere")]);
     }
@@ -185,7 +226,7 @@ mod tests {
         let home = folders(&[".config/quillmere"]);
         let directories = with_config_home(home.path(), Some("   ".into()));
 
-        let found = directories.data_dirs(&entry(UNDER_CONFIG));
+        let found = directories.data_dirs(&entry(UNDER_CONFIG), THROUGH_PATH);
 
         assert_eq!(found, vec![home.path().join(".config/quillmere")]);
     }
@@ -195,7 +236,7 @@ mod tests {
         let home = folders(&[".config/quillmere", "settings/quillmere"]);
         let directories = with_config_home(home.path(), Some("settings".into()));
 
-        let found = directories.data_dirs(&entry(UNDER_CONFIG));
+        let found = directories.data_dirs(&entry(UNDER_CONFIG), THROUGH_PATH);
 
         assert_eq!(found, vec![home.path().join(".config/quillmere")]);
     }
@@ -208,7 +249,7 @@ mod tests {
             ..with_home(None)
         };
 
-        let found = directories.data_dirs(&entry(UNDER_CONFIG_THEN_HOME));
+        let found = directories.data_dirs(&entry(UNDER_CONFIG_THEN_HOME), THROUGH_PATH);
 
         assert_eq!(found, vec![settings.path().join("quillmere")]);
     }
