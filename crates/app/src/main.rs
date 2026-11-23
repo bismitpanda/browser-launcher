@@ -8,6 +8,7 @@ mod fixture;
 mod folders;
 mod folders_view;
 mod grid;
+mod link;
 mod notice;
 mod ordering;
 mod picker;
@@ -24,26 +25,39 @@ use std::{future, process};
 use browser_launcher_core::instance::{Claim, ClaimError, Holder, Request, Requests, claim};
 use browser_launcher_core::session::Session;
 use browser_launcher_platform::{directories, installed_browsers, starter};
+use clap::Parser as _;
 use gpui_kit::assets::Assets;
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, TitlebarOptions, WindowOptions};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, TitlebarOptions, WindowOptions};
 
-use crate::picker::{Picker, SystemSession};
+use crate::link::{Arguments, Arrival, arrival, handed_over};
+use crate::picker::{Picker, SystemSession, release};
 
 const TITLE: &str = "Browser Launcher";
 const APP_ID: &str = "browser-launcher";
 
 fn main() {
+    let arrival = arrival(Arguments::parse().link.as_deref());
     let directories = directories();
     let requests = Arc::new(Requests::default());
     let pushing = Arc::clone(&requests);
-    let (holder, unclaimed) = match claim(&directories, move |request| pushing.push(request)) {
+    let handing = handed_over(&arrival);
+    let (holder, unclaimed) = match claim(&directories, &handing, move |request| {
+        pushing.push(request);
+    }) {
         Claim::Answered => return,
         Claim::Holding(holder) => (Some(holder), None),
         Claim::Unclaimed(reason) => (None, Some(reason)),
     };
     let session = Session::start(directories, installed_browsers(), starter());
     let holder = Rc::new(holder);
-    gpui_kit::application().with_assets(Assets).run(move |cx| {
+    let application = gpui_kit::application().with_assets(Assets);
+    let delivering = Arc::clone(&requests);
+    application.on_open_urls(move |urls| {
+        urls.iter()
+            .filter_map(|url| Request::for_link(url))
+            .for_each(|request| delivering.push(request));
+    });
+    application.run(move |cx| {
         gpui_kit::init(cx);
         let closing = Rc::clone(&holder);
         cx.on_window_closed(move |cx, _| {
@@ -57,8 +71,9 @@ fn main() {
             async {}
         })
         .detach();
-        match open(session, unclaimed, cx) {
-            Ok(window) => answer(window, requests, cx),
+        let role = (Rc::clone(&holder), Arc::clone(&requests));
+        match open(session, unclaimed, arrival, role, cx) {
+            Ok((window, picker)) => answer(window, &picker, requests, cx),
             Err(error) => {
                 release(holder.as_ref().as_ref());
                 eprintln!("The window cannot be opened: {error:#}");
@@ -68,17 +83,13 @@ fn main() {
     });
 }
 
-fn release(holder: Option<&Holder>) {
-    if let Some(Err(error)) = holder.map(Holder::release) {
-        eprintln!("The note telling a second start where to reach this one stays behind: {error}");
-    }
-}
-
 fn open(
     session: SystemSession,
     unclaimed: Option<ClaimError>,
+    arrival: Arrival,
+    (holder, requests): (Rc<Option<Holder>>, Arc<Requests>),
     cx: &mut App,
-) -> gpui_kit::Result<AnyWindowHandle> {
+) -> gpui_kit::Result<(AnyWindowHandle, Entity<Picker>)> {
     let (window_bounds, display_id) = placement::opening(session.settings().geometry, cx);
     let options = WindowOptions {
         window_bounds: Some(window_bounds),
@@ -91,25 +102,25 @@ fn open(
         app_id: Some(APP_ID.to_owned()),
         ..WindowOptions::default()
     };
-    let (window, _) = gpui_kit::open_window(options, cx, |window, cx| {
-        cx.new(|cx| Picker::new(session, unclaimed, window, cx))
-    })?;
-    Ok(window)
+    gpui_kit::open_window(options, cx, |window, cx| {
+        cx.new(|cx| Picker::new(session, unclaimed, arrival, holder, requests, window, cx))
+    })
 }
 
-fn answer(window: AnyWindowHandle, requests: Arc<Requests>, cx: &App) {
+fn answer(window: AnyWindowHandle, picker: &Entity<Picker>, requests: Arc<Requests>, cx: &App) {
+    let picker = picker.downgrade();
     cx.spawn(async move |cx| {
         loop {
-            match future::poll_fn(|waiting| requests.poll_next(waiting)).await {
-                Request::Show => {
-                    window
-                        .update(cx, |_, window, cx| {
-                            cx.activate(true);
-                            window.activate_window();
-                        })
-                        .ok();
-                }
-            }
+            let request = future::poll_fn(|waiting| requests.poll_next(waiting)).await;
+            picker
+                .update(cx, |picker, cx| picker.answer(request, cx))
+                .ok();
+            window
+                .update(cx, |_, window, cx| {
+                    cx.activate(true);
+                    window.activate_window();
+                })
+                .ok();
         }
     })
     .detach();

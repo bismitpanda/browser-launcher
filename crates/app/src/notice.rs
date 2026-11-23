@@ -5,6 +5,7 @@ use std::error::Error;
 use std::iter;
 
 use browser_launcher_core::instance::ClaimError;
+use browser_launcher_core::launch::LinkError;
 use browser_launcher_core::session::SessionError;
 use browser_launcher_core::store::StoreError;
 
@@ -48,6 +49,14 @@ pub fn chooser_line(error: &(dyn Error + 'static)) -> String {
 #[must_use]
 pub fn start_line(name: &str, browser: &str, error: &SessionError) -> String {
     format!("{name} in {browser} did not start. {}", explained(error))
+}
+
+#[must_use]
+pub fn refused_link_line(error: &LinkError) -> String {
+    format!(
+        "The link was not opened. {} A link that opens starts with http:// or https://.",
+        sentence(&error.to_string())
+    )
 }
 
 #[must_use]

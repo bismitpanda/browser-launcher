@@ -15,4 +15,5 @@ workspace = true
 [dependencies]
 browser-launcher-core = { version = "0.1.0", path = "../core" }
 browser-launcher-platform = { version = "0.1.0", path = "../platform" }
+clap = { version = "4.6.9", features = ["derive"] }
 gpui-kit = "=0.10.0"

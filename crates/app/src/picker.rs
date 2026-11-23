@@ -1,27 +1,29 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::error::Error;
-use std::mem;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::{iter, mem};
 
 use browser_launcher_core::catalog::{Order, Profile, ProfileId};
-use browser_launcher_core::instance::ClaimError;
-use browser_launcher_core::launch::LaunchRequest;
+use browser_launcher_core::instance::{ClaimError, Holder, Request, Requests};
+use browser_launcher_core::launch::{LaunchRequest, Link};
 use browser_launcher_core::layout::{Edit, FolderId, Layout};
 use browser_launcher_core::session::{Filter, Session, Shown, View, view};
 use browser_launcher_core::settings::{BrowserId, SettingsEdit, Theme};
 use browser_launcher_core::window::{Activations, Frame, SETTLING, Settle, settle};
 use browser_launcher_platform::{SystemBrowsers, SystemDirectories, SystemStarter};
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::Dialog;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, ClickEvent, Context, Div, Entity, Hsla, Image, ImageFormat,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, Hsla, Image, ImageFormat,
     InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Point, Render,
     ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
 };
@@ -34,6 +36,9 @@ use crate::filter_row::{entries, surviving};
 use crate::folders::folder_refusal;
 use crate::folders_view::{FolderForm, folders_dialog};
 use crate::grid::first;
+use crate::link::{
+    Arrival, Closing, banner_line, closes_after_start, closing, handed_refusal_line,
+};
 use crate::notice::{chooser_line, edit_line, explained, start_line, store_line, unclaimed_line};
 use crate::placement::{frame, framing};
 use crate::preferences::{browser_refusal, browser_to_add};
@@ -47,10 +52,15 @@ type Answer<E> = Result<gpui_kit::Result<Option<Vec<PathBuf>>>, E>;
 
 const PINNED: &str = "Pinned";
 
+const DISMISS_LINK: &str = "Dismiss the link";
+
 pub struct Picker {
     session: SystemSession,
     images: HashMap<ProfileId, Arc<Image>>,
     message: Option<String>,
+    link: Option<Link>,
+    holder: Rc<Option<Holder>>,
+    requests: Arc<Requests>,
     search: Entity<InputState>,
     query: String,
     filter: Filter,
@@ -83,9 +93,21 @@ impl Picker {
     pub fn new(
         session: SystemSession,
         unclaimed: Option<ClaimError>,
+        arrival: Arrival,
+        holder: Rc<Option<Holder>>,
+        requests: Arc<Requests>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let closing = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            closing.update(cx, Self::may_close).unwrap_or(true)
+        });
+        let (link, message) = match arrival {
+            Arrival::Nothing => (None, None),
+            Arrival::Pending(link) => (Some(link), None),
+            Arrival::Refused(line) => (None, Some(line)),
+        };
         theme::apply(session.settings().theme, window, cx);
         let appearance = cx.observe_window_appearance(window, |picker, window, cx| {
             let chosen = picker.session.settings().theme;
@@ -132,7 +154,10 @@ impl Picker {
         Self {
             session,
             images: HashMap::new(),
-            message: None,
+            message,
+            link,
+            holder,
+            requests,
             search,
             query: String::new(),
             filter: Filter::Every,
@@ -158,7 +183,7 @@ impl Picker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match action.choice(&chosen.id) {
+        match action.choice(&chosen.id, self.link.as_ref()) {
             Choice::Launch(request) => self.start(chosen, &request, window, cx),
             Choice::Edit(edit) => self.edit(&edit, cx),
         }
@@ -172,8 +197,15 @@ impl Picker {
         cx: &mut Context<Self>,
     ) {
         match self.session.launch(&chosen.id, request) {
-            Ok(()) if self.session.settings().close_after_launch => window.remove_window(),
-            Ok(()) => self.message = None,
+            Ok(()) => {
+                self.message = None;
+                self.link = None;
+                if closes_after_start(request, self.session.settings().close_after_launch)
+                    && self.may_close(cx)
+                {
+                    window.remove_window();
+                }
+            }
             Err(error) => {
                 self.message = Some(start_line(&chosen.name, &chosen.browser, &error));
             }
@@ -184,8 +216,47 @@ impl Picker {
     fn start_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = shown(&self.session, &self.query, &mut self.filter);
         if let Some(chosen) = first(&shown).map(Chosen::from) {
-            self.start(&chosen, &LaunchRequest::default(), window, cx);
+            self.choose(&chosen, CardAction::Open, window, cx);
         }
+    }
+
+    pub fn answer(&mut self, request: Request, cx: &mut Context<Self>) {
+        match request {
+            Request::Show => {}
+            Request::Open(link) => self.link = Some(link),
+            Request::Refused(refusal) => {
+                self.message = Some(handed_refusal_line(refusal).to_owned());
+            }
+        }
+        cx.notify();
+    }
+
+    fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+        let holder = Rc::clone(&self.holder);
+        let holder = holder.as_ref().as_ref();
+        if let Some(holder) = holder {
+            holder.stop_answering();
+        }
+        match closing(iter::from_fn(|| self.requests.take()).collect()) {
+            Closing::Close => {
+                release(holder);
+                true
+            }
+            Closing::Stay(waiting) => {
+                for request in waiting {
+                    self.answer(request, cx);
+                }
+                if let Some(holder) = holder {
+                    holder.answer_again();
+                }
+                false
+            }
+        }
+    }
+
+    fn dismiss_link(&mut self, cx: &mut Context<Self>) {
+        self.link = None;
+        cx.notify();
     }
 
     fn edit(&mut self, edit: &Edit, cx: &mut Context<Self>) {
@@ -519,10 +590,12 @@ impl Render for Picker {
             }),
         };
         let select = cx.listener(|picker, filter: &Filter, _, cx| picker.select(*filter, cx));
+        let dismiss = cx.listener(|picker, _: &ClickEvent, _, cx| picker.dismiss_link(cx));
         let Self {
             session,
             images,
             message,
+            link,
             search,
             query,
             filter,
@@ -585,6 +658,9 @@ impl Render for Picker {
                     .child(top_row(search, layout.order, choose_order, actions))
                     .when(!folders.is_empty(), |this| {
                         this.child(filter_row(&folders, *filter, select))
+                    })
+                    .when_some(link.as_ref().map(banner_line), |this, line| {
+                        this.child(link_banner(line, dismiss, cx))
                     })
                     .when_some(message.clone(), |this, line| {
                         this.child(text_line(line, danger))
@@ -690,8 +766,41 @@ fn staying_open(dialog: Dialog) -> Dialog {
     dialog.on_ok(|_, _, _| false)
 }
 
+pub fn release(holder: Option<&Holder>) {
+    if let Some(Err(error)) = holder.map(Holder::release) {
+        eprintln!("The note telling a second start where to reach this one stays behind: {error}");
+    }
+}
+
 pub fn text_line(line: String, colour: Hsla) -> Div {
     div().text_sm().text_color(colour).child(line)
+}
+
+fn link_banner(
+    line: String,
+    dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    h_flex()
+        .gap_2()
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.secondary)
+        .child(Icon::new(IconName::Globe))
+        .child(div().flex_1().min_w_0().truncate().text_sm().child(line))
+        .child(
+            Button::new("dismiss-link")
+                .ghost()
+                .xsmall()
+                .icon(IconName::Close)
+                .tooltip(DISMISS_LINK)
+                .accessibility_label(DISMISS_LINK)
+                .on_click(dismiss),
+        )
 }
 
 fn row(cards: Vec<AnyElement>) -> Div {

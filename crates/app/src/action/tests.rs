@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use browser_launcher_core::catalog::ProfileId;
-use browser_launcher_core::launch::LaunchRequest;
+use browser_launcher_core::launch::{LaunchRequest, Link};
 use browser_launcher_core::layout::{Edit, Folder, FolderId};
 
 use super::{CardAction, Choice, Item, MenuEntry, menu, pin_toggle};
@@ -11,6 +11,10 @@ fn harbour() -> ProfileId {
         data_dir: PathBuf::from("/srv/wren/.config/quillmere"),
         selector: "Profile 3".into(),
     }
+}
+
+fn tide() -> Link {
+    "https://larchmere.example/tide".parse().unwrap()
 }
 
 fn folders() -> [Folder; 2] {
@@ -130,9 +134,9 @@ fn the_pin_control_of_a_pinned_card_unpins() {
 }
 
 #[test]
-fn opening_asks_for_an_ordinary_launch() {
+fn opening_without_a_pending_link_asks_for_an_ordinary_launch() {
     assert_eq!(
-        CardAction::Open.choice(&harbour()),
+        CardAction::Open.choice(&harbour(), None),
         Choice::Launch(LaunchRequest {
             private_window: false,
             link: None,
@@ -141,9 +145,9 @@ fn opening_asks_for_an_ordinary_launch() {
 }
 
 #[test]
-fn opening_in_a_private_window_asks_for_a_private_window_and_no_link() {
+fn opening_in_a_private_window_without_a_pending_link_asks_for_a_private_window_and_no_link() {
     assert_eq!(
-        CardAction::OpenPrivate.choice(&harbour()),
+        CardAction::OpenPrivate.choice(&harbour(), None),
         Choice::Launch(LaunchRequest {
             private_window: true,
             link: None,
@@ -152,9 +156,31 @@ fn opening_in_a_private_window_asks_for_a_private_window_and_no_link() {
 }
 
 #[test]
+fn opening_while_a_link_is_pending_carries_that_link() {
+    assert_eq!(
+        CardAction::Open.choice(&harbour(), Some(&tide())),
+        Choice::Launch(LaunchRequest {
+            private_window: false,
+            link: Some(tide()),
+        })
+    );
+}
+
+#[test]
+fn opening_in_a_private_window_while_a_link_is_pending_carries_that_link() {
+    assert_eq!(
+        CardAction::OpenPrivate.choice(&harbour(), Some(&tide())),
+        Choice::Launch(LaunchRequest {
+            private_window: true,
+            link: Some(tide()),
+        })
+    );
+}
+
+#[test]
 fn pinning_edits_the_layout_to_pin_that_profile() {
     assert_eq!(
-        CardAction::Pin.choice(&harbour()),
+        CardAction::Pin.choice(&harbour(), None),
         Choice::Edit(Edit::Pin(harbour()))
     );
 }
@@ -162,7 +188,7 @@ fn pinning_edits_the_layout_to_pin_that_profile() {
 #[test]
 fn unpinning_edits_the_layout_to_unpin_that_profile() {
     assert_eq!(
-        CardAction::Unpin.choice(&harbour()),
+        CardAction::Unpin.choice(&harbour(), None),
         Choice::Edit(Edit::Unpin(harbour()))
     );
 }
@@ -170,7 +196,7 @@ fn unpinning_edits_the_layout_to_unpin_that_profile() {
 #[test]
 fn moving_to_a_folder_files_that_profile_in_that_folder() {
     assert_eq!(
-        CardAction::File(FolderId(4)).choice(&harbour()),
+        CardAction::File(FolderId(4)).choice(&harbour(), None),
         Choice::Edit(Edit::File {
             profile: harbour(),
             folder: FolderId(4),
@@ -181,7 +207,7 @@ fn moving_to_a_folder_files_that_profile_in_that_folder() {
 #[test]
 fn removing_from_its_folder_unfiles_that_profile() {
     assert_eq!(
-        CardAction::Unfile.choice(&harbour()),
+        CardAction::Unfile.choice(&harbour(), None),
         Choice::Edit(Edit::Unfile(harbour()))
     );
 }

@@ -1,19 +1,24 @@
 use std::str::FromStr;
 
+use unicode_segmentation::UnicodeSegmentation;
 use url::Url;
+
+const LONGEST_SHOWN: usize = 80;
+const SHOWN_START: usize = 56;
+const SHOWN_END: usize = 23;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link(Url);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LinkError {
-    #[error("{text:?} is not a web address")]
+    #[error("{} is not a web address", quoted(.text))]
     NotAUrl {
         text: String,
         #[source]
         source: url::ParseError,
     },
-    #[error("{text:?} is a {scheme} address, and only http and https addresses open in a browser")]
+    #[error("{} is a {} address, not a web address", quoted(.text), shortened(.scheme))]
     NotWeb { text: String, scheme: String },
 }
 
@@ -40,4 +45,72 @@ impl FromStr for Link {
             }),
         }
     }
+}
+
+#[must_use]
+pub fn shortened(text: &str) -> String {
+    let pieces: Vec<String> = text.graphemes(true).map(str::to_owned).collect();
+    shown(&pieces)
+}
+
+fn quoted(text: &str) -> String {
+    let pieces: Vec<String> = text.graphemes(true).map(escaped).collect();
+    format!("\"{}\"", shown(&pieces))
+}
+
+fn escaped(grapheme: &str) -> String {
+    let mut shown = String::new();
+    for letter in grapheme.chars() {
+        if letter == '\'' {
+            shown.push(letter);
+        } else {
+            shown.extend(letter.escape_debug());
+        }
+    }
+    shown
+}
+
+fn shown(pieces: &[String]) -> String {
+    if pieces
+        .iter()
+        .map(|piece| piece.chars().count())
+        .sum::<usize>()
+        <= LONGEST_SHOWN
+    {
+        return pieces.concat();
+    }
+    format!(
+        "{}…{}",
+        leading(pieces, SHOWN_START),
+        trailing(pieces, SHOWN_END)
+    )
+}
+
+fn leading(pieces: &[String], budget: usize) -> String {
+    let mut taken = String::new();
+    let mut used = 0;
+    for piece in pieces {
+        used += piece.chars().count();
+        if used > budget {
+            break;
+        }
+        taken.push_str(piece);
+    }
+    if taken.is_empty() {
+        return pieces
+            .iter()
+            .flat_map(|piece| piece.chars())
+            .take(budget)
+            .collect();
+    }
+    taken
+}
+
+fn trailing(pieces: &[String], budget: usize) -> String {
+    let reversed: Vec<String> = pieces
+        .iter()
+        .rev()
+        .map(|piece| piece.chars().rev().collect())
+        .collect();
+    leading(&reversed, budget).chars().rev().collect()
 }

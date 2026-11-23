@@ -8,9 +8,15 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
-use super::{CLAIM_FILE, Claim, ClaimError, Holder, REPLY_WAIT, Request, Requests, claim};
+use proptest::prelude::*;
+
+use super::{
+    CLAIM_FILE, Claim, ClaimError, Holder, LONGEST_REQUEST, REPLY_WAIT, Refusal, Request, Requests,
+    claim,
+};
 use crate::fixture::launcher_at;
 use crate::installed::Identifier;
+use crate::launch::Link;
 use crate::locate::Directories;
 use crate::table::BrowserEntry;
 
@@ -28,13 +34,21 @@ impl Directories for NoLauncherDir {
     }
 }
 
+fn link(text: &str) -> Link {
+    text.parse().unwrap()
+}
+
 fn claimed(launcher_dir: &Path) -> Claim {
-    claim(&launcher_at(launcher_dir), |_| {})
+    claimed_with(launcher_dir, &Request::Show)
+}
+
+fn claimed_with(launcher_dir: &Path, request: &Request) -> Claim {
+    claim(&launcher_at(launcher_dir), request, |_| {})
 }
 
 fn holding(launcher_dir: &Path) -> (Holder, Receiver<Request>) {
     let (sender, received) = mpsc::channel();
-    match claim(&launcher_at(launcher_dir), move |request| {
+    match claim(&launcher_at(launcher_dir), &Request::Show, move |request| {
         sender.send(request).ok();
     }) {
         Claim::Holding(holder) => (holder, received),
@@ -137,6 +151,254 @@ fn a_holder_answers_every_later_start_while_it_runs() {
         ],
         [Ok(Request::Show), Ok(Request::Show)]
     );
+}
+
+#[test]
+fn a_second_claimant_with_a_link_gets_the_holders_reply_and_hands_the_holder_that_link() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (_holder, received) = holding(launcher_dir.path());
+    let request = Request::Open(link("https://larchmere.example/ledger?week=7"));
+
+    assert!(matches!(
+        claimed_with(launcher_dir.path(), &request),
+        Claim::Answered
+    ));
+    assert_eq!(received.recv_timeout(REPLY_WAIT * 5), Ok(request));
+}
+
+#[test]
+fn a_link_longer_than_the_reply_reaches_the_holder_whole() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (_holder, received) = holding(launcher_dir.path());
+    let long = format!("https://larchmere.example/{}", "saltmarsh/".repeat(60));
+    let request = Request::Open(link(&long));
+
+    assert!(matches!(
+        claimed_with(launcher_dir.path(), &request),
+        Claim::Answered
+    ));
+    assert_eq!(received.recv_timeout(REPLY_WAIT * 5), Ok(request));
+}
+
+fn link_of_line_length(length: usize) -> Link {
+    let start = "https://larchmere.example/";
+    link(&format!(
+        "{start}{}",
+        "w".repeat(length - "open ".len() - start.len())
+    ))
+}
+
+#[test]
+fn a_link_whose_line_is_the_longest_handed_over_reaches_the_holder_whole() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (_holder, received) = holding(launcher_dir.path());
+    let request = Request::Open(link_of_line_length(LONGEST_REQUEST));
+
+    assert!(matches!(
+        claimed_with(launcher_dir.path(), &request),
+        Claim::Answered
+    ));
+    assert_eq!(received.recv_timeout(REPLY_WAIT * 5), Ok(request));
+}
+
+#[test]
+fn a_link_whose_line_is_one_byte_longer_reaches_the_holder_as_too_long_to_hand_over() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (_holder, received) = holding(launcher_dir.path());
+    let request = Request::Open(link_of_line_length(LONGEST_REQUEST + 1));
+
+    assert!(matches!(
+        claimed_with(launcher_dir.path(), &request),
+        Claim::Answered
+    ));
+    assert_eq!(
+        received.recv_timeout(REPLY_WAIT * 5),
+        Ok(Request::Refused(Refusal::TooLong))
+    );
+}
+
+#[test]
+fn a_holder_closes_the_connection_without_a_reply_to_an_ended_link_line_past_the_longest() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (_holder, received) = holding(launcher_dir.path());
+    let line = format!(
+        "open {}\n",
+        link_of_line_length(LONGEST_REQUEST + 1).as_str()
+    );
+
+    assert_eq!(said_back(named_port(launcher_dir.path()), &line), "");
+    assert!(received.try_recv().is_err());
+}
+
+#[test]
+fn a_second_claimant_given_a_refused_link_tells_the_holder_so() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (_holder, received) = holding(launcher_dir.path());
+    let request = Request::Refused(Refusal::NotALink);
+
+    assert!(matches!(
+        claimed_with(launcher_dir.path(), &request),
+        Claim::Answered
+    ));
+    assert_eq!(received.recv_timeout(REPLY_WAIT * 5), Ok(request));
+}
+
+#[test]
+fn the_request_telling_of_a_text_that_is_no_link_is_one_fixed_line() {
+    assert_eq!(
+        Request::Refused(Refusal::NotALink).line(),
+        "refused not-a-link"
+    );
+}
+
+#[test]
+fn the_request_telling_of_a_link_too_long_to_hand_over_is_one_fixed_line() {
+    assert_eq!(
+        Request::Refused(Refusal::TooLong).line(),
+        "refused too-long"
+    );
+}
+
+#[test]
+fn the_line_telling_of_a_text_that_is_no_link_is_read_as_that_refusal() {
+    assert_eq!(
+        Request::read("refused not-a-link"),
+        Some(Request::Refused(Refusal::NotALink))
+    );
+}
+
+#[test]
+fn the_line_telling_of_a_link_too_long_to_hand_over_is_read_as_that_refusal() {
+    assert_eq!(
+        Request::read("refused too-long"),
+        Some(Request::Refused(Refusal::TooLong))
+    );
+}
+
+#[test]
+fn a_refusal_line_of_any_other_words_is_no_request() {
+    assert_eq!(Request::read("refused the kettle at Larchmere"), None);
+}
+
+#[test]
+fn a_link_holding_a_space_and_a_line_break_reaches_the_holder_as_one_request() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (_holder, received) = holding(launcher_dir.path());
+    let request = Request::Open(link("https://larchmere.example/a b\nshow"));
+
+    assert!(matches!(
+        claimed_with(launcher_dir.path(), &request),
+        Claim::Answered
+    ));
+    assert_eq!(
+        received.recv_timeout(REPLY_WAIT * 5),
+        Ok(Request::Open(link("https://larchmere.example/a%20bshow")))
+    );
+    assert!(received.recv_timeout(REPLY_WAIT).is_err());
+}
+
+#[test]
+fn the_request_to_show_is_the_line_show() {
+    assert_eq!(Request::Show.line(), "show");
+}
+
+#[test]
+fn the_request_for_a_link_is_the_word_open_then_the_link() {
+    assert_eq!(
+        Request::Open(link("https://larchmere.example/ledger?week=7#tide")).line(),
+        "open https://larchmere.example/ledger?week=7#tide"
+    );
+}
+
+#[test]
+fn the_request_for_a_link_written_with_a_space_and_a_line_break_is_one_line_without_them() {
+    assert_eq!(
+        Request::Open(link("https://larchmere.example/a b\nshow")).line(),
+        "open https://larchmere.example/a%20bshow"
+    );
+}
+
+#[test]
+fn a_web_link_delivered_by_the_system_is_a_request_to_open_it() {
+    assert_eq!(
+        Request::for_link("https://larchmere.example/tide"),
+        Some(Request::Open(link("https://larchmere.example/tide")))
+    );
+}
+
+#[test]
+fn a_file_link_delivered_by_the_system_is_no_request() {
+    assert_eq!(Request::for_link("file:///srv/wren/ledger.txt"), None);
+}
+
+#[test]
+fn the_line_show_is_read_as_the_request_to_show() {
+    assert_eq!(Request::read("show"), Some(Request::Show));
+}
+
+#[test]
+fn a_line_of_the_word_open_and_a_web_link_is_read_as_that_link() {
+    assert_eq!(
+        Request::read("open http://larchmere.example/tide"),
+        Some(Request::Open(link("http://larchmere.example/tide")))
+    );
+}
+
+#[test]
+fn a_line_of_the_word_open_and_a_file_link_is_no_request() {
+    assert_eq!(Request::read("open file:///srv/wren/ledger.txt"), None);
+}
+
+#[test]
+fn a_line_of_the_word_open_and_text_that_is_no_link_is_no_request() {
+    assert_eq!(Request::read("open the kettle"), None);
+}
+
+#[test]
+fn a_line_of_a_web_link_without_the_word_open_is_no_request() {
+    assert_eq!(Request::read("https://larchmere.example/tide"), None);
+}
+
+proptest! {
+    #[test]
+    fn a_link_request_is_read_back_from_its_line_as_the_same_link(
+        scheme in prop::sample::select(vec!["http", "https"]),
+        host in "[a-z][a-z0-9-]{0,12}(\\.[a-z]{2,6}){1,2}",
+        rest in "[ -~\t\n\u{a0}-\u{2fff}]{0,60}",
+    ) {
+        let request = Request::Open(link(&format!("{scheme}://{host}/{rest}")));
+
+        prop_assert_eq!(Request::read(&request.line()), Some(request));
+    }
+}
+
+#[test]
+fn a_holder_closes_the_connection_without_a_reply_to_a_line_whose_link_is_refused() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (_holder, received) = holding(launcher_dir.path());
+
+    assert_eq!(
+        said_back(
+            named_port(launcher_dir.path()),
+            "open file:///srv/wren/ledger.txt\n"
+        ),
+        ""
+    );
+    assert!(received.try_recv().is_err());
+}
+
+#[test]
+fn a_holder_closes_a_connection_whose_line_runs_past_the_longest_request_without_waiting() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (_holder, received) = holding(launcher_dir.path());
+    let mut stream = connect(named_port(launcher_dir.path()));
+    let started = Instant::now();
+
+    stream.write_all(&vec![b'w'; LONGEST_REQUEST + 1]).unwrap();
+    stream.read_to_end(&mut Vec::new()).ok();
+
+    assert!(started.elapsed() < REPLY_WAIT / 2);
+    assert!(received.try_recv().is_err());
 }
 
 #[test]
@@ -263,7 +525,7 @@ fn a_holder_leaves_a_file_that_names_another_port_at_the_end() {
 #[test]
 fn a_launcher_whose_folder_cannot_be_found_runs_unclaimed() {
     assert!(matches!(
-        claim(&NoLauncherDir, |_| {}),
+        claim(&NoLauncherDir, &Request::Show, |_| {}),
         Claim::Unclaimed(ClaimError::LauncherDirUnresolved { .. })
     ));
 }
@@ -312,6 +574,59 @@ fn a_released_holder_no_longer_answers_and_a_later_start_takes_the_role() {
 
     assert!(is_holding(&claimed(launcher_dir.path())));
     assert!(received.try_recv().is_err());
+}
+
+#[test]
+fn a_holder_that_stopped_answering_does_not_answer_a_start() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (holder, received) = holding(launcher_dir.path());
+
+    holder.stop_answering();
+
+    assert_eq!(said_back(named_port(launcher_dir.path()), "show\n"), "");
+    assert!(received.try_recv().is_err());
+}
+
+#[test]
+fn a_holder_that_answers_again_answers_a_start() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (holder, received) = holding(launcher_dir.path());
+    holder.stop_answering();
+
+    holder.answer_again();
+
+    assert_eq!(
+        said_back(named_port(launcher_dir.path()), "show\n"),
+        "browser-launcher holds the window\n"
+    );
+    assert_eq!(received.recv_timeout(REPLY_WAIT * 5), Ok(Request::Show));
+}
+
+#[test]
+fn stopping_and_answering_again_leave_the_claim_file_naming_the_holders_port() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (holder, _) = holding(launcher_dir.path());
+    let port = named_port(launcher_dir.path());
+
+    holder.stop_answering();
+    let while_stopped = named_port(launcher_dir.path());
+    holder.answer_again();
+
+    assert_eq!(
+        [while_stopped, named_port(launcher_dir.path())],
+        [port, port]
+    );
+}
+
+#[test]
+fn a_waiting_request_is_taken_without_waiting_and_then_none_is() {
+    let requests = Requests::default();
+    requests.push(Request::Show);
+
+    assert_eq!(
+        [requests.take(), requests.take()],
+        [Some(Request::Show), None]
+    );
 }
 
 struct Woken(AtomicUsize);

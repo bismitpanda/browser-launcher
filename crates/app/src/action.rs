@@ -2,7 +2,7 @@
 mod tests;
 
 use browser_launcher_core::catalog::ProfileId;
-use browser_launcher_core::launch::LaunchRequest;
+use browser_launcher_core::launch::{LaunchRequest, Link};
 use browser_launcher_core::layout::{Edit, Folder, FolderId};
 
 const OPEN: &str = "Open";
@@ -43,12 +43,15 @@ pub enum MenuEntry {
 
 impl CardAction {
     #[must_use]
-    pub fn choice(self, profile: &ProfileId) -> Choice {
+    pub fn choice(self, profile: &ProfileId, pending: Option<&Link>) -> Choice {
         match self {
-            Self::Open => Choice::Launch(LaunchRequest::default()),
+            Self::Open => Choice::Launch(LaunchRequest {
+                private_window: false,
+                link: pending.cloned(),
+            }),
             Self::OpenPrivate => Choice::Launch(LaunchRequest {
                 private_window: true,
-                link: None,
+                link: pending.cloned(),
             }),
             Self::Pin => Choice::Edit(Edit::Pin(profile.clone())),
             Self::Unpin => Choice::Edit(Edit::Unpin(profile.clone())),

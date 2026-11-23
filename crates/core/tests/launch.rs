@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use browser_launcher_core::catalog::{FirefoxPicture, Picture, Profile, ProfileId};
 use browser_launcher_core::installed::Command;
 use browser_launcher_core::launch::{
-    LaunchRequest, Link, LinkError, StartError, Starter, arguments, launch,
+    LaunchRequest, Link, LinkError, StartError, Starter, arguments, launch, shortened,
 };
 use browser_launcher_core::table::{Family, LaunchArguments, ProfileSelector, browser};
 use proptest::prelude::*;
@@ -280,6 +280,109 @@ fn text_that_looks_like_a_flag_is_refused_as_not_an_address() {
         matches!(&refused, LinkError::NotAUrl { text, .. } if text == "--private-window"),
         "{refused:?}"
     );
+}
+
+#[test]
+fn a_refused_address_of_another_scheme_names_it_and_its_scheme() {
+    assert_eq!(
+        refusal("file:///srv/wren/ledger.html").to_string(),
+        "\"file:///srv/wren/ledger.html\" is a file address, not a web address"
+    );
+}
+
+#[test]
+fn a_refused_word_is_named_as_not_a_web_address() {
+    assert_eq!(
+        refusal("saltmarsh").to_string(),
+        "\"saltmarsh\" is not a web address"
+    );
+}
+
+#[test]
+fn a_long_refused_text_is_named_shortened() {
+    assert_eq!(
+        refusal(&"saltmarsh ".repeat(10_000)).to_string(),
+        "\"saltmarsh saltmarsh saltmarsh saltmarsh saltmarsh saltma…sh saltmarsh saltmarsh \" \
+         is not a web address"
+    );
+}
+
+#[test]
+fn a_long_refused_scheme_is_named_shortened() {
+    assert_eq!(
+        refusal(&format!("{}:tide", "quill".repeat(30))).to_string(),
+        format!(
+            "\"{}…{}\" is a {} address, not a web address",
+            "quillquillquillquillquillquillquillquillquillquillquillq",
+            "illquillquillquill:tide",
+            "quillquillquillquillquillquillquillquillquillquillquillq…illquillquillquillquill"
+        )
+    );
+}
+
+#[test]
+fn a_text_of_eighty_characters_is_shown_whole() {
+    assert_eq!(
+        shortened(
+            "https://larchmere.example/saltmarsh-ledger/week-seven/tide-tables/harbour-lights"
+        ),
+        "https://larchmere.example/saltmarsh-ledger/week-seven/tide-tables/harbour-lights"
+    );
+}
+
+#[test]
+fn a_longer_text_is_shortened_in_the_middle_keeping_its_start_and_end() {
+    assert_eq!(
+        shortened(
+            "https://larchmere.example/saltmarsh-ledger/week-seven/tide-tables/harbour-lights/"
+        ),
+        "https://larchmere.example/saltmarsh-ledger/week-seven/ti…-tables/harbour-lights/"
+    );
+}
+
+#[test]
+fn a_shortened_text_keeps_each_accented_letter_whole() {
+    let accented = "e\u{301}";
+
+    assert_eq!(
+        shortened(&accented.repeat(81)),
+        format!("{}…{}", accented.repeat(28), accented.repeat(11))
+    );
+}
+
+#[test]
+fn a_single_letter_longer_than_the_shortened_text_is_cut_inside_it() {
+    assert_eq!(
+        shortened(&format!("a{}", "\u{301}".repeat(30_000))),
+        format!("a{}…{}", "\u{301}".repeat(55), "\u{301}".repeat(23))
+    );
+}
+
+#[test]
+fn a_refused_text_of_one_long_letter_is_named_shortened_after_escaping() {
+    assert_eq!(
+        refusal(&format!("a{}", "\u{301}".repeat(30_000))).to_string(),
+        format!(
+            "\"a{}\\u{{301…1}}{}\" is not a web address",
+            "\\u{301}".repeat(7),
+            "\\u{301}".repeat(3)
+        )
+    );
+}
+
+#[test]
+fn a_refused_text_keeps_its_apostrophe_unescaped() {
+    assert_eq!(
+        refusal("wren's ledger").to_string(),
+        "\"wren's ledger\" is not a web address"
+    );
+}
+
+proptest! {
+    #[test]
+    fn a_shortened_text_is_never_longer_than_eighty_characters(text in "\\PC{0,400}") {
+        prop_assert!(shortened(&text).chars().count() <= 80);
+    }
 }
 
 #[derive(Default)]
