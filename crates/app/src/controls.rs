@@ -5,9 +5,9 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ElementExt as _, Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Bounds, ClickEvent, Div, Entity, FocusHandle, Focusable as _, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Styled, Toggled, ViewElement, Window, div,
+    App, Bounds, ClickEvent, Div, Entity, FocusHandle, Focusable as _, FontWeight, Global, Hsla,
+    InteractiveElement, IntoElement, ParentElement as _, Pixels, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled, Toggled, ViewElement, Window, div,
 };
 
 use crate::caps::{CapFace, boxed};
@@ -35,6 +35,7 @@ pub struct IconButton {
     pub key: Option<String>,
     pub look: Look,
     pub danger: bool,
+    pub claim: bool,
     pub palette: Palette,
     pub click: OnClick,
     pub tip: OnTip,
@@ -52,7 +53,34 @@ fn held(id: &SharedString, window: &mut Window, cx: &mut App) -> Entity<Held> {
     })
 }
 
-fn ring(radius: Pixels, gap: Pixels, palette: &Palette) -> Div {
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Shown(pub Option<Bounds<Pixels>>);
+
+impl Global for Shown {}
+
+pub fn shown_when(focused: bool) -> impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static {
+    move |bounds, _, cx| {
+        if focused {
+            cx.set_global(Shown(Some(bounds)));
+        }
+    }
+}
+
+pub fn tab_stop(id: &SharedString, window: &mut Window, cx: &mut App) -> FocusHandle {
+    held(id, window, cx).read(cx).focus.clone()
+}
+
+#[must_use]
+pub fn keyed(focus: &FocusHandle, window: &Window) -> bool {
+    focus.is_focused(window) && window.last_input_was_keyboard()
+}
+
+// NOTE: a pointer press on a grid control leaves the focus in the search field; Tab still reaches it.
+pub fn press_keeps_focus<E: InteractiveElement>(element: E) -> E {
+    element.capture_any_mouse_down(|_, window, _| window.prevent_default())
+}
+
+pub fn ring(radius: Pixels, gap: Pixels, palette: &Palette) -> Div {
     let out = gap + FOCUS_RING;
     div()
         .absolute()
@@ -82,6 +110,7 @@ impl RenderOnce for IconButton {
             key,
             look,
             danger,
+            claim,
             palette,
             click,
             tip,
@@ -91,7 +120,11 @@ impl RenderOnce for IconButton {
             let held = state.read(cx);
             (held.focus.clone(), held.bounds)
         };
-        let keyed = focus.is_focused(window) && window.last_input_was_keyboard();
+        if claim {
+            let claimed = focus.clone();
+            window.defer(cx, move |window, cx| claimed.focus(window, cx));
+        }
+        let keyed = keyed(&focus, window);
         let mut shown = Tip::above(TipOwner::Button(id.clone()), label.clone(), over);
         shown.key = key;
         let stress = if danger { palette.error } else { palette.text };
@@ -99,6 +132,11 @@ impl RenderOnce for IconButton {
             RADIUS_M
         } else {
             RADIUS
+        };
+        let gap = if matches!(look, Look::Boxed { .. } | Look::Segment { chosen: true }) {
+            HAIRLINE
+        } else {
+            Pixels::ZERO
         };
         let hovering = state.clone();
         let measuring = state;
@@ -150,8 +188,7 @@ impl RenderOnce for IconButton {
                 }
             })
             .when(keyed, |this| {
-                this.text_color(stress)
-                    .child(ring(radius, Pixels::ZERO, &palette))
+                this.text_color(stress).child(ring(radius, gap, &palette))
             })
             .on_click(move |event, window, cx| click(event, window, cx))
             .on_hover(move |hovered, window, cx| {
@@ -159,8 +196,9 @@ impl RenderOnce for IconButton {
                 shown.over = hovering.read(cx).bounds;
                 tip(*hovered, shown, window, cx);
             })
-            .on_prepaint(move |bounds, _, cx| {
+            .on_prepaint(move |bounds, window, cx| {
                 measuring.update(cx, |held, _| held.bounds = bounds);
+                shown_when(keyed)(bounds, window, cx);
             })
             .child(Icon::new(icon).size(ICON))
             .when(keyed, |this| this.child(tip_layer(&shown, &palette)))
@@ -181,6 +219,8 @@ pub struct TextButton {
     pub icon: Option<IconName>,
     pub cap: Option<String>,
     pub tone: Tone,
+    pub scrolls: bool,
+    pub claim: bool,
     pub palette: Palette,
     pub click: OnClick,
 }
@@ -201,13 +241,20 @@ impl RenderOnce for TextButton {
             icon,
             cap,
             tone,
+            scrolls,
+            claim,
             palette,
             click,
         } = self;
-        let focus = held(&id, window, cx).read(cx).focus.clone();
-        let keyed = focus.is_focused(window) && window.last_input_was_keyboard();
+        let focus = tab_stop(&id, window, cx);
+        if claim {
+            let claimed = focus.clone();
+            window.defer(cx, move |window, cx| claimed.focus(window, cx));
+        }
+        let keyed = keyed(&focus, window);
         let gap = match tone {
-            Tone::Quiet | Tone::Edge => Pixels::ZERO,
+            Tone::Quiet => Pixels::ZERO,
+            Tone::Edge => HAIRLINE,
             Tone::Primary | Tone::PrimarySmall => FOCUS_RING,
         };
         let (hover, icon_colour) = match tone {
@@ -218,6 +265,7 @@ impl RenderOnce for TextButton {
             .id(id)
             .track_focus(&focus)
             .role(Role::Button)
+            .aria_label(label.clone())
             .relative()
             .flex_shrink_0()
             .rounded(RADIUS)
@@ -254,6 +302,7 @@ impl RenderOnce for TextButton {
             })
             .hover(move |style| style.bg(hover))
             .when(keyed, |this| this.child(ring(RADIUS, gap, &palette)))
+            .on_prepaint(shown_when(keyed && scrolls))
             .on_click(move |event, window, cx| click(event, window, cx))
             .when_some(icon, |this, icon| {
                 this.child(Icon::new(icon).size(ICON).text_color(icon_colour))
@@ -274,6 +323,7 @@ pub struct Field<'a> {
     pub label: &'static str,
     pub placeholder: &'static str,
     pub mono: Option<SharedString>,
+    pub ringed: bool,
 }
 
 pub fn field(field: Field<'_>, palette: &Palette, window: &Window, cx: &App) -> Div {
@@ -282,9 +332,11 @@ pub fn field(field: Field<'_>, palette: &Palette, window: &Window, cx: &App) -> 
         label,
         placeholder,
         mono,
+        ringed,
     } = field;
     let input = state.read(cx);
     let focused = input.focus_handle(cx).is_focused(window);
+    let keyed = focused && ringed;
     let empty = input.value().is_empty();
     let size = if mono.is_some() { SMALL } else { TEXT };
     h_flex()
@@ -292,14 +344,13 @@ pub fn field(field: Field<'_>, palette: &Palette, window: &Window, cx: &App) -> 
         .min_w_0()
         .h(FIELD)
         .px(SPACE_L)
+        .relative()
         .rounded(RADIUS)
         .bg(palette.window)
         .border_1()
-        .border_color(if focused {
-            palette.accent
-        } else {
-            palette.edge
-        })
+        .border_color(palette.edge)
+        .when(keyed, |this| this.child(ring(RADIUS, HAIRLINE, palette)))
+        .on_prepaint(shown_when(keyed))
         .child(
             div()
                 .relative()

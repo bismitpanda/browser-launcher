@@ -3,22 +3,24 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{ElementExt as _, Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Bounds, BoxShadow, ClickEvent, FontWeight, HighlightStyle,
+    AnyElement, App, Bounds, BoxShadow, ClickEvent, FocusHandle, FontWeight, HighlightStyle,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledText, TextRun, Toggled, Window, div, font,
-    point,
+    StatefulInteractiveElement as _, Styled as _, StyledText, Toggled, Window, div, point,
 };
 
 use crate::address::{Address, fitted, fitted_middle};
+use crate::controls::{press_keeps_focus, ring};
+use crate::measure;
 use crate::message::{Message, Slot};
 use crate::metrics::{
     CARD, CARD_GAP, CARD_INSET, CARD_INSET_BESIDE_BUTTON, CARD_RADIUS, CHECK_EDGE, CHECK_GAP,
-    CHECK_INSET, CHECK_MARK, GUTTER, ICON, ICON_BUTTON, LINE, RADIUS, RADIUS_XS, TEXT,
+    CHECK_INSET, CHECK_MARK, FOCUS_RING, GUTTER, ICON, ICON_BUTTON, LINE, RADIUS, RADIUS_XS, TEXT,
 };
 use crate::palette::Palette;
 
 pub const ALWAYS_USE: &str = "Always use this profile";
 pub const DISMISS: &str = "Dismiss";
+const OPEN_LINK: &str = "Choose a profile to open";
 
 pub enum Content {
     Link { address: Address, always: bool },
@@ -35,7 +37,13 @@ pub type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub type OnHover = Box<dyn Fn(&bool, &mut Window, &mut App)>;
 pub type OnBounds = Box<dyn FnOnce(Bounds<Pixels>, &mut Window, &mut App)>;
 
+pub struct Check {
+    pub focus: FocusHandle,
+    pub keyed: bool,
+}
+
 pub struct CardHandlers {
+    pub check: Check,
     pub toggle: OnClick,
     pub hover: OnHover,
     pub bounds: OnBounds,
@@ -44,12 +52,20 @@ pub struct CardHandlers {
 
 pub fn card(look: CardLook, palette: &Palette, handlers: CardHandlers) -> AnyElement {
     let CardHandlers {
+        check,
         toggle,
         hover,
         bounds,
         dismiss,
     } = handlers;
     let error = matches!(look.content, Content::Text(_));
+    let name = match &look.content {
+        Content::Link { address, .. } => format!(
+            "{OPEN_LINK} {}{}{}",
+            address.scheme, address.domain, address.rest
+        ),
+        Content::Text(message) => shown(message),
+    };
     let (fill, mark, icon) = if error {
         (palette.error_band, palette.error, IconName::CircleAlert)
     } else {
@@ -61,7 +77,7 @@ pub fn card(look: CardLook, palette: &Palette, handlers: CardHandlers) -> AnyEle
             .min_w_0()
             .gap(CARD_GAP)
             .child(address_line(address, palette))
-            .child(checkbox(always, palette, toggle))
+            .child(checkbox(always, &check, palette, toggle))
             .into_any_element(),
         Content::Text(message) => {
             let tells = message.cause.is_some();
@@ -88,6 +104,7 @@ pub fn card(look: CardLook, palette: &Palette, handlers: CardHandlers) -> AnyEle
         .text_size(TEXT)
         .line_height(LINE)
         .role(if error { Role::Alert } else { Role::Status })
+        .aria_label(name)
         .child(Icon::new(icon).size(ICON).text_color(mark))
         .child(body)
         .children(dismiss)
@@ -127,7 +144,7 @@ fn address_line(address: Address, palette: &Palette) -> impl IntoElement {
         .child(rest)
 }
 
-fn checkbox(always: bool, palette: &Palette, toggle: OnClick) -> impl IntoElement {
+fn checkbox(always: bool, check: &Check, palette: &Palette, toggle: OnClick) -> impl IntoElement {
     let hover = palette.hover;
     let edge = BoxShadow {
         color: palette.secondary,
@@ -137,6 +154,7 @@ fn checkbox(always: bool, palette: &Palette, toggle: OnClick) -> impl IntoElemen
         inset: true,
     };
     let mark = div()
+        .relative()
         .flex_shrink_0()
         .size(ICON)
         .flex()
@@ -153,9 +171,12 @@ fn checkbox(always: bool, palette: &Palette, toggle: OnClick) -> impl IntoElemen
             } else {
                 this.shadow(vec![edge])
             }
+        })
+        .when(check.keyed, |this| {
+            this.child(ring(RADIUS_XS, FOCUS_RING, palette))
         });
-    h_flex()
-        .id("always")
+    press_keeps_focus(h_flex().id("always").track_focus(&check.focus))
+        .relative()
         .flex_shrink_0()
         .h(ICON_BUTTON)
         .px(CHECK_INSET)
@@ -208,21 +229,7 @@ fn body_room(window: &Window, dismissible: bool) -> Pixels {
 }
 
 fn width(text: &str, weight: FontWeight, family: &SharedString, window: &Window) -> Pixels {
-    let run = TextRun {
-        len: text.len(),
-        font: gpui_kit::Font {
-            weight,
-            ..font(family.clone())
-        },
-        color: gpui_kit::black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    window
-        .text_system()
-        .shape_line(SharedString::from(text.to_owned()), TEXT, &[run], None)
-        .width()
+    measure::width(text, TEXT, weight, family, window)
 }
 
 pub fn fitted_address(link: &Link, family: &SharedString, window: &Window) -> Address {

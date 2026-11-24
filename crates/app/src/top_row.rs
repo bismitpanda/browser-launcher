@@ -6,10 +6,12 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, Div, Entity, FontWeight, InteractiveElement as _, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
+    App, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Toggled, ViewElement, Window, div,
 };
 
+use crate::controls::{keyed, press_keeps_focus, ring, tab_stop};
 use crate::filter_row::Entry;
 use crate::metrics::{
     CONTROL, GUTTER, HAIRLINE, ICON, RADIUS, RADIUS_M, SEARCH_TEXT, SEGMENT, SPACE_2XL, SPACE_L,
@@ -20,6 +22,7 @@ use crate::palette::Palette;
 pub type Select = Rc<dyn Fn(&Filter, &mut Window, &mut App)>;
 
 const SEARCH: &str = "Search profiles";
+const FILTER: &str = "Folder";
 
 pub fn search_field(window: &mut Window, cx: &mut Context<InputState>) -> InputState {
     InputState::new(window, cx)
@@ -85,42 +88,91 @@ pub fn top_row(
         })
 }
 
-fn segments(entries: &[Entry], selected: Filter, select: &Select, palette: &Palette) -> Div {
+fn segments(
+    entries: &[Entry],
+    selected: Filter,
+    select: &Select,
+    palette: &Palette,
+) -> impl IntoElement {
     h_flex()
+        .id("filter")
+        .role(Role::RadioGroup)
+        .aria_label(FILTER)
         .flex_shrink_0()
         .h(CONTROL)
         .p(SPACE_XS)
         .gap(SPACE_XS)
         .rounded(RADIUS)
         .bg(palette.track)
-        .children(entries.iter().enumerate().map(|(index, entry)| {
-            let chosen = entry.filter == selected;
-            let filter = entry.filter;
-            let select = Rc::clone(select);
-            h_flex()
-                .id(("filter", index))
-                .h(SEGMENT)
-                .pl(SPACE_M)
-                .pr(SPACE_L)
-                .gap(SPACE_S)
-                .rounded(RADIUS_M)
-                .text_size(TEXT)
-                .font_weight(FontWeight::MEDIUM)
-                .role(Role::RadioButton)
-                .aria_label(entry.label.clone())
-                .map(|this| {
-                    if chosen {
-                        this.bg(palette.thumb)
-                            .text_color(palette.text)
-                            .shadow(vec![palette.outline()])
-                    } else {
-                        let text = palette.text;
-                        this.text_color(palette.secondary)
-                            .hover(move |style| style.text_color(text))
-                    }
-                })
-                .on_click(move |_, window, cx| select(&filter, window, cx))
-                .child(Icon::new(entry.icon).size(ICON))
-                .child(entry.label.clone())
+        .children(entries.iter().enumerate().map(|(index, entry)| Segment {
+            id: format!("filter-{index}").into(),
+            entry: entry.clone(),
+            chosen: entry.filter == selected,
+            palette: *palette,
+            select: Rc::clone(select),
         }))
+}
+
+struct Segment {
+    id: SharedString,
+    entry: Entry,
+    chosen: bool,
+    palette: Palette,
+    select: Select,
+}
+
+impl IntoElement for Segment {
+    type Element = ViewElement<Self>;
+
+    fn into_element(self) -> Self::Element {
+        ViewElement::new(self)
+    }
+}
+
+impl RenderOnce for Segment {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            id,
+            entry,
+            chosen,
+            palette,
+            select,
+        } = self;
+        let focus = tab_stop(&id, window, cx);
+        let filter = entry.filter;
+        press_keeps_focus(h_flex().id(id).track_focus(&focus))
+            .relative()
+            .h(SEGMENT)
+            .pl(SPACE_M)
+            .pr(SPACE_L)
+            .gap(SPACE_S)
+            .rounded(RADIUS_M)
+            .text_size(TEXT)
+            .font_weight(FontWeight::MEDIUM)
+            .role(Role::RadioButton)
+            .aria_label(entry.label.clone())
+            .aria_toggled(if chosen {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .map(|this| {
+                if chosen {
+                    this.bg(palette.thumb)
+                        .text_color(palette.text)
+                        .shadow(vec![palette.outline()])
+                } else {
+                    let text = palette.text;
+                    this.text_color(palette.secondary)
+                        .hover(move |style| style.text_color(text))
+                }
+            })
+            .when(keyed(&focus, window), |this| {
+                let gap = if chosen { HAIRLINE } else { Pixels::ZERO };
+                this.child(ring(RADIUS_M, gap, &palette))
+            })
+            .on_click(move |_, window, cx| select(&filter, window, cx))
+            .child(Icon::new(entry.icon).size(ICON))
+            .child(entry.label)
+    }
 }

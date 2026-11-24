@@ -2,7 +2,8 @@
 
 A picker for browser profiles, for Linux, macOS and Windows.
 
-> **Status: early.** What it is built to do is written, except that a Firefox-family profile shows its initials instead of its avatar, and Zen, LibreWolf and Floorp profiles are not read on Windows. On Linux it is built and tested, and the deb, the rpm and the pacman package are built and read back.
+> **Status: early.** The interface is complete: it works by keyboard alone, holds its contrast in both themes and names every control for screen readers.
+> What it is built to do is written, except that a Firefox-family profile shows its initials instead of its avatar, and Zen, LibreWolf and Floorp profiles are not read on Windows. On Linux it is built and tested, and the deb, the rpm and the pacman package are built and read back.
 > The macOS and Windows code is checked only by CI, and the AppImage, the macOS app and disk image and the Windows installer are built only by the release workflow; neither workflow has run, and no package has been installed on a machine.
 
 Each browser shows its own profiles in its own picker, in a fixed order, with no search and no grouping, and no picker knows about another browser's profiles. browser-launcher reads the profiles of every browser on the machine and shows them as one grid.

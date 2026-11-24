@@ -7,9 +7,10 @@ use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, ElementId, FontWeight, HighlightStyle,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels,
     RenderImage, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    StyledText, TextRun, Window, div, font, img,
+    StyledText, Window, div, img,
 };
 
+use crate::measure;
 use crate::metrics::{
     AVATAR, AVATAR_LEFT, BADGE, BADGE_OFFSET, DIGIT, INITIALS, INITIALS_LINE, LINE, NAME_LINE,
     NAME_TOP, RADIUS_XS, RING, SMALL, SPACE_M, SPACE_XS, TEXT, TILE_HEIGHT, TILE_RADIUS,
@@ -21,6 +22,7 @@ use crate::palette::{Palette, Swatch};
 const NAME_LINES: usize = 2;
 
 const GROUP: &str = "tile";
+const PINNED: &str = "Pinned";
 
 #[derive(Clone)]
 pub enum Face {
@@ -34,6 +36,7 @@ pub struct Look {
     pub badge: Option<Arc<RenderImage>>,
     pub digit: Option<usize>,
     pub selected: bool,
+    pub pinned: bool,
     pub name: Name,
 }
 
@@ -68,6 +71,7 @@ where
         badge,
         digit,
         selected,
+        pinned,
         name,
     } = look;
     let ground = if selected {
@@ -81,6 +85,8 @@ where
         .group(GROUP)
         .role(Role::Button)
         .aria_label(label)
+        .aria_selected(selected)
+        .when(pinned, |this| this.aria_description(PINNED))
         .relative()
         .flex_shrink_0()
         .w(TILE_WIDTH)
@@ -230,22 +236,6 @@ fn digit_cap(digit: usize, selected: bool, palette: &Palette) -> impl IntoElemen
 }
 
 pub fn name_lines(name: &str, window: &Window, family: &SharedString) -> NameLines {
-    let measure = |text: &str| {
-        let run = TextRun {
-            len: text.len(),
-            font: gpui_kit::Font {
-                weight: FontWeight::MEDIUM,
-                ..font(family.clone())
-            },
-            color: gpui_kit::black(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        window
-            .text_system()
-            .shape_line(SharedString::from(text.to_owned()), TEXT, &[run], None)
-            .width()
-    };
+    let measure = |text: &str| measure::width(text, TEXT, FontWeight::MEDIUM, family, window);
     lay_out(name, TILE_WIDTH - SPACE_XS * 2., measure)
 }

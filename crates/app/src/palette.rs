@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, BoxShadow, Hsla, Pixels, point, rgb};
 

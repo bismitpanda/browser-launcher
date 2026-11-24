@@ -30,6 +30,17 @@ use crate::settings_view::Draw;
 pub const TITLE: &str = "Folders";
 const NEW_FOLDER: &str = "New folder name";
 const LAYER: usize = 2;
+pub const NEW_FOLDER_ICON: &str = "new-folder-icon";
+
+#[must_use]
+pub fn rename_button(folder: FolderId) -> String {
+    format!("rename-{}", folder.0)
+}
+
+#[must_use]
+pub fn delete_button(folder: FolderId) -> String {
+    format!("delete-{}", folder.0)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconFor {
@@ -92,6 +103,7 @@ fn button(
     click: OnClick,
 ) -> IconButton {
     IconButton {
+        claim: draw.claims(&id),
         id: id.into(),
         icon,
         label: label.into(),
@@ -114,7 +126,7 @@ fn chooser_button(
 ) -> IconButton {
     let id = match target {
         IconFor::Folder(folder) => format!("folder-icon-{}", folder.0),
-        IconFor::New => "new-folder-icon".to_owned(),
+        IconFor::New => NEW_FOLDER_ICON.to_owned(),
     };
     button(
         id,
@@ -174,6 +186,7 @@ pub fn folders_view(
                             label: "Folder name",
                             placeholder: "Folder name",
                             mono: None,
+                            ringed: draw.rings(&form.new_name),
                         },
                         palette,
                         window,
@@ -191,7 +204,7 @@ pub fn folders_view(
                                     "Save the name".to_owned(),
                                     Look::Plain { fill: hover },
                                     draw,
-                                    clicked(cx, Picker::save_rename),
+                                    clicked(cx, |picker, _, cx| picker.save_rename(cx)),
                                 )
                             })
                             .child(IconButton {
@@ -202,9 +215,7 @@ pub fn folders_view(
                                     "Keep the old name".to_owned(),
                                     Look::Plain { fill: hover },
                                     draw,
-                                    clicked(cx, |picker, window, cx| {
-                                        picker.stop_renaming(window, cx);
-                                    }),
+                                    clicked(cx, |picker, _, cx| picker.stop_renaming(cx)),
                                 )
                             }),
                     );
@@ -230,7 +241,7 @@ pub fn folders_view(
                         .flex_shrink_0()
                         .gap(SPACE_XS)
                         .child(button(
-                            format!("rename-{}", id.0),
+                            rename_button(id),
                             IconName::Pencil,
                             format!("Rename {}", shelf.name),
                             Look::Plain { fill: hover },
@@ -242,14 +253,12 @@ pub fn folders_view(
                         .child(IconButton {
                             danger: true,
                             ..button(
-                                format!("delete-{}", id.0),
+                                delete_button(id),
                                 IconName::Trash,
                                 format!("Delete {}", shelf.name),
                                 Look::Plain { fill: hover },
                                 draw,
-                                clicked(cx, move |picker, window, cx| {
-                                    picker.delete_folder(id, window, cx);
-                                }),
+                                clicked(cx, move |picker, _, cx| picker.delete_folder(id, cx)),
                             )
                         }),
                 )
@@ -273,6 +282,7 @@ pub fn folders_view(
                 label: NEW_FOLDER,
                 placeholder: NEW_FOLDER,
                 mono: None,
+                ringed: draw.rings(&form.name),
             },
             palette,
             window,
@@ -310,6 +320,7 @@ pub fn folders_view(
                 .text_size(SMALL)
                 .line_height(LINE)
                 .role(Role::Status)
+                .aria_label(offer.line.clone())
                 .child(
                     Icon::new(IconName::Check)
                         .size(ICON)
@@ -322,8 +333,10 @@ pub fn folders_view(
                     icon: None,
                     cap: None,
                     tone: Tone::Edge,
+                    scrolls: true,
+                    claim: false,
                     palette: *palette,
-                    click: clicked(cx, Picker::undo_delete),
+                    click: clicked(cx, |picker, _, cx| picker.undo_delete(cx)),
                 })
                 .into_any_element(),
         );

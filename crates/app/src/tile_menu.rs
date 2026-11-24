@@ -6,12 +6,13 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Div, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Pixels, Point, Size, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred,
-    div, point,
+    Pixels, Point, Role, Size, StatefulInteractiveElement as _, Styled as _, Toggled, Window,
+    anchored, deferred, div, point,
 };
 
 use crate::action::{Cursor, Line, Spot, sublines};
 use crate::caps::{bare, face};
+use crate::footer::MORE;
 use crate::metrics::{
     HAIRLINE, ICON, MENU_ROW, MENU_WIDTH, POPOVER_RADIUS, RADIUS, SMALL, SPACE_L, SPACE_M,
     SPACE_XS, SUBMENU_WIDTH, TEXT,
@@ -58,18 +59,35 @@ pub fn menu_layer(
         } else {
             main_left + MENU_WIDTH + SPACE_XS
         };
+        let title = match menu.lines.get(menu.cursor.row) {
+            Some(Line::Submenu { label, .. }) => label.clone(),
+            _ => String::new(),
+        };
         panel(SUBMENU_WIDTH, palette)
+            .id("tile-submenu")
+            .role(Role::Menu)
+            .aria_label(title)
             .absolute()
             .top(top)
             .left(inside(beside, SUBMENU_WIDTH, viewport.width) - main_left)
-            .children(rows(lines, Some(highlighted), Spot::Sub, palette, on, cx))
+            .children(rows(
+                lines,
+                (Some(highlighted), false),
+                Spot::Sub,
+                palette,
+                on,
+                cx,
+            ))
             .into_any_element()
     });
     let main = panel(MENU_WIDTH, palette)
+        .id("tile-menu")
+        .role(Role::Menu)
+        .aria_label(MORE)
         .relative()
         .children(rows(
             &menu.lines,
-            Some(menu.cursor.row),
+            (Some(menu.cursor.row), menu.cursor.sub.is_some()),
             Spot::Main,
             palette,
             on,
@@ -128,7 +146,7 @@ fn height_of(lines: &[Line]) -> Pixels {
 
 fn rows(
     lines: &[Line],
-    highlighted: Option<usize>,
+    (highlighted, sub_open): (Option<usize>, bool),
     spot: fn(usize) -> Spot,
     palette: &Palette,
     on: &OnMenu,
@@ -156,11 +174,25 @@ fn rows(
             let (hovered, chosen) = (Rc::clone(on), Rc::clone(on));
             let at = spot(index);
             let icon_colour = if lit { palette.text } else { palette.secondary };
+            let role = match at {
+                Spot::Main(_) => Role::MenuItem,
+                Spot::Sub(_) => Role::MenuItemRadio,
+            };
             h_flex()
                 .id(match at {
                     Spot::Main(row) => ("tile-menu-main", row),
                     Spot::Sub(row) => ("tile-menu-sub", row),
                 })
+                .role(role)
+                .aria_label(label.clone())
+                .when(role == Role::MenuItemRadio, |this| {
+                    this.aria_toggled(if checked {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    })
+                })
+                .when(opens, |this| this.aria_expanded(lit && sub_open))
                 .h(MENU_ROW)
                 .pl(SPACE_L)
                 .pr(SPACE_M)

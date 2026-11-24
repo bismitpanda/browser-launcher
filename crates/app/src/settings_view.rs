@@ -6,18 +6,20 @@ use browser_launcher_core::settings::{BrowserId, Theme};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{ElementExt as _, FocusableExt as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, RenderImage, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, img,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EntityId, FocusHandle,
+    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, RenderImage, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, img,
 };
 
-use crate::controls::{Field, IconButton, Look, OnClick, OnTip, TextButton, Tone, field};
+use crate::controls::{
+    Field, IconButton, Look, OnClick, OnTip, TextButton, Tone, field, ring, shown_when,
+};
 use crate::metrics::{
-    DOMAIN, FIELD_LABEL, ICON, ICON_SEGMENTS, LINE, MINI_AVATAR, RADIUS, ROW_ICON, SMALL,
-    SPACE_2XS, SPACE_M, SPACE_S, SPACE_XL,
+    DOMAIN, FIELD_LABEL, FOCUS_RING, ICON, ICON_SEGMENTS, LINE, MINI_AVATAR, RADIUS, ROW_ICON,
+    SMALL, SPACE_2XS, SPACE_M, SPACE_S, SPACE_XL, SWITCH_RADIUS,
 };
 use crate::palette::Palette;
 use crate::picker::{Picker, clicked};
@@ -28,6 +30,19 @@ use crate::tile::Face;
 pub const TITLE: &str = "Settings";
 const PROGRAM: &str = "Program";
 const DATA_FOLDER: &str = "Data folder";
+const CLOSE: &str = "Close after opening a profile";
+pub const ADD_BROWSER: &str = "add-browser";
+pub const OPEN_DATA_FOLDER: &str = "open-data-folder";
+
+#[must_use]
+pub fn browser_trash(browser: BrowserId) -> String {
+    format!("remove-browser-{}", browser.0)
+}
+
+#[must_use]
+pub fn rule_trash(index: usize) -> String {
+    format!("remove-rule-{index}")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
@@ -46,6 +61,7 @@ pub enum PathField {
 pub struct SettingsForm {
     pub program: Entity<InputState>,
     pub data_folder: Entity<InputState>,
+    pub switch: FocusHandle,
     pub adding: bool,
     pub refusal: Option<(Group, String)>,
 }
@@ -55,6 +71,7 @@ impl SettingsForm {
         Self {
             program: cx.new(|cx| InputState::new(window, cx)),
             data_folder: cx.new(|cx| InputState::new(window, cx)),
+            switch: cx.focus_handle(),
             adding: false,
             refusal: None,
         }
@@ -101,6 +118,20 @@ pub struct Facts<'a> {
 pub struct Draw<'a> {
     pub palette: &'a Palette,
     pub tip: &'a OnTip,
+    pub claim: Option<&'a str>,
+    pub ringed: Option<EntityId>,
+}
+
+impl Draw<'_> {
+    #[must_use]
+    pub fn claims(&self, id: &str) -> bool {
+        self.claim == Some(id)
+    }
+
+    #[must_use]
+    pub fn rings(&self, field: &Entity<InputState>) -> bool {
+        self.ringed == Some(field.entity_id())
+    }
 }
 
 pub fn settings_view(
@@ -110,7 +141,7 @@ pub fn settings_view(
     cx: &Context<Picker>,
 ) -> Vec<AnyElement> {
     vec![
-        general(facts, draw, cx),
+        general(facts, draw, window, cx),
         browsers(facts, draw, window, cx),
         sites(facts, draw, cx),
         data(facts, draw, cx),
@@ -134,8 +165,10 @@ fn icon_button(
     draw: &Draw<'_>,
     click: OnClick,
 ) -> IconButton {
+    let id = id.into();
     IconButton {
-        id: id.into(),
+        claim: draw.claims(&id),
+        id,
         icon,
         label: label.into(),
         key: None,
@@ -149,11 +182,23 @@ fn icon_button(
     }
 }
 
-fn general(facts: &Facts<'_>, draw: &Draw<'_>, cx: &Context<Picker>) -> AnyElement {
+fn general(
+    facts: &Facts<'_>,
+    draw: &Draw<'_>,
+    window: &Window,
+    cx: &Context<Picker>,
+) -> AnyElement {
     let palette = draw.palette;
     let close = cx.listener(|picker, close: &bool, _, cx| {
+        cx.stop_propagation();
         picker.set_close_after_launch(*close, cx);
     });
+    let flipped = !facts.close;
+    let flip = cx.listener(move |picker, _: &ClickEvent, _, cx| {
+        picker.set_close_after_launch(flipped, cx);
+    });
+    let switch = &facts.form.switch;
+    let switch_keyed = switch.contains_focused(window, cx) && window.last_input_was_keyboard();
     let segments = THEMES.map(|theme| {
         let (id, icon) = match theme {
             Theme::System => ("theme-system", IconName::Monitor),
@@ -178,14 +223,25 @@ fn general(facts: &Facts<'_>, draw: &Draw<'_>, cx: &Context<Picker>) -> AnyEleme
     });
     let rows = vec![
         row(false)
-            .child(div().flex_1().child("Close after opening a profile"))
+            .id("close-after-launch-row")
+            .on_click(flip)
+            .child(div().flex_1().child(CLOSE))
             .child(
-                div().mr(SPACE_S).child(
-                    Switch::new("close-after-launch")
-                        .checked(facts.close)
-                        .accessibility_label("Close after opening a profile")
-                        .on_click(close),
-                ),
+                div()
+                    .relative()
+                    .mr(SPACE_S)
+                    .track_focus(switch)
+                    .child(
+                        Switch::new("close-after-launch")
+                            .checked(facts.close)
+                            .accessibility_label(CLOSE)
+                            .focus_ring(false)
+                            .on_click(close),
+                    )
+                    .on_prepaint(shown_when(switch_keyed))
+                    .when(switch_keyed, |this| {
+                        this.child(ring(SWITCH_RADIUS, FOCUS_RING, palette))
+                    }),
             )
             .into_any_element(),
         row(false)
@@ -257,14 +313,12 @@ fn browsers(
                         ),
                 )
                 .child(icon_button(
-                    format!("remove-browser-{}", id.0),
+                    browser_trash(id),
                     IconName::Trash,
                     format!("Remove {}", added.name),
                     true,
                     draw,
-                    clicked(cx, move |picker, window, cx| {
-                        picker.remove_browser(id, window, cx);
-                    }),
+                    clicked(cx, move |picker, _, cx| picker.remove_browser(id, cx)),
                 ))
                 .into_any_element()
         })
@@ -278,7 +332,7 @@ fn browsers(
         .then(|| facts.form.refusal_for(Group::Browsers))
         .flatten();
     let plus = icon_button(
-        "add-browser",
+        ADD_BROWSER,
         IconName::Plus,
         "Add a browser",
         false,
@@ -337,6 +391,7 @@ fn adding(
                     label: name,
                     placeholder,
                     mono: Some(facts.mono.clone()),
+                    ringed: draw.rings(facts.form.field(path)),
                 },
                 palette,
                 window,
@@ -368,6 +423,8 @@ fn adding(
                 icon: None,
                 cap: None,
                 tone: Tone::Edge,
+                scrolls: true,
+                claim: false,
                 palette: *palette,
                 click: clicked(cx, Picker::cancel_adding),
             })
@@ -377,6 +434,8 @@ fn adding(
                 icon: None,
                 cap: None,
                 tone: Tone::PrimarySmall,
+                scrolls: true,
+                claim: false,
                 palette: *palette,
                 click: clicked(cx, Picker::add_browser),
             })
@@ -464,13 +523,13 @@ fn sites(facts: &Facts<'_>, draw: &Draw<'_>, cx: &Context<Picker>) -> AnyElement
                         .child(name),
                 )
                 .child(icon_button(
-                    format!("remove-rule-{index}"),
+                    rule_trash(index),
                     IconName::Trash,
                     format!("Stop always opening {shown} here"),
                     true,
                     draw,
-                    clicked(cx, move |picker, window, cx| {
-                        picker.remove_rule(host.clone(), window, cx);
+                    clicked(cx, move |picker, _, cx| {
+                        picker.remove_rule(host.clone(), cx);
                     }),
                 ))
                 .into_any_element()
@@ -508,7 +567,7 @@ fn data(facts: &Facts<'_>, draw: &Draw<'_>, cx: &Context<Picker>) -> AnyElement 
                         .child(path.clone()),
                 )
                 .child(icon_button(
-                    "open-data-folder",
+                    OPEN_DATA_FOLDER,
                     IconName::FolderOpen,
                     "Open the data folder",
                     false,

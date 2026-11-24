@@ -10,7 +10,7 @@ use std::time::{Instant, SystemTime};
 
 use browser_launcher_core::catalog::{Profile, ProfileId};
 use browser_launcher_core::instance::{ClaimError, Holder, Request, Requests};
-use browser_launcher_core::layout::FolderIcon;
+use browser_launcher_core::layout::{FolderIcon, Layout};
 use browser_launcher_core::session::{Asking, Delivered, Filter, Session, Shown, View, kept, view};
 use browser_launcher_core::settings::{SettingsEdit, Theme};
 use browser_launcher_core::window::{Activations, Frame, SETTLING, Settle, settle};
@@ -19,21 +19,24 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, FocusableExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, FocusHandle,
-    Focusable as _, FontWeight, InteractiveElement as _, IntoElement, MouseDownEvent,
-    ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, point,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, EntityId,
+    FocusHandle, Focusable as _, FontWeight, InteractiveElement as _, IntoElement, MouseDownEvent,
+    MouseMoveEvent, ParentElement as _, Pixels, PlatformInput, Point, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    point,
 };
 
 use crate::action::{Hint, OPEN};
 use crate::avatar::{Avatar, avatar, initials, swatch};
-use crate::controls::{IconButton, Look as ButtonLook, OnClick, OnTip, TextButton, Tone};
+use crate::controls::{
+    IconButton, Look as ButtonLook, OnClick, OnTip, TextButton, Tone, keyed, ring,
+};
 use crate::empty::{Remedy, empty_state};
 use crate::filter_row::{entries, surviving};
-use crate::first_run::first_run;
+use crate::first_run::{ADD_BY_HAND, first_run};
 use crate::folders::{Room, chooser_top, filed_count};
 use crate::folders_view::{
     self, Chooser, FolderForm, IconFor, Placed as ChooserPlace, Shelf, chooser_height,
@@ -46,11 +49,11 @@ use crate::keys::{self, MENU, Place, SETTINGS, cap};
 use crate::link::{BARE_START_GRACE, Opened, Pending};
 use crate::message::{Body, Card, Events, Held, Message, Slot, stacked};
 use crate::message_view::{
-    CardHandlers, CardLook, Content, DISMISS, card, fitted_address, fitted_message,
+    CardHandlers, CardLook, Check, Content, DISMISS, card, fitted_address, fitted_message,
 };
 use crate::metrics::{
-    AVATAR, BADGE, GUTTER, HAIRLINE, ICON, LINE, MINI_AVATAR, NAME_TILE_LIFT, ROW_ICON, SMALL,
-    SPACE_2XL, SPACE_2XS, SPACE_3XL, SPACE_M, SPACE_XL, SPACE_XS, columns as columns_for,
+    AVATAR, BADGE, GUTTER, HAIRLINE, ICON, LINE, MINI_AVATAR, NAME_TILE_LIFT, RADIUS, ROW_ICON,
+    SMALL, SPACE_2XL, SPACE_2XS, SPACE_3XL, SPACE_M, SPACE_XL, SPACE_XS, columns as columns_for,
 };
 use crate::name::NameLines;
 use crate::notice::{
@@ -70,6 +73,7 @@ pub type SystemSession = Session<SystemDirectories, SystemBrowsers, SystemStarte
 
 const KEY_CONTEXT: &str = "Picker";
 const QUICK_ROW_TITLE: &str = "Pinned and recent";
+const BACK: &str = "back";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -91,6 +95,11 @@ pub struct Picker {
     page: Page,
     focused_page: Option<Drawn>,
     focus: FocusHandle,
+    always: FocusHandle,
+    remedy_focus: FocusHandle,
+    claim: Option<String>,
+    ringed: Option<EntityId>,
+    revealed: Option<FocusHandle>,
     view_scroll: ScrollHandle,
     chooser: Option<Chooser>,
     images: Images,
@@ -118,7 +127,7 @@ pub struct Picker {
     tip: Option<Tip>,
     tip_wait: Option<(TipOwner, Task<()>)>,
     selected_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    _subscriptions: [Subscription; 12],
+    _subscriptions: [Subscription; 13],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,28 +205,38 @@ impl Picker {
             }
         });
         let folders = FolderForm::new(window, cx);
-        let adding = cx.subscribe_in(&folders.name, window, |picker, _, event, window, cx| {
+        let adding = cx.subscribe_in(&folders.name, window, |picker, state, event, window, cx| {
+            picker.field_focus(state, event, window, cx);
             if let InputEvent::PressEnter { .. } = event {
                 picker.add_folder(window, cx);
             }
         });
-        let renaming =
-            cx.subscribe_in(&folders.new_name, window, |picker, _, event, window, cx| {
+        let renaming = cx.subscribe_in(
+            &folders.new_name,
+            window,
+            |picker, state, event, window, cx| {
+                picker.field_focus(state, event, window, cx);
                 if let InputEvent::PressEnter { .. } = event {
-                    picker.save_rename(window, cx);
+                    picker.save_rename(cx);
                 }
-            });
+            },
+        );
         let settings = SettingsForm::new(window, cx);
-        let programs =
-            cx.subscribe_in(&settings.program, window, |picker, _, event, window, cx| {
+        let programs = cx.subscribe_in(
+            &settings.program,
+            window,
+            |picker, state, event, window, cx| {
+                picker.field_focus(state, event, window, cx);
                 if let InputEvent::PressEnter { .. } = event {
                     picker.add_browser(window, cx);
                 }
-            });
+            },
+        );
         let folders_of_data = cx.subscribe_in(
             &settings.data_folder,
             window,
-            |picker, _, event, window, cx| {
+            |picker, state, event, window, cx| {
+                picker.field_focus(state, event, window, cx);
                 if let InputEvent::PressEnter { .. } = event {
                     picker.add_browser(window, cx);
                 }
@@ -236,11 +255,17 @@ impl Picker {
             picker.quit();
             async {}
         });
+        let lost = cx.on_focus_lost(window, |picker, window, cx| picker.refocus(window, cx));
         Self {
             session,
             page: Page::Grid,
             focused_page: None,
             focus: cx.focus_handle(),
+            always: cx.focus_handle().tab_stop(true),
+            remedy_focus: cx.focus_handle(),
+            claim: None,
+            ringed: None,
+            revealed: None,
             view_scroll: ScrollHandle::new(),
             chooser: None,
             images: Images::default(),
@@ -281,6 +306,7 @@ impl Picker {
                 activated,
                 closed,
                 quitting,
+                lost,
             ],
         }
     }
@@ -388,6 +414,27 @@ impl Picker {
         cx.notify();
     }
 
+    fn field_focus(
+        &mut self,
+        state: &Entity<InputState>,
+        event: &InputEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let field = state.entity_id();
+        match event {
+            InputEvent::Focus => {
+                self.ringed = window.last_input_was_keyboard().then_some(field);
+                cx.notify();
+            }
+            InputEvent::Blur if self.ringed == Some(field) => {
+                self.ringed = None;
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
     fn toggle_always(&mut self, cx: &mut Context<Self>) {
         if let Some(pending) = self.link.as_mut() {
             pending.always = !pending.always;
@@ -455,6 +502,9 @@ impl Picker {
             Remedy::AddBrowser => self.start_adding(window, cx),
             Remedy::ClearSearch => self.clear_query(window, cx),
             Remedy::ShowEvery => self.filter = Filter::Every,
+        }
+        if remedy != Remedy::AddBrowser {
+            self.search.update(cx, |state, cx| state.focus(window, cx));
         }
         cx.notify();
     }
@@ -571,6 +621,7 @@ fn matches_label(count: usize) -> String {
 
 struct Drawing<'a> {
     images: &'a mut Images,
+    layout: &'a Layout,
     selected: Option<&'a ProfileId>,
     shared: &'a Rc<Cell<Option<Bounds<Pixels>>>>,
     family: &'a SharedString,
@@ -602,12 +653,29 @@ impl Render for Picker {
                     .ok();
             });
         }
-        let body: Vec<AnyElement> = match self.page {
-            Page::Grid if alone => self.first_run_page(&palette, &tip, window, cx),
-            Page::Grid => self.grid(&palette, &tip, window, cx),
-            Page::Settings => vec![self.settings_page(&palette, &tip, window, cx)],
-            Page::Folders => self.folders_page(&palette, &tip, window, cx),
+        let claim = self.claim.take();
+        let draw = Draw {
+            palette: &palette,
+            tip: &tip,
+            claim: claim.as_deref(),
+            ringed: self.ringed,
         };
+        let body: Vec<AnyElement> = match self.page {
+            Page::Grid if alone => {
+                self.first_run_page(&palette, &tip, draw.claims(ADD_BY_HAND), window, cx)
+            }
+            Page::Grid => self.grid(&palette, &tip, window, cx),
+            Page::Settings => vec![self.settings_page(&draw, window, cx)],
+            Page::Folders => self.folders_page(&draw, window, cx),
+        };
+        if self.page != Page::Grid {
+            let picker = cx.weak_entity();
+            window.on_next_frame(move |window, cx| {
+                picker
+                    .update(cx, |picker, cx| picker.reveal(window, cx))
+                    .ok();
+            });
+        }
         let shown_tip = self.tip.as_ref().map(|tip| tip_layer(tip, &palette));
         v_flex()
             .key_context(KEY_CONTEXT)
@@ -629,10 +697,23 @@ pub fn clicked(
     cx: &Context<Picker>,
     run: impl Fn(&mut Picker, &mut Window, &mut Context<Picker>) + 'static,
 ) -> OnClick {
-    Rc::new(cx.listener(move |picker, _: &ClickEvent, window, cx| {
+    Rc::new(cx.listener(move |picker, event: &ClickEvent, window, cx| {
         picker.hide_tip(cx);
         run(picker, window, cx);
+        if !matches!(event, ClickEvent::Keyboard(_)) {
+            window.on_next_frame(|window, _| window.on_next_frame(rehover));
+        }
     }))
+}
+
+// NOTE: an element drawn under a still pointer takes its hover only from a move; a click sends one.
+fn rehover(window: &mut Window, cx: &mut App) {
+    let moved = MouseMoveEvent {
+        position: window.mouse_position(),
+        pressed_button: None,
+        modifiers: window.modifiers(),
+    };
+    window.dispatch_event(PlatformInput::MouseMove(moved), cx);
 }
 
 impl Picker {
@@ -670,13 +751,15 @@ impl Picker {
         }
     }
 
-    fn back_button(palette: &Palette, cx: &Context<Self>) -> TextButton {
+    fn back_button(palette: &Palette, claim: bool, cx: &Context<Self>) -> TextButton {
         TextButton {
-            id: "back".into(),
+            id: BACK.into(),
             label: "Profiles".into(),
             icon: Some(IconName::ChevronLeft),
             cap: Some("Esc".to_owned()),
             tone: Tone::Quiet,
+            scrolls: false,
+            claim,
             palette: *palette,
             click: clicked(cx, Self::show_grid),
         }
@@ -686,6 +769,7 @@ impl Picker {
         &self,
         palette: &Palette,
         tip: &OnTip,
+        claim: bool,
         window: &Window,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
@@ -718,6 +802,7 @@ impl Picker {
                     empty.sentence,
                     label,
                     clicked(cx, Self::start_adding),
+                    claim,
                     palette,
                 )
                 .into_any_element(),
@@ -728,11 +813,11 @@ impl Picker {
 
     fn settings_page(
         &mut self,
-        palette: &Palette,
-        tip: &OnTip,
+        draw: &Draw<'_>,
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
+        let palette = draw.palette;
         let mono = cx.theme().mono_font_family.clone();
         let session = &self.session;
         let images = &mut self.images;
@@ -780,11 +865,10 @@ impl Picker {
             form: &self.settings,
             mono,
         };
-        let draw = Draw { palette, tip };
-        let column = settings_view(&facts, &draw, window, cx);
+        let column = settings_view(&facts, draw, window, cx);
         sections::view(
             settings_view::TITLE,
-            Self::back_button(palette, cx),
+            Self::back_button(palette, draw.claims(BACK), cx),
             column,
             &self.view_scroll,
             palette,
@@ -794,11 +878,11 @@ impl Picker {
 
     fn folders_page(
         &self,
-        palette: &Palette,
-        tip: &OnTip,
+        draw: &Draw<'_>,
         window: &Window,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
+        let palette = draw.palette;
         let layout = self.session.layout();
         let shelves: Vec<Shelf> = layout
             .folders
@@ -841,20 +925,19 @@ impl Picker {
             };
             chooser_layer(chooser, &placed, viewport, palette, cx)
         });
-        let draw = Draw { palette, tip };
         let column = folders_view::folders_view(
             &shelves,
             &self.folders,
             self.chooser.as_ref(),
             &cap(MENU, cx),
-            &draw,
+            draw,
             window,
             cx,
         );
         let mut shown = vec![
             sections::view(
                 folders_view::TITLE,
-                Self::back_button(palette, cx),
+                Self::back_button(palette, draw.claims(BACK), cx),
                 column,
                 &self.view_scroll,
                 palette,
@@ -889,6 +972,7 @@ impl Picker {
             Self::footer_button(FOLDERS_BUTTON, None, &palette, tip, cx),
             Self::footer_button(SETTINGS_BUTTON, Some(cap(SETTINGS, cx)), &palette, tip, cx),
         ];
+        let remedy_focus = self.remedy_focus.clone();
         let Self {
             session,
             images,
@@ -939,6 +1023,7 @@ impl Picker {
         );
         let mut drawing = Drawing {
             images,
+            layout,
             selected: selected.as_ref(),
             shared: selected_bounds,
             family: &family,
@@ -980,13 +1065,24 @@ impl Picker {
                 scroll.scroll_to_item(index);
             }
         }
+        let remedy_keyed =
+            remedy_focus.contains_focused(window, cx) && window.last_input_was_keyboard();
         let remedy = empty.as_ref().and_then(|empty| empty.remedy).map(|remedy| {
-            Button::new("remedy")
-                .outline()
-                .label(remedy.label())
-                .on_click(cx.listener(move |picker, _: &ClickEvent, window, cx| {
-                    picker.remedy(remedy, window, cx);
-                }))
+            div()
+                .relative()
+                .track_focus(&remedy_focus)
+                .child(
+                    Button::new("remedy")
+                        .outline()
+                        .focus_ring(false)
+                        .label(remedy.label())
+                        .on_click(cx.listener(move |picker, _: &ClickEvent, window, cx| {
+                            picker.remedy(remedy, window, cx);
+                        })),
+                )
+                .when(remedy_keyed, |this| {
+                    this.child(ring(RADIUS, Pixels::ZERO, &palette))
+                })
         });
         let detail = current.map(|profile| Detail {
             icon: drawing.images.icon(profile, ICON, window, cx),
@@ -1119,6 +1215,7 @@ fn tile_element(
         badge: drawing.images.icon(profile, BADGE, window, cx),
         digit,
         selected,
+        pinned: drawing.layout.is_pinned(&profile.id),
         name: Name {
             text,
             emphasis,
@@ -1198,6 +1295,10 @@ impl Picker {
                 let bounds = Rc::new(Cell::new(Bounds::default()));
                 let hovered_bounds = Rc::clone(&bounds);
                 let handlers = CardHandlers {
+                    check: Check {
+                        focus: self.always.clone(),
+                        keyed: keyed(&self.always, window),
+                    },
                     toggle: Box::new(cx.listener(|picker, _: &ClickEvent, _, cx| {
                         picker.toggle_always(cx);
                     })),
@@ -1225,6 +1326,7 @@ impl Picker {
                                 fill: palette.hover_popover,
                             },
                             danger: false,
+                            claim: false,
                             palette: *palette,
                             click: clicked(cx, move |picker, window, cx| {
                                 picker.dismiss(slot, window, cx);
@@ -1269,6 +1371,7 @@ impl Picker {
                 fill: palette.hover,
             },
             danger: false,
+            claim: false,
             palette: *palette,
             click: clicked(cx, open),
             tip: Rc::clone(tip),

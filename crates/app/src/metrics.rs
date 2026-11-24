@@ -68,6 +68,8 @@ pub const TIP_MARGIN: Pixels = SPACE_XL;
 pub const TIP_WIDE: Pixels = px(480.);
 pub const NAME_TILE_LIFT: Pixels = px(-4.);
 pub const FOCUS_RING: Pixels = SPACE_2XS;
+pub const SWITCH_RADIUS: Pixels = px(10.);
+pub const REVEAL_MARGIN: Pixels = SPACE_2XL;
 
 pub const HEADING: Pixels = px(16.);
 pub const HEADING_LINE: Pixels = px(20.);

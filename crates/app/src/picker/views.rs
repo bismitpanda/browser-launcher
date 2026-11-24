@@ -6,14 +6,19 @@ use browser_launcher_core::layout::{Edit, FolderIcon, FolderId};
 use browser_launcher_core::session::Step;
 use browser_launcher_core::settings::{BrowserId, SettingsEdit, Theme};
 use browser_launcher_platform::opener;
-use gpui_kit::{Context, PathPromptOptions, Point, Window};
+use gpui_kit::{Context, PathPromptOptions, Point, Window, point};
 
-use super::{Page, Picker};
+use super::{BACK, Page, Picker};
+use crate::controls::Shown;
+use crate::first_run::ADD_BY_HAND;
+use crate::focus::{Span, after_removal, revealing};
 use crate::folders::{filed_count, folder_refusal, icon_index, stepped_icon, undo_line};
-use crate::folders_view::{Chooser, IconFor, Offer};
+use crate::folders_view::{Chooser, IconFor, NEW_FOLDER_ICON, Offer, delete_button, rename_button};
 use crate::notice::{chooser_line, edit_line, unopened_line};
 use crate::preferences::{browser_refusal, browser_to_add};
-use crate::settings_view::{Group, PathField};
+use crate::settings_view::{
+    ADD_BROWSER, Group, OPEN_DATA_FOLDER, PathField, browser_trash, rule_trash,
+};
 use crate::theme;
 
 type Answer<E> = Result<gpui_kit::Result<Option<Vec<PathBuf>>>, E>;
@@ -47,12 +52,48 @@ impl Picker {
         cx.notify();
     }
 
+    pub(super) fn reveal(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let shown = cx.try_global::<Shown>().and_then(|shown| shown.0);
+        cx.set_global(Shown(None));
+        let focused = window.focused(cx);
+        if focused == self.revealed {
+            return;
+        }
+        self.revealed = focused;
+        let Some(control) = shown else {
+            return;
+        };
+        let viewport = self.view_scroll.bounds();
+        let offset = self.view_scroll.offset();
+        let span = |bounds: gpui_kit::Bounds<gpui_kit::Pixels>| Span {
+            top: bounds.top(),
+            bottom: bounds.bottom(),
+        };
+        if let Some(y) = revealing(
+            span(control),
+            span(viewport),
+            offset.y,
+            -self.view_scroll.max_offset().y,
+        ) {
+            self.view_scroll.set_offset(point(offset.x, y));
+            cx.notify();
+        }
+    }
+
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.enter(Page::Settings, window, cx);
+        self.claim_by_keyboard(BACK, window);
     }
 
     pub(super) fn open_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.enter(Page::Folders, window, cx);
+        self.claim_by_keyboard(BACK, window);
+    }
+
+    fn claim_by_keyboard(&mut self, control: &str, window: &Window) {
+        if window.last_input_was_keyboard() {
+            self.claim = Some(control.to_owned());
+        }
     }
 
     pub(super) fn open_new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -66,6 +107,9 @@ impl Picker {
         self.leave_views(cx);
         self.clear_browser_fields(window, cx);
         self.page = Page::Grid;
+        if self.session.browsers().is_empty() {
+            self.claim_by_keyboard(ADD_BY_HAND, window);
+        }
         cx.notify();
     }
 
@@ -78,7 +122,7 @@ impl Picker {
         if self.chooser.take().is_some() {
             cx.notify();
         } else if self.folders.renaming.is_some() {
-            self.stop_renaming(window, cx);
+            self.stop_renaming(cx);
         } else if self.settings.adding {
             self.cancel_adding(window, cx);
         }
@@ -128,7 +172,7 @@ impl Picker {
         cx.notify();
     }
 
-    pub fn save_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn save_rename(&mut self, cx: &mut Context<Self>) {
         let Some(folder) = self.folders.renaming else {
             return;
         };
@@ -139,26 +183,32 @@ impl Picker {
         {
             Ok(()) => {
                 self.folders.undo = None;
-                self.stop_renaming(window, cx);
+                self.stop_renaming(cx);
             }
             Err(error) => self.folders.rename_refusal = Some(folder_refusal(&error)),
         }
         cx.notify();
     }
 
-    pub fn stop_renaming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.folders.renaming = None;
+    pub fn stop_renaming(&mut self, cx: &mut Context<Self>) {
+        if let Some(folder) = self.folders.renaming.take() {
+            self.claim = Some(rename_button(folder));
+        }
         self.folders.rename_refusal = None;
-        self.focus.focus(window, cx);
         cx.notify();
     }
 
-    pub fn delete_folder(&mut self, folder: FolderId, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn delete_folder(&mut self, folder: FolderId, cx: &mut Context<Self>) {
         let layout = self.session.layout();
         let Some(name) = layout.folder(folder).map(|folder| folder.name.clone()) else {
             return;
         };
         let count = filed_count(layout, folder);
+        let position = layout
+            .folders
+            .iter()
+            .position(|shelf| shelf.id == folder)
+            .unwrap_or_default();
         match self.session.delete_folder(folder) {
             Ok(deleted) => {
                 self.folders.refusal = None;
@@ -176,23 +226,45 @@ impl Picker {
                 {
                     self.chooser = None;
                 }
-                self.focus.focus(window, cx);
+                let folders = &self.session.layout().folders;
+                self.claim = Some(
+                    after_removal(position, folders.len())
+                        .and_then(|next| folders.get(next))
+                        .map_or_else(|| NEW_FOLDER_ICON.to_owned(), |next| delete_button(next.id)),
+                );
             }
             Err(error) => self.folders.refusal = Some(folder_refusal(&error)),
         }
         cx.notify();
     }
 
-    pub fn undo_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn undo_delete(&mut self, cx: &mut Context<Self>) {
         let Some(offer) = self.folders.undo.take() else {
             return;
         };
+        let before: Vec<FolderId> = self
+            .session
+            .layout()
+            .folders
+            .iter()
+            .map(|folder| folder.id)
+            .collect();
         self.folders.refusal = self
             .session
             .edit_layout(&Edit::RestoreFolder(offer.folder))
             .err()
             .map(|error| folder_refusal(&error));
-        self.focus.focus(window, cx);
+        self.claim = self
+            .session
+            .layout()
+            .folders
+            .iter()
+            .find(|folder| !before.contains(&folder.id))
+            .map_or_else(
+                || NEW_FOLDER_ICON.to_owned(),
+                |restored| delete_button(restored.id),
+            )
+            .into();
         cx.notify();
     }
 
@@ -288,7 +360,7 @@ impl Picker {
         self.settings.adding = false;
         self.settings.refusal = None;
         self.clear_browser_fields(window, cx);
-        self.focus.focus(window, cx);
+        self.claim = Some(ADD_BROWSER.to_owned());
         cx.notify();
     }
 
@@ -315,25 +387,43 @@ impl Picker {
         cx.notify();
     }
 
-    pub fn remove_browser(
-        &mut self,
-        browser: BrowserId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn remove_browser(&mut self, browser: BrowserId, cx: &mut Context<Self>) {
+        let position = self
+            .session
+            .settings()
+            .added
+            .iter()
+            .position(|added| added.id == browser)
+            .unwrap_or_default();
         if self.edit_settings(&SettingsEdit::RemoveBrowser(browser), Group::Browsers, cx) {
             self.forget_images();
-            self.focus.focus(window, cx);
+            let added = &self.session.settings().added;
+            self.claim = Some(
+                after_removal(position, added.len())
+                    .and_then(|next| added.get(next))
+                    .map_or_else(|| ADD_BROWSER.to_owned(), |next| browser_trash(next.id)),
+            );
         }
     }
 
-    pub fn remove_rule(&mut self, host: Host, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn remove_rule(&mut self, host: Host, cx: &mut Context<Self>) {
+        let rules = &self.session.layout().rules;
+        let position = rules
+            .iter()
+            .position(|rule| rule.host == host)
+            .unwrap_or_default();
         let refused = self.session.edit_layout(&Edit::RemoveRule(host)).err();
         self.settings.refusal = refused
             .as_ref()
             .map(|error| (Group::Sites, edit_line(error)));
         if refused.is_none() {
-            self.focus.focus(window, cx);
+            self.claim = after_removal(position, self.session.layout().rules.len())
+                .map(rule_trash)
+                .or_else(|| {
+                    self.session
+                        .launcher_dir()
+                        .map(|_| OPEN_DATA_FOLDER.to_owned())
+                });
         }
         cx.notify();
     }

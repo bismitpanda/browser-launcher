@@ -14,6 +14,7 @@ mod filter_row;
 mod first_run;
 #[cfg(test)]
 mod fixture;
+mod focus;
 mod folders;
 mod folders_view;
 mod fonts;
@@ -22,6 +23,7 @@ mod icon;
 mod images;
 mod keys;
 mod link;
+mod measure;
 mod message;
 mod message_view;
 mod metrics;
