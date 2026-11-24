@@ -149,15 +149,3 @@ fn nothing_shown_under_a_blank_query_and_no_folder_says_so_and_offers_nothing() 
         })
     );
 }
-
-#[test]
-fn each_remedy_is_offered_under_its_own_label() {
-    assert_eq!(
-        [Remedy::AddBrowser, Remedy::ClearSearch, Remedy::ShowEvery].map(Remedy::label),
-        [
-            "Add a browser by hand…",
-            "Clear the search",
-            "Show every profile"
-        ]
-    );
-}

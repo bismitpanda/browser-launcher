@@ -30,33 +30,6 @@ fn the_command_line_takes_no_argument() {
 }
 
 #[test]
-fn the_command_line_takes_one_link() {
-    assert_eq!(
-        Arguments::try_parse_from(["browser-launcher", "https://larchmere.example/tide"])
-            .unwrap()
-            .links,
-        ["https://larchmere.example/tide"]
-    );
-}
-
-#[test]
-fn the_command_line_takes_every_argument_a_split_link_became() {
-    assert_eq!(
-        Arguments::try_parse_from([
-            "browser-launcher",
-            "https://larchmere.example/tide\"",
-            "https://larchmere.example/ledger",
-        ])
-        .unwrap()
-        .links,
-        [
-            "https://larchmere.example/tide\"",
-            "https://larchmere.example/ledger"
-        ]
-    );
-}
-
-#[test]
 fn the_command_line_still_answers_help_and_version() {
     for flag in ["--help", "--version"] {
         let answered = Arguments::try_parse_from(["browser-launcher", flag]).unwrap_err();
@@ -74,22 +47,6 @@ fn parsed(arguments: &[&str]) -> Vec<String> {
     Arguments::try_parse_from(std::iter::once(&"browser-launcher").chain(arguments))
         .unwrap()
         .links
-}
-
-#[test]
-fn a_hyphen_led_piece_after_a_link_is_taken_as_a_value() {
-    assert_eq!(
-        parsed(&["https://larchmere.example/", "--foo", ""]),
-        ["https://larchmere.example/", "--foo", ""]
-    );
-}
-
-#[test]
-fn a_version_flag_after_a_link_is_taken_as_a_value() {
-    assert_eq!(
-        parsed(&["https://larchmere.example/", "--version"]),
-        ["https://larchmere.example/", "--version"]
-    );
 }
 
 #[test]

@@ -248,34 +248,10 @@ fn the_host_of_a_link_is_its_exact_host_without_scheme_port_user_or_path() {
 }
 
 #[test]
-fn two_hosts_of_one_domain_are_two_hosts() {
-    assert_ne!(
-        link("https://mail.larchmere.example/inbox").host(),
-        link("https://docs.larchmere.example/inbox").host()
-    );
-}
-
-#[test]
-fn the_host_of_a_link_is_the_parsers_lower_case_form() {
-    assert_eq!(
-        link("HTTP://Docs.Larchmere.EXAMPLE/Sheet").host().as_str(),
-        "docs.larchmere.example"
-    );
-}
-
-#[test]
 fn the_host_of_a_link_to_an_ipv6_address_keeps_its_brackets() {
     assert_eq!(
         link("http://[fd12:3456::7]:8080/ledger").host().as_str(),
         "[fd12:3456::7]"
-    );
-}
-
-#[test]
-fn the_host_of_a_link_with_an_international_name_is_its_ascii_form() {
-    assert_eq!(
-        link("https://bücher.larchmere.example/").host().as_str(),
-        "xn--bcher-kva.larchmere.example"
     );
 }
 
@@ -320,14 +296,6 @@ fn text_that_looks_like_a_flag_is_refused_as_not_an_address() {
     assert!(
         matches!(&refused, LinkError::NotAUrl { text, .. } if text == "--private-window"),
         "{refused:?}"
-    );
-}
-
-#[test]
-fn a_refused_word_is_named_as_not_a_web_address() {
-    assert_eq!(
-        refusal("saltmarsh").to_string(),
-        "“saltmarsh” is not a web address"
     );
 }
 

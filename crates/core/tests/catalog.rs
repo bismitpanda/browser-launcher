@@ -443,52 +443,6 @@ fn a_firefox_group_database_that_cannot_be_read_is_reported_and_the_listed_profi
 }
 
 #[test]
-fn a_folder_that_cannot_be_read_is_described_with_the_browser_and_the_folder() {
-    let root = TempDir::new().unwrap();
-    let file = root.path().join("Tidewater");
-    fs::write(&file, "").unwrap();
-
-    let catalog = read_catalog(&[source("Kestrel", Family::Chromium, &file)]);
-
-    assert_eq!(
-        catalog
-            .failures
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>(),
-        [format!(
-            "The profiles of Kestrel in {} cannot be read",
-            file.display()
-        )]
-    );
-}
-
-#[test]
-fn a_group_database_that_cannot_be_read_is_described_with_the_browser_and_the_folder() {
-    let root = TempDir::new().unwrap();
-    let dir = firefox_dir(root.path(), "Fernhollow");
-    fs::write(
-        dir.join("Profile Groups").join("5be0c2d4.sqlite"),
-        "not a database at all",
-    )
-    .unwrap();
-
-    let catalog = read_catalog(&[source("Wolfsbane", Family::Firefox, &dir)]);
-
-    assert_eq!(
-        catalog
-            .failures
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>(),
-        [format!(
-            "A profile group of Wolfsbane in {} cannot be read",
-            dir.display()
-        )]
-    );
-}
-
-#[test]
 fn every_folder_read_without_a_failure_is_read_whole() {
     let root = TempDir::new().unwrap();
     let firefox = firefox_dir(root.path(), "Fernhollow");

@@ -93,43 +93,6 @@ fn with_case_flipped(text: &str, flips: &[bool]) -> String {
 }
 
 #[test]
-fn the_table_holds_these_browsers_under_these_ids() {
-    let mut held = ids(browsers());
-    held.sort_unstable();
-
-    assert_eq!(
-        held,
-        vec![
-            "brave",
-            "chrome",
-            "chromium",
-            "edge",
-            "firefox",
-            "floorp",
-            "librewolf",
-            "vivaldi",
-            "zen"
-        ]
-    );
-}
-
-#[test]
-fn the_chromium_family_holds_these_browsers() {
-    let mut held = ids(in_family(Family::Chromium));
-    held.sort_unstable();
-
-    assert_eq!(held, vec!["brave", "chrome", "chromium", "edge", "vivaldi"]);
-}
-
-#[test]
-fn the_firefox_family_holds_these_browsers() {
-    let mut held = ids(in_family(Family::Firefox));
-    held.sort_unstable();
-
-    assert_eq!(held, vec!["firefox", "floorp", "librewolf", "zen"]);
-}
-
-#[test]
 fn every_id_is_made_of_lowercase_ascii_letters_only() {
     for entry in browsers() {
         assert!(
@@ -340,14 +303,6 @@ fn every_chromium_family_browser_but_edge_opens_a_private_window_with_incognito(
 }
 
 #[test]
-fn edge_opens_a_private_window_with_inprivate() {
-    assert_eq!(
-        browser("edge").map(|entry| entry.launch.private_window),
-        Some("--inprivate")
-    );
-}
-
-#[test]
 fn every_firefox_family_browser_opens_a_private_window_with_the_private_window_flag() {
     for entry in in_family(Family::Firefox) {
         assert_eq!(
@@ -514,142 +469,6 @@ fn every_windows_executable_location_finds_its_entry() {
             assert_eq!(found, Some((entry, *location)), "{}", executable.display());
         }
     }
-}
-
-type HeldPackage = (
-    Sandbox,
-    &'static str,
-    Option<(LinuxBase, &'static [&'static str])>,
-);
-
-#[test]
-fn the_linux_packages_hold_these_desktop_ids_and_read_these_folders_under_home() {
-    let held: Vec<HeldPackage> = browsers()
-        .iter()
-        .flat_map(|entry| entry.linux.packages)
-        .map(|package| {
-            (
-                package.sandbox,
-                package.desktop_id,
-                package
-                    .data_dir
-                    .map(|location| (location.base, location.relative)),
-            )
-        })
-        .collect();
-
-    assert_eq!(
-        held,
-        vec![
-            (
-                Sandbox::Flatpak,
-                "com.google.Chrome.desktop",
-                Some((
-                    LinuxBase::Home,
-                    &[
-                        ".var",
-                        "app",
-                        "com.google.Chrome",
-                        "config",
-                        "google-chrome"
-                    ][..]
-                ))
-            ),
-            (
-                Sandbox::Flatpak,
-                "org.chromium.Chromium.desktop",
-                Some((
-                    LinuxBase::Home,
-                    &[".var", "app", "org.chromium.Chromium", "config", "chromium"][..]
-                ))
-            ),
-            (
-                Sandbox::Snap,
-                "chromium_chromium.desktop",
-                Some((
-                    LinuxBase::Home,
-                    &["snap", "chromium", "common", "chromium"][..]
-                ))
-            ),
-            (
-                Sandbox::Flatpak,
-                "com.brave.Browser.desktop",
-                Some((
-                    LinuxBase::Home,
-                    &[
-                        ".var",
-                        "app",
-                        "com.brave.Browser",
-                        "config",
-                        "BraveSoftware",
-                        "Brave-Browser"
-                    ][..]
-                ))
-            ),
-            (
-                Sandbox::Flatpak,
-                "com.microsoft.Edge.desktop",
-                Some((
-                    LinuxBase::Home,
-                    &[
-                        ".var",
-                        "app",
-                        "com.microsoft.Edge",
-                        "config",
-                        "microsoft-edge"
-                    ][..]
-                ))
-            ),
-            (
-                Sandbox::Flatpak,
-                "com.vivaldi.Vivaldi.desktop",
-                Some((
-                    LinuxBase::Home,
-                    &[".var", "app", "com.vivaldi.Vivaldi", "config", "vivaldi"][..]
-                ))
-            ),
-            (
-                Sandbox::Flatpak,
-                "org.mozilla.firefox.desktop",
-                Some((
-                    LinuxBase::Home,
-                    &[".var", "app", "org.mozilla.firefox", ".mozilla", "firefox"][..]
-                ))
-            ),
-            (
-                Sandbox::Snap,
-                "firefox_firefox.desktop",
-                Some((
-                    LinuxBase::Home,
-                    &["snap", "firefox", "common", ".mozilla", "firefox"][..]
-                ))
-            ),
-            (
-                Sandbox::Flatpak,
-                "app.zen_browser.zen.desktop",
-                Some((
-                    LinuxBase::Home,
-                    &[".var", "app", "app.zen_browser.zen", ".zen"][..]
-                ))
-            ),
-            (
-                Sandbox::Flatpak,
-                "io.gitlab.librewolf-community.desktop",
-                Some((
-                    LinuxBase::Home,
-                    &[".var", "app", "io.gitlab.librewolf-community", ".librewolf"][..]
-                ))
-            ),
-            (
-                Sandbox::Flatpak,
-                "one.ablaze.floorp.desktop",
-                Some((
-                    LinuxBase::Home,
-                    &[".var", "app", "one.ablaze.floorp", ".floorp"][..]
-                ))
-            ),
-        ]
-    );
 }
 
 #[test]

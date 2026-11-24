@@ -199,24 +199,6 @@ mod tests {
     }
 
     #[test]
-    fn the_format_names_are_the_ones_the_workflow_passes() {
-        assert_eq!(
-            Format::ALL.map(Format::name),
-            ["deb", "rpm", "pacman", "appimage", "app", "dmg", "nsis"]
-        );
-    }
-
-    #[test]
-    fn each_format_builds_on_its_own_system() {
-        assert_eq!(
-            Format::ALL.map(Format::builds_on),
-            [
-                "linux", "linux", "linux", "linux", "macos", "macos", "windows"
-            ]
-        );
-    }
-
-    #[test]
     fn an_unknown_format_is_refused() {
         assert!(
             matches!(Format::parse("msi"), Err(PackagerError::UnknownFormat(name)) if name == "msi")

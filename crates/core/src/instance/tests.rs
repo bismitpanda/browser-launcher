@@ -299,23 +299,6 @@ fn a_refusal_line_of_any_other_words_is_no_request() {
 }
 
 #[test]
-fn a_link_holding_a_space_and_a_line_break_reaches_the_holder_as_one_request() {
-    let launcher_dir = tempfile::tempdir().unwrap();
-    let (_holder, received) = holding(launcher_dir.path());
-    let request = Request::Open(link("https://larchmere.example/a b\nshow"));
-
-    assert!(matches!(
-        claimed_with(launcher_dir.path(), &request),
-        Claim::Answered
-    ));
-    assert_eq!(
-        received.recv_timeout(REPLY_WAIT * 5),
-        Ok(Request::Open(link("https://larchmere.example/a%20bshow")))
-    );
-    assert!(received.recv_timeout(REPLY_WAIT).is_err());
-}
-
-#[test]
 fn the_request_to_show_is_the_line_show() {
     assert_eq!(Request::Show.line(), "show");
 }

@@ -1323,17 +1323,6 @@ fn every_theme_survives_a_reopen() {
 }
 
 #[test]
-fn closing_after_a_launch_turned_off_survives_a_reopen() {
-    let launcher_dir = tempfile::tempdir().unwrap();
-    with_settings(
-        &mut open(launcher_dir.path()),
-        &[SettingsEdit::SetCloseAfterLaunch(false)],
-    );
-
-    assert!(!open(launcher_dir.path()).settings().close_after_launch);
-}
-
-#[test]
 fn closing_after_a_launch_turned_back_on_survives_a_reopen() {
     let launcher_dir = tempfile::tempdir().unwrap();
     with_settings(

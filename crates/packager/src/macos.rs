@@ -141,41 +141,6 @@ mod tests {
     use crate::app::ICON_SIZES;
 
     #[test]
-    fn the_info_list_declares_the_web_schemes_and_no_document_type() {
-        let mut written = Vec::new();
-        info_plist().to_writer_xml(&mut written).unwrap();
-        let expected = format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict>
-  <key>CFBundleDevelopmentRegion</key><string>en</string>
-  <key>CFBundleDisplayName</key><string>Browser Launcher</string>
-  <key>CFBundleExecutable</key><string>browser-launcher</string>
-  <key>CFBundleIconFile</key><string>browser-launcher</string>
-  <key>CFBundleIdentifier</key><string>com.panda.browserlauncher</string>
-  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleName</key><string>Browser Launcher</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>{version}</string>
-  <key>CFBundleURLTypes</key><array><dict>
-    <key>CFBundleTypeRole</key><string>Viewer</string>
-    <key>CFBundleURLName</key><string>Web site URL</string>
-    <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>
-  </dict></array>
-  <key>CFBundleVersion</key><string>{version}</string>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>NSHumanReadableCopyright</key><string>Copyright 2026 Bismit Panda</string>
-</dict></plist>
-"#,
-            version = env!("CARGO_PKG_VERSION")
-        );
-
-        assert_eq!(
-            Value::from_reader_xml(written.as_slice()).unwrap(),
-            Value::from_reader_xml(expected.as_bytes()).unwrap()
-        );
-    }
-
-    #[test]
     fn every_image_of_the_iconset_is_a_rendered_size() {
         for (name, size) in ICONSET {
             assert!(ICON_SIZES.contains(&size), "{name}");

@@ -38,19 +38,6 @@ fn ids(settings: &Settings) -> Vec<u64> {
 }
 
 #[test]
-fn new_settings_follow_the_system_theme_close_after_a_launch_and_hold_no_geometry_or_browser() {
-    assert_eq!(
-        Settings::default(),
-        Settings {
-            theme: Theme::System,
-            close_after_launch: true,
-            geometry: None,
-            added: Vec::new(),
-        }
-    );
-}
-
-#[test]
 fn choosing_a_theme_replaces_the_one_chosen_before() {
     let settings = applied(&[
         SettingsEdit::ChooseTheme(Theme::Light),

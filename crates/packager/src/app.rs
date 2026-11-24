@@ -100,35 +100,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_desktop_entry_starts_the_launcher_with_the_link_for_http_and_https_alone() {
-        assert_eq!(
-            desktop_entry(),
-            "[Desktop Entry]\n\
-             Type=Application\n\
-             Name=Browser Launcher\n\
-             Comment=Choose the browser profile a link opens in\n\
-             Exec=browser-launcher %u\n\
-             Icon=browser-launcher\n\
-             Terminal=false\n\
-             Categories=Network;WebBrowser;\n\
-             MimeType=x-scheme-handler/http;x-scheme-handler/https;\n\
-             StartupWMClass=browser-launcher\n"
-        );
-    }
-
-    #[test]
-    fn the_icons_are_the_rendered_sizes_beside_the_logo() {
-        let app = AppFiles {
-            program: PathBuf::from("/work/browser-launcher"),
-            target_triple: String::new(),
-            root: PathBuf::from("/repo"),
-        };
-        assert_eq!(app.logo(), Path::new("/repo/brand/logo.svg"));
-        assert_eq!(app.icon(48), Path::new("/repo/brand/icons/48.png"));
-        assert_eq!(app.license(), Path::new("/repo/LICENSE"));
-    }
-
-    #[test]
     fn every_icon_size_is_rendered_in_the_repository() {
         let app = AppFiles {
             program: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),

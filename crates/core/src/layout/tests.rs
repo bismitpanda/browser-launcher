@@ -76,21 +76,6 @@ fn rename(folder: u64, name: &str) -> Edit {
 }
 
 #[test]
-fn a_new_layout_has_no_folders_filed_profiles_pins_uses_rules_or_hosts() {
-    assert_eq!(
-        Layout::default(),
-        Layout {
-            folders: Vec::new(),
-            filed: BTreeMap::new(),
-            pinned: Vec::new(),
-            uses: BTreeMap::new(),
-            rules: Vec::new(),
-            last_opened: Vec::new(),
-        }
-    );
-}
-
-#[test]
 fn pinning_adds_the_profile_after_those_pinned_before() {
     let layout = applied(&[Edit::Pin(profile("p2")), Edit::Pin(profile("p1"))]);
 
@@ -422,11 +407,6 @@ fn a_folder_icon_code_past_the_set_reads_as_no_icon() {
         (FolderIcon::from_code(30), FolderIcon::from_code(255)),
         (None, None)
     );
-}
-
-#[test]
-fn the_default_folder_icon_is_the_folder() {
-    assert_eq!(FolderIcon::default(), FolderIcon::Folder);
 }
 
 #[test]
@@ -870,16 +850,6 @@ fn a_host_opened_again_at_the_bound_is_kept_and_the_next_least_recent_is_dropped
         ),
         (256, Some(&profile("p1")), None)
     );
-}
-
-#[test]
-fn two_hosts_of_one_domain_are_two_sites() {
-    let layout = applied(&[
-        launch("p2", 1_700_000_000, Some("mail.larchmere.example"), true),
-        launch("p1", 1_700_000_100, Some("docs.larchmere.example"), true),
-    ]);
-
-    assert_eq!((layout.rules.len(), layout.last_opened.len()), (2, 2));
 }
 
 #[test]

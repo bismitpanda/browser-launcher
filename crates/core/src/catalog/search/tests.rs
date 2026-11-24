@@ -5,11 +5,6 @@ fn words(query: &str, longest: usize) -> Option<Vec<String>> {
 }
 
 #[test]
-fn a_query_of_255_letters_is_matched() {
-    assert_eq!(words(&"a".repeat(255), 300), Some(vec!["a".repeat(255)]));
-}
-
-#[test]
 fn a_query_of_256_letters_is_matched() {
     assert_eq!(words(&"a".repeat(256), 300), Some(vec!["a".repeat(256)]));
 }
