@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::Cursor;
 
-use browser_launcher_core::icon::{Icon, IconKind, largest_png, read_icns};
+use browser_launcher_core::icon::{Icon, IconKind, largest_png, read_icns, read_image};
 use proptest::collection::vec;
 use proptest::prelude::*;
 use tempfile::TempDir;
@@ -280,4 +280,40 @@ proptest! {
 
         prop_assert!(found.is_none_or(|data| data.starts_with(PNG_SIGNATURE)));
     }
+}
+
+fn file_with(name: &str, bytes: &[u8]) -> (TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
+    fs::write(&path, bytes).unwrap();
+    (dir, path)
+}
+
+#[test]
+fn an_ico_file_is_read_as_an_ico_icon() {
+    let bytes = [0, 0, 1, 0, 1, 0, 16, 16, 0, 0, 1, 0, 32, 0];
+    let (_dir, path) = file_with("Kestrel Mark.ico", &bytes);
+
+    assert_eq!(
+        read_image(&path),
+        Some(Icon {
+            kind: IconKind::Ico,
+            bytes: bytes.as_slice().into(),
+        })
+    );
+}
+
+#[test]
+fn a_file_named_ico_without_the_ico_signature_is_no_icon() {
+    let (_dir, path) = file_with("Kestrel Mark.ico", PNG_SIGNATURE);
+
+    assert_eq!(read_image(&path), None);
+}
+
+#[test]
+fn an_extension_in_capitals_is_read_as_its_format() {
+    let bytes = png_data(48, 48, "Kestrel");
+    let (_dir, path) = file_with("Kestrel Mark.PNG", &bytes);
+
+    assert_eq!(read_image(&path).map(|icon| icon.kind), Some(IconKind::Png));
 }

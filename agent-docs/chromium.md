@@ -11,6 +11,7 @@ Which folders are read is in [browsers.md](browsers.md), how the profiles join t
 | Parsing            | `crates/core/src/chromium/local_state.rs` → `parse_local_state`, `LocalState`, `LocalStateError`, `read_profile`                     |
 | Profile fields     | `crates/core/src/chromium/profile.rs` → `ChromiumProfile`, `PictureFields`, `ProfileKey`, `ArgbColor`                                |
 | Pictures and marks | `crates/core/src/chromium/picture.rs` → `resolve_picture`, `ProfilePicture`, `Mark`, `STOCK_AVATARS`, `stock_avatar_file`, `initial` |
+| Managed            | `crates/core/src/chromium/local_state.rs` → `is_managed`                                                                             |
 | Folder checks      | `crates/core/src/directory.rs` → `check_directory`, `file_read_failure`, `DirectoryError`                                            |
 | Tests              | `crates/core/tests/chromium_local_state.rs`, `crates/core/tests/chromium_user_data.rs`, `crates/core/tests/chromium_picture.rs`      |
 
@@ -26,9 +27,12 @@ Which folders are read is in [browsers.md](browsers.md), how the profiles join t
   - the stock avatar its `avatar_icon` index names, from the `Avatars` folder (`STOCK_AVATARS` maps each index to its file, with the gap the browser's own list has);
   - an initial on a coloured disc (`Mark`): the name's first grapheme, on the profile's fill colour, else its highlight colour, else one picked by a hash of the key, in its stroke colour or white.
 - **A picture counts only when every row decodes as PNG**, so a half-downloaded file falls through instead of drawing half a face.
+- **A profile is managed by an organisation when its entry's `is_managed` is the integer 1, or, with no `is_managed` at all, when it names a non-empty `hosted_domain` other than `NO_HOSTED_DOMAIN`** (`is_managed`), the rule the browser's own picker badges a profile by.
+  - `NO_HOSTED_DOMAIN` is what the browser stores for a personal account (`signin::constants::kNoHostedDomainFound`), and its `GetHostedDomain` reads it as no domain.
+  - An `is_managed` of any other value, 0 included, outweighs a hosted domain. How the window marks a managed profile is the person's setting ([window.md](window.md)).
 
 ## Deliberate limits
 
 - **Only `Local State` and the two picture files are read**; nothing else under a profile's folder is opened.
 - **A mark's fill and stroke are read and drawn nowhere**: a tile without a picture draws the profile's initials on the window's own fills ([window.md](window.md)).
-- **`is_managed`, the document's `last_used` and each profile's `active_time` are read and drawn nowhere**; `active_time` becomes the profile's `last_used` ([catalog.md](catalog.md)).
+- **The document's `last_used` and each profile's `active_time` are read and drawn nowhere**; `active_time` becomes the profile's `last_used` ([catalog.md](catalog.md)).

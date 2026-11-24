@@ -18,7 +18,7 @@ Each family's reader is in [chromium.md](chromium.md) and [firefox.md](firefox.m
 | Windows listing         | `crates/platform/src/windows/browsers.rs` → `WindowsBrowsers`, `start_menu_clients`, `command_program`                                                                                                                                                            |
 | Each system's instances | `crates/platform/src/lib.rs` → `directories`, `installed_browsers`                                                                                                                                                                                                |
 | Browser icons           | `crates/core/src/icon.rs` → `Icon`, `IconKind`, `read_image`, `read_icns`, `largest_png`; `crates/platform/src/linux/icon.rs` → `desktop_icon`; `crates/platform/src/macos/browsers.rs` → `bundle_icon`; `crates/platform/src/windows/browsers.rs` → `shell_icon` |
-| Browsers added by hand  | `crates/core/src/settings/sources.rs` → `added_sources`, `UnreadableBrowser`                                                                                                                                                                                      |
+| Browsers added by hand  | `crates/core/src/settings/sources.rs` → `added_sources`, `UnreadableBrowser`; `crates/core/src/settings/edit.rs` → `SettingsEdit::AddBrowser`, `SettingsEdit::SetBrowserIcon`, `SettingsError`                                                                    |
 | Tests                   | `crates/core/tests/table.rs`, `crates/core/tests/locate.rs`, `crates/core/tests/installed.rs`, `crates/core/tests/icon.rs`, and each `platform` module's own tests                                                                                                |
 
 ## Rules
@@ -40,10 +40,13 @@ Each family's reader is in [chromium.md](chromium.md) and [firefox.md](firefox.m
   - A `Command` is the program plus the fixed leading arguments its registration gives: on Linux the whole `Exec` line without its field codes and Flatpak's `@@` markers, so a Flatpak starts as `flatpak run …`; macOS and Windows give none.
 - **The launcher leaves itself out of its own list** by the identifier it is registered under: its desktop id on Linux, its bundle identifier on macOS, its client key on Windows (`crates/core/src/identity.rs`, [packaging.md](packaging.md)).
 - **An installation carries its browser's own icon when the system has one, and a missing icon is `None`, never a failure** (`Installation::icon`).
-  - An icon is image data the window draws as it is, PNG or SVG, with its kind (`Icon`, `IconKind`); how it reaches each profile is in [catalog.md](catalog.md).
+  - An icon is image data the window draws as it is, PNG, SVG or ICO, with its kind (`Icon`, `IconKind`); how it reaches each profile is in [catalog.md](catalog.md).
+  - The window decodes an ICO file through `image`'s `ico` feature, which takes the entry of most bits per pixel and then most pixels; `core` only checks the file's signature (`read_image`).
   - An icon file is only read, and a file larger than `ICON_FILE_LIMIT` is passed over (`read_image`, `read_icns`).
   - An icon name holding a path separator is never followed, on Linux and macOS alike.
-  - A browser found on `PATH` and a browser added by hand have no icon.
+  - A browser found on `PATH` has no icon; a browser added by hand has the icon file the person chose, if any.
+- **Of an icon chosen for a browser added by hand only the file's path is kept**, and the file is read at each refresh (`added_sources`): a file gone or no longer an image gives the globe again, with no failure.
+  - The file is the person's own, only read, and a choice is refused unless it is an absolute path to a PNG, SVG or ICO file `read_image` accepts (`SettingsError::NotAnImage`); `core` checks only the signature, so the window decodes the file when it is chosen and refuses what does not decode with the same sentence (`images::decodes`).
 - **`unsafe` stays out of the workspace, so Windows reads a program's icon through `windows-icons`**, which keeps the shell calls behind a safe function.
 - **`data_dir_family` is the one rule that tells a folder's family**: a readable `Local State` with a profile list makes it Chromium, a readable `profiles.ini` makes it Firefox. Unmatched registrations and browsers added by hand both go through it.
   - Its failures are told apart (`DataDirError`), because the person fixes each differently.
@@ -54,7 +57,8 @@ Each family's reader is in [chromium.md](chromium.md) and [firefox.md](firefox.m
   - the table (`BROWSERS`): one entry per known browser, with its family, its data folders, executables and identifiers on each system, and its launch arguments;
   - what the system registers as a handler for `http`, matched to an entry through an identifier the entry holds (`Match::Entry`);
   - the shape of a folder named after a registration nothing matched, read through that shape's family (`Match::Unlisted`), so a derivative nobody listed is still read.
-- **A browser none of the three finds is added by hand** in the settings view, as a program and a data folder; it is kept in the database ([store.md](store.md)), read through its folder's family (`added_sources`) and started with that family's default arguments. One whose folder lost its shape is reported, and the others are still read.
+- **A browser none of the three finds is added by hand** in the settings view, as a program, a data folder and, optionally, an icon; it is kept in the database ([store.md](store.md)), read through its folder's family (`added_sources`) and started with that family's default arguments. One whose folder lost its shape is reported, and the others are still read.
+  - A data folder is added once: a second browser for a folder already added is refused, naming the browser that has it (`SettingsError::DataDirTaken`), because both would list the same profiles under the same ids.
 - **Linux** (`LinuxBrowsers`) lists the desktop entries that handle `http` (`http_handler`), from the `applications` folder of each folder `share_dirs` names, in order.
   - The first file with a given desktop id wins, so an entry in the data home hides the system's, even a hidden one that hides the browser.
   - Each table entry that no registration matched through a native desktop id with a usable program is looked up on `PATH` by its native executables (`registers`), so a native install beside a Flatpak, or one whose desktop entry names a missing program, is still listed.

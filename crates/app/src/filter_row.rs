@@ -5,9 +5,11 @@ use std::iter;
 
 use browser_launcher_core::layout::Layout;
 use browser_launcher_core::session::Filter;
+use gpui_kit::Pixels;
 use gpui_kit::assets::IconName;
 
 use crate::assets::folder_icon;
+use crate::text::shown;
 
 const EVERY: &str = "All";
 
@@ -30,7 +32,7 @@ pub fn entries(layout: &Layout) -> Vec<Entry> {
     };
     let folders = layout.folders.iter().map(|folder| Entry {
         filter: Filter::Folder(folder.id),
-        label: folder.name.clone(),
+        label: shown(&folder.name),
         icon: folder_icon(folder.icon),
     });
     iter::once(every).chain(folders).collect()
@@ -42,4 +44,20 @@ pub fn surviving(selected: Filter, layout: &Layout) -> Filter {
         Filter::Folder(folder) if layout.folder(folder).is_none() => Filter::Every,
         kept => kept,
     }
+}
+
+#[must_use]
+pub fn kept(widths: &[Pixels], gap: Pixels, room: Pixels, more: impl Fn(usize) -> Pixels) -> usize {
+    let span = |count: usize| {
+        widths[..count]
+            .iter()
+            .fold(Pixels::ZERO, |total, width| total + *width + gap)
+    };
+    if span(widths.len()) <= room + gap {
+        return widths.len();
+    }
+    (1..widths.len())
+        .rev()
+        .find(|count| span(*count) + more(widths.len() - count) <= room)
+        .unwrap_or(1)
 }

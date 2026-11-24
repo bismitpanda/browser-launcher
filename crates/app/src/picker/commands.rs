@@ -4,7 +4,7 @@ use browser_launcher_core::catalog::ProfileId;
 use browser_launcher_core::launch::LaunchRequest;
 use browser_launcher_core::layout::Edit;
 use browser_launcher_core::session::{Step, View, by_digit, kept, moved};
-use gpui_kit::{Context, Keystroke, Pixels, Point, Window, point};
+use gpui_kit::{Context, Keystroke, Pixels, Point, ScrollHandle, Window, point};
 
 use super::{Chosen, Picker, shown};
 use crate::action::{
@@ -32,14 +32,14 @@ impl Picker {
             View::Zones { quick, .. } => State {
                 place,
                 blank: true,
-                menu: self.menu.is_some(),
+                menu: self.menu.is_some() || self.more.is_some(),
                 quick: quick.len(),
                 link: self.link.is_some(),
             },
             View::Matches(_) => State {
                 place,
                 blank: false,
-                menu: self.menu.is_some(),
+                menu: self.menu.is_some() || self.more.is_some(),
                 quick: 0,
                 link: self.link.is_some(),
             },
@@ -56,6 +56,9 @@ impl Picker {
     }
 
     fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        if self.more.is_some() && self.run_more(command, cx) {
+            return;
+        }
         match command {
             Command::Step(step) => self.step(step, cx),
             Command::Open { private } => {
@@ -83,6 +86,9 @@ impl Picker {
                 }
                 if let Some(menu) = self.menu.as_mut() {
                     menu.cursor = opened(&menu.lines, menu.cursor);
+                    if let Some(sub) = menu.cursor.sub {
+                        menu.scroll.scroll_to_item(sub);
+                    }
                 }
                 cx.notify();
             }
@@ -110,6 +116,9 @@ impl Picker {
             Command::MenuStep(step) => {
                 if let Some(menu) = self.menu.as_mut() {
                     menu.cursor = stepped(&menu.lines, menu.cursor, step);
+                    if let Some(sub) = menu.cursor.sub {
+                        menu.scroll.scroll_to_item(sub);
+                    }
                 }
                 cx.notify();
             }
@@ -131,6 +140,33 @@ impl Picker {
             Command::IconStep(step) => self.step_icon(step, cx),
             Command::IconChoose => self.choose_at_cursor(cx),
         }
+    }
+
+    fn run_more(&mut self, command: Command, cx: &mut Context<Self>) -> bool {
+        let count = self.folded.len();
+        let Some(more) = self.more.as_mut() else {
+            return false;
+        };
+        match command {
+            Command::MenuStep(step) if count > 0 => {
+                more.cursor = match step {
+                    Step::Up | Step::Left => more.cursor.checked_sub(1).unwrap_or(count - 1),
+                    Step::Down | Step::Right => (more.cursor + 1) % count,
+                };
+                more.scroll.scroll_to_item(more.cursor);
+            }
+            Command::MenuChoose => {
+                let chosen = self.folded.get(more.cursor).map(|entry| entry.filter);
+                self.more = None;
+                if let Some(filter) = chosen {
+                    self.select_filter(filter, cx);
+                }
+            }
+            Command::MenuBack | Command::Menu => self.more = None,
+            _ => return false,
+        }
+        cx.notify();
+        true
     }
 
     fn current(&self) -> Option<ProfileId> {
@@ -260,6 +296,7 @@ impl Picker {
             lines,
             cursor: Cursor::default(),
             leftward,
+            scroll: ScrollHandle::new(),
         }
     }
 

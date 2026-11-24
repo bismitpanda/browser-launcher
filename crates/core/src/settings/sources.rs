@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use crate::catalog::Source;
+use crate::icon::read_image;
 use crate::installed::{DataDirError, data_dir_family};
 use crate::settings::model::{AddedBrowser, BrowserId};
 
@@ -34,7 +35,7 @@ pub fn added_sources(added: &[AddedBrowser]) -> AddedSources {
                 launch: family.launch_arguments(),
                 command: browser.command(),
                 data_dir: browser.data_dir.clone(),
-                icon: None,
+                icon: browser.icon.as_deref().and_then(read_image),
             }),
             Err(reason) => found.unreadable.push(UnreadableBrowser {
                 browser: browser.id,

@@ -28,22 +28,13 @@ pub fn profile_count(count: usize) -> String {
 }
 
 #[must_use]
-pub fn undo_line(name: &str, count: usize) -> String {
-    match count {
-        0 => format!("Deleted “{name}”."),
-        1 => format!("Deleted “{name}”. Its profile is still under All."),
-        count => format!("Deleted “{name}”. Its {count} profiles are still under All."),
-    }
-}
-
-#[must_use]
 pub fn folder_refusal(error: &SessionError) -> String {
     match error {
         SessionError::Edit(EditError::Layout(LayoutError::BlankName)) => {
             "Give the folder a name.".to_owned()
         }
         SessionError::Edit(EditError::Layout(LayoutError::NameTaken { name })) => {
-            format!("Another folder is already named {name}. Choose a different name.")
+            format!("There is already a folder named “{name}”. Choose a different name.")
         }
         other => edit_line(other),
     }

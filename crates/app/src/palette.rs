@@ -43,6 +43,33 @@ pub struct Palette {
     pub shadow_far: Hsla,
     pub shadow_near: Hsla,
     pub swatches: [Swatch; SWATCHES],
+    pub toasts: Toasts,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Toned {
+    pub colour: Hsla,
+    pub tint: Hsla,
+    pub line: Hsla,
+    pub pressed: Hsla,
+    pub on: Hsla,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Toasts {
+    pub info: Toned,
+    pub success: Toned,
+    pub error: Toned,
+}
+
+fn toned(colour: u32, tint: u32, line: u32, pressed: u32, on: u32) -> Toned {
+    Toned {
+        colour: hex(colour),
+        tint: hex(tint),
+        line: hex(line),
+        pressed: hex(pressed),
+        on: hex(on),
+    }
 }
 
 fn hex(value: u32) -> Hsla {
@@ -95,6 +122,29 @@ pub fn light() -> Palette {
             (0x00CE_D7FE, 0x003E_4783),
             (0x00EA_CEF0, 0x0065_396F),
         ]),
+        toasts: Toasts {
+            info: toned(
+                0x0026_62C9,
+                0x00E8_EEF9,
+                0x0055_84D5,
+                0x0022_55AC,
+                0x00FD_FDFE,
+            ),
+            success: toned(
+                0x001D_7A46,
+                0x00E7_F0EC,
+                0x004E_976E,
+                0x001B_693E,
+                0x00FD_FDFE,
+            ),
+            error: toned(
+                0x00BF_2A2F,
+                0x00F7_E8E9,
+                0x00CD_585D,
+                0x00A3_262A,
+                0x00FD_FDFE,
+            ),
+        },
     }
 }
 
@@ -137,6 +187,29 @@ pub fn dark() -> Palette {
             (0x0057_608B, 0x00E8_EDFF),
             (0x0075_567C, 0x00F8_E8FB),
         ]),
+        toasts: Toasts {
+            info: toned(
+                0x006E_A4F5,
+                0x0034_3B47,
+                0x0054_75A8,
+                0x0085_B3F7,
+                0x0016_181C,
+            ),
+            success: toned(
+                0x005F_C98A,
+                0x0033_3E3D,
+                0x004B_8B68,
+                0x0079_D29D,
+                0x0016_181C,
+            ),
+            error: toned(
+                0x00FF_8F8A,
+                0x0043_393D,
+                0x00AB_6968,
+                0x00FF_A19D,
+                0x0016_181C,
+            ),
+        },
     }
 }
 

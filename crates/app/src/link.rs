@@ -25,7 +25,7 @@ pub struct Arguments {
 pub enum Arrival {
     Nothing,
     Pending(Link),
-    Refused(Message),
+    Refused(Message, Refusal),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,7 +48,7 @@ impl Opened {
     #[must_use]
     pub fn new(opening: Opening, arrival: &Arrival, awaits_callback: bool) -> Self {
         let refused = match arrival {
-            Arrival::Refused(message) => Some(message.clone()),
+            Arrival::Refused(message, _) => Some(message.clone()),
             Arrival::Nothing | Arrival::Pending(_) => opening.refused.map(handed_refusal),
         };
         Self {
@@ -66,9 +66,11 @@ pub fn arrival(arguments: &[String]) -> Arrival {
         [] => Arrival::Nothing,
         [argument] => match argument.parse::<Link>() {
             Ok(link) => Arrival::Pending(link),
-            Err(error) => Arrival::Refused(refused_link(&error)),
+            Err(error) => Arrival::Refused(refused_link(&error), Refusal::NotALink),
         },
-        [_, _, ..] => Arrival::Refused(handed_refusal(Refusal::NotALink)),
+        [_, _, ..] => {
+            Arrival::Refused(handed_refusal(Refusal::SeveralLinks), Refusal::SeveralLinks)
+        }
     }
 }
 
@@ -77,7 +79,7 @@ pub fn handed_over(arrival: &Arrival) -> Request {
     match arrival {
         Arrival::Pending(link) => Request::Open(link.clone()),
         Arrival::Nothing => Request::Show,
-        Arrival::Refused(_) => Request::Refused(Refusal::NotALink),
+        Arrival::Refused(_, refusal) => Request::Refused(*refusal),
     }
 }
 

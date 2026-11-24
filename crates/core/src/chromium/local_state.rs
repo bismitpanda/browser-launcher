@@ -5,6 +5,7 @@ use serde_json::Value;
 use crate::chromium::profile::{ArgbColor, ChromiumProfile, PictureFields, ProfileKey};
 
 const STOCK_AVATAR_PREFIX: &str = "chrome://theme/IDR_PROFILE_AVATAR_";
+const NO_HOSTED_DOMAIN: &str = "NO_HOSTED_DOMAIN";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalState {
@@ -75,8 +76,20 @@ fn read_profile(key: &str, entry: &Value) -> ChromiumProfile {
             .get("active_time")
             .and_then(Value::as_f64)
             .and_then(time_from_epoch_seconds),
-        is_managed: entry.get("is_managed").and_then(Value::as_i64) == Some(1),
+        is_managed: is_managed(entry),
     }
+}
+
+fn is_managed(entry: &Value) -> bool {
+    entry.get("is_managed").map_or_else(
+        || {
+            entry
+                .get("hosted_domain")
+                .and_then(non_empty_text)
+                .is_some_and(|domain| domain != NO_HOSTED_DOMAIN)
+        },
+        |managed| managed.as_i64() == Some(1),
+    )
 }
 
 fn non_empty_text(value: &Value) -> Option<String> {

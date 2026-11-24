@@ -522,3 +522,21 @@ proptest! {
         prop_assert_eq!(holding, 1);
     }
 }
+
+#[test]
+fn an_internationalised_host_is_shown_in_its_own_letters() {
+    assert_eq!(
+        link("https://xn--mnchen-3ya.example/tide").host().unicode(),
+        "münchen.example"
+    );
+}
+
+#[test]
+fn an_address_host_is_shown_as_it_is_kept() {
+    for (text, shown) in [
+        ("https://[2001:db8::42]:8443/tide", "[2001:db8::42]"),
+        ("https://192.0.2.10/tide", "192.0.2.10"),
+    ] {
+        assert_eq!(link(text).host().unicode(), shown, "{text}");
+    }
+}

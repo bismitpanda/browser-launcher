@@ -38,7 +38,7 @@ fn a_data_folder_that_cannot_be_found_is_said_to_be_missing() {
 #[test]
 fn a_browser_with_a_blank_program_is_not_sent_and_the_program_is_asked_for() {
     assert_eq!(
-        browser_to_add("  ", "/srv/wren/.ospreyton"),
+        browser_to_add("  ", "/srv/wren/.ospreyton", ""),
         Err("Give the full path to the browser’s program.")
     );
 }
@@ -46,7 +46,7 @@ fn a_browser_with_a_blank_program_is_not_sent_and_the_program_is_asked_for() {
 #[test]
 fn a_browser_with_a_blank_data_folder_is_not_sent_and_the_folder_is_asked_for() {
     assert_eq!(
-        browser_to_add("/opt/ospreyton/ospreyton", " \t "),
+        browser_to_add("/opt/ospreyton/ospreyton", " \t ", ""),
         Err("Give the folder the browser keeps its profiles in.")
     );
 }
@@ -54,11 +54,22 @@ fn a_browser_with_a_blank_data_folder_is_not_sent_and_the_folder_is_asked_for() 
 #[test]
 fn a_browser_with_both_paths_given_is_sent_as_those_paths() {
     assert_eq!(
-        browser_to_add("/opt/ospreyton/ospreyton", "/srv/wren/.ospreyton"),
+        browser_to_add("/opt/ospreyton/ospreyton", "/srv/wren/.ospreyton", " "),
         Ok(SettingsEdit::AddBrowser {
             executable: PathBuf::from("/opt/ospreyton/ospreyton"),
             data_dir: PathBuf::from("/srv/wren/.ospreyton"),
+            icon: None,
         })
+    );
+}
+
+#[test]
+fn a_full_path_with_no_program_is_refused_by_naming_the_path_last() {
+    assert_eq!(
+        browser_refusal(&refused(SettingsError::NotAnExecutable {
+            executable: PathBuf::from("/opt/ospreyton/ospreyton"),
+        })),
+        "No program at /opt/ospreyton/ospreyton."
     );
 }
 
@@ -116,13 +127,14 @@ fn a_data_folder_that_is_not_a_browsers_is_refused_by_saying_it_holds_no_profile
 }
 
 #[test]
-fn a_pair_already_added_is_refused_by_saying_so() {
+fn a_data_folder_already_added_is_refused_by_naming_the_browser_that_has_it() {
     assert_eq!(
-        browser_refusal(&refused(SettingsError::AlreadyAdded {
-            executable: PathBuf::from("/opt/ospreyton/ospreyton"),
+        browser_refusal(&refused(SettingsError::DataDirTaken {
+            name: "ospreyton".to_owned(),
             data_dir: PathBuf::from("/srv/wren/.ospreyton"),
         })),
-        "That program with that data folder is already added."
+        "That data folder is already added for ospreyton. Each browser added by hand needs a \
+         data folder of its own."
     );
 }
 

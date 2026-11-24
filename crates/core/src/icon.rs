@@ -6,6 +6,7 @@ use std::sync::Arc;
 const ICON_FILE_LIMIT: u64 = 8 * 1024 * 1024;
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
 const PNG_HEADER_CHUNK: &[u8] = b"IHDR";
+const ICO_SIGNATURE: [u8; 4] = [0, 0, 1, 0];
 const ICNS_MAGIC: &[u8] = b"icns";
 const ICNS_HEADER: usize = 8;
 const ICNS_ENTRY_HEADER: usize = 8;
@@ -14,6 +15,7 @@ const ICNS_ENTRY_HEADER: usize = 8;
 pub enum IconKind {
     Png,
     Svg,
+    Ico,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -49,12 +51,20 @@ impl Icon {
 
 #[must_use]
 pub fn read_image(path: &Path) -> Option<Icon> {
-    match path.extension()?.to_str()? {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    match extension.as_str() {
         "png" => Icon::png(&read_limited(path)?),
         "svg" => Some(Icon {
             kind: IconKind::Svg,
             bytes: read_limited(path)?.into(),
         }),
+        "ico" => {
+            let bytes = read_limited(path)?;
+            bytes.starts_with(&ICO_SIGNATURE).then(|| Icon {
+                kind: IconKind::Ico,
+                bytes: bytes.into(),
+            })
+        }
         _ => None,
     }
 }

@@ -47,6 +47,7 @@ pub enum Request {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     NotALink,
+    SeveralLinks,
     TooLong,
 }
 
@@ -155,11 +156,12 @@ impl Request {
 }
 
 impl Refusal {
-    const EVERY: [Self; 2] = [Self::NotALink, Self::TooLong];
+    const EVERY: [Self; 3] = [Self::NotALink, Self::SeveralLinks, Self::TooLong];
 
     const fn word(self) -> &'static str {
         match self {
             Self::NotALink => "not-a-link",
+            Self::SeveralLinks => "several-links",
             Self::TooLong => "too-long",
         }
     }

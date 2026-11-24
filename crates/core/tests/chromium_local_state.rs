@@ -309,6 +309,43 @@ fn a_profile_is_managed_only_when_the_value_is_the_integer_one() {
     }
 }
 
+fn managed_by(is_managed: Option<Value>, hosted_domain: Option<Value>) -> bool {
+    let mut entry = full_entry();
+    entry.remove("is_managed");
+    if let Some(value) = is_managed {
+        entry.insert("is_managed".to_owned(), value);
+    }
+    if let Some(domain) = hosted_domain {
+        entry.insert("hosted_domain".to_owned(), domain);
+    }
+    only_profile(Value::Object(entry)).is_managed
+}
+
+#[test]
+fn a_profile_without_the_managed_value_is_managed_when_it_names_a_hosted_domain() {
+    assert!(managed_by(None, Some(json!("fernbrook.example"))));
+}
+
+#[test]
+fn a_personal_account_whose_hosted_domain_says_none_was_found_is_not_managed() {
+    assert!(!managed_by(None, Some(json!("NO_HOSTED_DOMAIN"))));
+}
+
+#[test]
+fn a_profile_without_the_managed_value_or_a_hosted_domain_is_not_managed() {
+    for domain in [None, Some(json!("")), Some(json!(7))] {
+        assert!(!managed_by(None, domain.clone()), "{domain:?}");
+    }
+}
+
+#[test]
+fn a_managed_value_of_zero_outweighs_a_hosted_domain() {
+    assert!(!managed_by(
+        Some(json!(0)),
+        Some(json!("fernbrook.example"))
+    ));
+}
+
 #[test]
 fn an_entry_whose_fields_all_have_the_wrong_type_is_kept_with_every_fallback() {
     let profile = only_profile(json!({

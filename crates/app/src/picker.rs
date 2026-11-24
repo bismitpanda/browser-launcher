@@ -2,8 +2,10 @@ mod commands;
 mod views;
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::mem;
 use std::ops::Range;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
@@ -12,7 +14,7 @@ use browser_launcher_core::catalog::{Profile, ProfileId};
 use browser_launcher_core::instance::{ClaimError, Holder, Request, Requests};
 use browser_launcher_core::layout::{FolderIcon, Layout};
 use browser_launcher_core::session::{Asking, Delivered, Filter, Session, Shown, View, kept, view};
-use browser_launcher_core::settings::{SettingsEdit, Theme};
+use browser_launcher_core::settings::{SettingsEdit, Theme, WorkMark};
 use browser_launcher_core::window::{Activations, Frame, SETTLING, Settle, settle};
 use browser_launcher_platform::{SystemBrowsers, SystemDirectories, SystemStarter};
 use gpui_kit::assets::IconName;
@@ -29,14 +31,15 @@ use gpui_kit::{
 };
 
 use crate::action::{Hint, OPEN};
+use crate::address::{fitted_keeping_end, fitted_longest_word};
 use crate::avatar::{Avatar, avatar, initials, swatch};
 use crate::controls::{
     IconButton, Look as ButtonLook, OnClick, OnTip, TextButton, Tone, keyed, ring,
 };
 use crate::empty::{Remedy, empty_state};
-use crate::filter_row::{entries, surviving};
+use crate::filter_row::{Entry, entries, kept as kept_segments, surviving};
 use crate::first_run::{ADD_BY_HAND, first_run};
-use crate::folders::{Room, chooser_top, filed_count};
+use crate::folders::{Room, chooser_top, filed_count, profile_count};
 use crate::folders_view::{
     self, Chooser, FolderForm, IconFor, Placed as ChooserPlace, Shelf, chooser_height,
     chooser_layer,
@@ -46,14 +49,18 @@ use crate::footer::{ALWAYS, Detail, MORE, PRIVATE, footer};
 use crate::images::Images;
 use crate::keys::{self, MENU, Place, SETTINGS, cap};
 use crate::link::{BARE_START_GRACE, Opened, Pending};
+use crate::mark::{in_footer, on_tile};
 use crate::message::{Body, Card, Events, Held, Message, Slot, stacked};
 use crate::message_view::{
     CardHandlers, CardLook, Check, Content, DISMISS, card, fitted_address, fitted_message,
 };
 use crate::metrics::{
-    AVATAR, BADGE, GUTTER, HAIRLINE, ICON, LINE, MINI_AVATAR, NAME_TILE_LIFT, RADIUS, ROW_ICON,
-    SMALL, SPACE_2XL, SPACE_2XS, SPACE_3XL, SPACE_M, SPACE_XL, SPACE_XS, columns as columns_for,
+    AVATAR, BADGE, DOMAIN, FIELD_ICON, FILTER_MOST, FORM_LABEL, GUTTER, HAIRLINE, ICON,
+    ICON_BUTTON, LINE, MINI_AVATAR, NAME_TILE_LIFT, RADIUS, SEARCH_LEAST, SMALL, SPACE_2XL,
+    SPACE_2XS, SPACE_3XL, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, TEXT, TIP_MARGIN, VIEW_COLUMN,
+    VIEW_HEADER, columns as columns_for, submenu_width,
 };
+use crate::more_menu::{MoreMenu, OnMore, more_layer};
 use crate::name::NameLines;
 use crate::notice::{
     self, explained, handed_refusal, unclaimed, unfonted, unplaced, unread, unreadable,
@@ -61,18 +68,25 @@ use crate::notice::{
 use crate::palette::{self, Palette};
 use crate::placement::{frame, framing};
 use crate::preferences::data_folder_line;
-use crate::settings_view::{self, Added, Draw, Facts, Rule, SettingsForm, settings_view};
+use crate::settings_view::{
+    self, Added, Draw, Facts, Group, Rule, Sample, SettingsForm, settings_view,
+};
+use crate::text::{label, shown as cleaned};
 use crate::tile::{Face, Handlers, Look, Name, name_lines, tile};
-use crate::tile_menu::{MenuEvent, OnMenu, TileMenu, menu_layer};
-use crate::tip::{Tip, TipOwner, tip_layer};
-use crate::top_row::{Select, search_field, top_row};
-use crate::{sections, theme};
+use crate::tile_menu::{MenuEvent, OnMenu, TileMenu, menu_layer, widest_row};
+use crate::tip::{Tip, TipFloor, TipOwner, tip_layer};
+use crate::top_row::{
+    Filters, More, Select, Toggle, more_label, search_field, segment_width, top_row,
+};
+use crate::{measure, sections, theme, toast};
 
 pub type SystemSession = Session<SystemDirectories, SystemBrowsers, SystemStarter>;
 
 const KEY_CONTEXT: &str = "Picker";
 const QUICK_ROW_TITLE: &str = "Pinned and recent";
 const BACK: &str = "back";
+const SAMPLE_NAME: &str = "Work";
+const SAMPLE_SWATCH: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -126,7 +140,36 @@ pub struct Picker {
     tip: Option<Tip>,
     tip_wait: Option<(TipOwner, Task<()>)>,
     selected_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    _subscriptions: [Subscription; 13],
+    more: Option<MoreMenu>,
+    more_bounds: Rc<Cell<Bounds<Pixels>>>,
+    folded: Vec<Entry>,
+    names: Names,
+    _subscriptions: [Subscription; 14],
+}
+
+#[derive(Default)]
+struct Names {
+    family: SharedString,
+    lines: HashMap<(String, bool), NameLines>,
+}
+
+impl Names {
+    fn lines(
+        &mut self,
+        text: &str,
+        marked: bool,
+        window: &Window,
+        family: &SharedString,
+    ) -> NameLines {
+        if self.family != *family {
+            self.lines.clear();
+            self.family = family.clone();
+        }
+        self.lines
+            .entry((text.to_owned(), marked))
+            .or_insert_with(|| name_lines(text, marked, window, family))
+            .clone()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,6 +244,17 @@ impl Picker {
                 routing
                     .update(cx, |picker, cx| picker.key(&event.keystroke, window, cx))
                     .ok();
+            } else if event.keystroke.key == "escape"
+                && !event.keystroke.modifiers.modified()
+                && window.focused(cx).is_some()
+            {
+                if toast::dismiss_focused(window, cx) {
+                    cx.stop_propagation();
+                } else {
+                    routing
+                        .update(cx, |picker, cx| picker.key(&event.keystroke, window, cx))
+                        .ok();
+                }
             }
         });
         let folders = FolderForm::new(window, cx);
@@ -221,26 +275,9 @@ impl Picker {
             },
         );
         let settings = SettingsForm::new(window, cx);
-        let programs = cx.subscribe_in(
-            &settings.program,
-            window,
-            |picker, state, event, window, cx| {
-                picker.field_focus(state, event, window, cx);
-                if let InputEvent::PressEnter { .. } = event {
-                    picker.add_browser(window, cx);
-                }
-            },
-        );
-        let folders_of_data = cx.subscribe_in(
-            &settings.data_folder,
-            window,
-            |picker, state, event, window, cx| {
-                picker.field_focus(state, event, window, cx);
-                if let InputEvent::PressEnter { .. } = event {
-                    picker.add_browser(window, cx);
-                }
-            },
-        );
+        let programs = cx.subscribe_in(&settings.program, window, Self::form_event);
+        let folders_of_data = cx.subscribe_in(&settings.data_folder, window, Self::form_event);
+        let icons = cx.subscribe_in(&settings.icon, window, Self::form_event);
         let moved = cx.observe_window_bounds(window, |picker, window, cx| picker.moved(window, cx));
         let activated = cx.observe_window_activation(window, |picker, window, cx| {
             if picker.activations.refreshes(window.is_window_active()) {
@@ -292,6 +329,10 @@ impl Picker {
             tip: None,
             tip_wait: None,
             selected_bounds: Rc::new(Cell::new(None)),
+            more: None,
+            more_bounds: Rc::default(),
+            folded: Vec::new(),
+            names: Names::default(),
             _subscriptions: [
                 appearance,
                 searching,
@@ -301,6 +342,7 @@ impl Picker {
                 renaming,
                 programs,
                 folders_of_data,
+                icons,
                 moved,
                 activated,
                 closed,
@@ -434,6 +476,26 @@ impl Picker {
         }
     }
 
+    fn form_event(
+        &mut self,
+        state: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.field_focus(state, event, window, cx);
+        match event {
+            InputEvent::PressEnter { .. } => self.add_browser(window, cx),
+            InputEvent::Change => {
+                if self.settings.adding {
+                    self.settings.refusal = None;
+                }
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
     fn toggle_always(&mut self, cx: &mut Context<Self>) {
         if let Some(pending) = self.link.as_mut() {
             pending.always = !pending.always;
@@ -492,7 +554,30 @@ impl Picker {
     fn select_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
         self.filter = filter;
         self.menu = None;
+        self.more = None;
         self.hide_tip(cx);
+        cx.notify();
+    }
+
+    fn toggle_more(&mut self, keyboard: bool, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.hide_tip(cx);
+        self.more = if self.more.is_some() {
+            None
+        } else {
+            let chosen = self
+                .folded
+                .iter()
+                .position(|entry| entry.filter == self.filter);
+            let menu = MoreMenu {
+                cursor: chosen.unwrap_or_default(),
+                scroll: ScrollHandle::new(),
+            };
+            if keyboard || chosen.is_some() {
+                menu.scroll.scroll_to_item(menu.cursor);
+            }
+            Some(menu)
+        };
         cx.notify();
     }
 
@@ -620,6 +705,8 @@ fn matches_label(count: usize) -> String {
 
 struct Drawing<'a> {
     images: &'a mut Images,
+    names: &'a mut Names,
+    mark: WorkMark,
     layout: &'a Layout,
     selected: Option<&'a ProfileId>,
     shared: &'a Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -636,13 +723,20 @@ impl Render for Picker {
             Rc::new(move |hovered, tip, _, cx| {
                 picker
                     .update(cx, |picker, cx| {
-                        picker.hide_tip(cx);
+                        if hovered {
+                            picker.hide_tip(cx);
+                        }
                         picker.hover_tip(hovered, tip, cx);
                     })
                     .ok();
             })
         };
         let alone = self.page == Page::Grid && self.session.browsers().is_empty();
+        cx.set_global(TipFloor(if self.page == Page::Grid {
+            TIP_MARGIN
+        } else {
+            VIEW_HEADER + TIP_MARGIN
+        }));
         let drawn = self.drawn_page();
         if self.focused_page.replace(drawn) != Some(drawn) {
             let picker = cx.weak_entity();
@@ -675,7 +769,10 @@ impl Render for Picker {
                     .ok();
             });
         }
-        let shown_tip = self.tip.as_ref().map(|tip| tip_layer(tip, &palette));
+        let shown_tip = self
+            .tip
+            .as_ref()
+            .map(|tip| tip_layer(tip, &palette, window, cx));
         v_flex()
             .key_context(KEY_CONTEXT)
             .when(self.page != Page::Grid || alone, |this| {
@@ -723,7 +820,9 @@ impl Picker {
             Page::Grid => Place::Grid,
             Page::Settings | Page::Folders if self.chooser.is_some() => Place::Choosing,
             Page::Settings | Page::Folders
-                if self.folders.renaming.is_some() || self.settings.adding =>
+                if self.folders.renaming.is_some()
+                    || self.settings.adding
+                    || self.settings.icon_menu.is_some() =>
             {
                 Place::Editing
             }
@@ -813,55 +912,112 @@ impl Picker {
     fn settings_page(
         &mut self,
         draw: &Draw<'_>,
-        window: &Window,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = draw.palette;
         let mono = cx.theme().mono_font_family.clone();
+        let family = cx.theme().font_family.clone();
         let session = &self.session;
         let images = &mut self.images;
+        let path_room = VIEW_COLUMN - SPACE_S - ICON_BUTTON - SPACE_XL * 2. - ICON_BUTTON - SPACE_S;
+        let measure_mono =
+            |text: &str| measure::width(text, SMALL, FontWeight::NORMAL, &mono, window);
         let added = session
             .settings()
             .added
             .iter()
-            .map(|browser| Added {
-                id: browser.id,
-                name: browser.name.clone(),
-                program: browser.executable.display().to_string(),
-                icon: session
-                    .profiles()
-                    .iter()
-                    .find(|profile| profile.id.data_dir == browser.data_dir)
-                    .and_then(|profile| images.icon(profile, ROW_ICON, window, cx)),
+            .map(|browser| {
+                let program = browser.executable.display().to_string();
+                Added {
+                    id: browser.id,
+                    name: browser.name.clone(),
+                    program_shown: fitted_keeping_end(&cleaned(&program), path_room, measure_mono),
+                    program,
+                    data_folder: browser.data_dir.display().to_string(),
+                    icon: session
+                        .profiles()
+                        .iter()
+                        .find(|profile| profile.id.data_dir == browser.data_dir)
+                        .and_then(|profile| images.icon(profile, ICON, window, cx)),
+                }
             })
             .collect();
+        let measure_text =
+            |text: &str| measure::width(text, TEXT, FontWeight::NORMAL, &family, window);
         let rules = session
             .layout()
             .rules
             .iter()
-            .map(|rule| Rule {
-                host: rule.host.clone(),
-                profile: session
-                    .profiles()
-                    .iter()
-                    .find(|profile| profile.id == rule.profile)
-                    .map(|profile| {
-                        (
-                            profile.name.clone(),
-                            face_of(profile, images, MINI_AVATAR, palette, window),
-                        )
-                    }),
+            .map(|rule| {
+                let unicode = rule.host.unicode();
+                let full = if unicode == rule.host.as_str() {
+                    unicode.clone()
+                } else {
+                    format!("{unicode}\n{}", rule.host.as_str())
+                };
+                Rule {
+                    host: rule.host.clone(),
+                    shown: fitted_keeping_end(&cleaned(&unicode), DOMAIN, measure_text),
+                    full,
+                    profile: session
+                        .profiles()
+                        .iter()
+                        .find(|profile| profile.id == rule.profile)
+                        .map(|profile| {
+                            (
+                                profile.name.clone(),
+                                face_of(profile, images, MINI_AVATAR, palette, window),
+                            )
+                        }),
+                }
             })
             .collect();
+        let managed = session
+            .profiles()
+            .iter()
+            .find(|profile| profile.is_managed)
+            .or_else(|| session.profiles().first());
+        let sample = Sample {
+            face: Face::Initials {
+                letters: initials(SAMPLE_NAME),
+                colours: palette.swatches[SAMPLE_SWATCH],
+            },
+            badge: managed.and_then(|profile| images.icon(profile, BADGE, window, cx)),
+        };
+        let icon_path = self.settings.icon.read(cx).value().to_string();
+        let preview = (!icon_path.trim().is_empty())
+            .then(|| images.file(Path::new(icon_path.trim()), FIELD_ICON, window, cx))
+            .flatten();
+        let form_room = VIEW_COLUMN - SPACE_XL * 3. - FORM_LABEL - ICON_BUTTON - SPACE_S;
+        let measure_small =
+            |text: &str| measure::width(text, SMALL, FontWeight::NORMAL, &family, window);
+        let refusal = self
+            .settings
+            .refusal
+            .as_ref()
+            .filter(|(group, _)| *group == Group::Browsers && self.settings.adding)
+            .map(|(_, line)| {
+                let line = cleaned(line);
+                if measure_small(&line) <= form_room * 2. {
+                    (line.clone(), line)
+                } else {
+                    (fitted_longest_word(&line, form_room, measure_small), line)
+                }
+            });
         let launcher_dir = session.launcher_dir();
         let facts = Facts {
             theme: session.settings().theme,
             close: session.settings().close_after_launch,
+            mark: session.settings().work_mark,
+            sample,
             added,
             rules,
             data_folder: launcher_dir.map(|dir| dir.display().to_string()),
             unknown_folder: data_folder_line(launcher_dir),
             form: &self.settings,
+            preview,
+            refusal,
             mono,
         };
         let column = settings_view(&facts, draw, window, cx);
@@ -882,15 +1038,33 @@ impl Picker {
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let palette = draw.palette;
+        let family = cx.theme().font_family.clone();
         let layout = self.session.layout();
         let shelves: Vec<Shelf> = layout
             .folders
             .iter()
-            .map(|folder| Shelf {
-                id: folder.id,
-                name: folder.name.clone(),
-                icon: folder.icon,
-                count: filed_count(layout, folder.id),
+            .map(|folder| {
+                let name = cleaned(&folder.name);
+                let count = filed_count(layout, folder.id);
+                let room = VIEW_COLUMN
+                    - SPACE_S * 2.
+                    - ICON_BUTTON * 3.
+                    - SPACE_XS
+                    - SPACE_XL * 3.
+                    - measure::width(
+                        &profile_count(count),
+                        SMALL,
+                        FontWeight::NORMAL,
+                        &family,
+                        window,
+                    );
+                Shelf {
+                    id: folder.id,
+                    cut: measure::width(&name, TEXT, FontWeight::NORMAL, &family, window) > room,
+                    name,
+                    icon: folder.icon,
+                    count,
+                }
             })
             .collect();
         let chooser = self.chooser.as_ref().map(|chooser| {
@@ -972,9 +1146,32 @@ impl Picker {
             Self::footer_button(SETTINGS_BUTTON, Some(cap(SETTINGS, cx)), &palette, tip, cx),
         ];
         let remedy_focus = self.remedy_focus.clone();
+        let picker = cx.weak_entity();
+        let on_more: OnMore = Rc::new(move |filter, _, cx| {
+            picker
+                .update(cx, |picker, cx| {
+                    picker.more = None;
+                    if let Some(filter) = filter {
+                        picker.select_filter(filter, cx);
+                    }
+                    cx.notify();
+                })
+                .ok();
+        });
+        let picker = cx.weak_entity();
+        let toggle_more: Toggle = Rc::new(move |window, cx| {
+            let keyboard = window.last_input_was_keyboard();
+            picker
+                .update(cx, |picker, cx| picker.toggle_more(keyboard, cx))
+                .ok();
+        });
         let Self {
             session,
             images,
+            names,
+            more,
+            more_bounds,
+            folded,
             link,
             search,
             query,
@@ -1022,6 +1219,8 @@ impl Picker {
         );
         let mut drawing = Drawing {
             images,
+            names,
+            mark: session.settings().work_mark,
             layout,
             selected: selected.as_ref(),
             shared: selected_bounds,
@@ -1087,6 +1286,7 @@ impl Picker {
             icon: drawing.images.icon(profile, ICON, window, cx),
             browser: profile.browser.clone(),
             account: profile.account.clone(),
+            managed: in_footer(profile.is_managed, drawing.mark),
         });
         let hints = [
             Some((Hint::Enter, OPEN)),
@@ -1097,16 +1297,62 @@ impl Picker {
         .into_iter()
         .flatten()
         .collect();
-        let menu = menu
-            .as_ref()
-            .map(|menu| menu_layer(menu, window.viewport_size(), &palette, &on_menu, cx));
+        let menu = menu.as_ref().map(|menu| {
+            let measure =
+                |text: &str| measure::width(text, TEXT, FontWeight::NORMAL, &family, window);
+            let sub_width = submenu_width(widest_row(menu, measure));
+            menu_layer(
+                menu,
+                sub_width,
+                window.viewport_size(),
+                &palette,
+                &on_menu,
+                cx,
+            )
+        });
         let muted = palette.secondary;
+        let every = entries(layout);
+        let measure = |text: &str| measure::width(text, TEXT, FontWeight::MEDIUM, &family, window);
+        let widths: Vec<Pixels> = every
+            .iter()
+            .map(|entry| segment_width(measure(&entry.label)))
+            .collect();
+        let room = (window.viewport_size().width - GUTTER * 2. - SEARCH_LEAST - SPACE_XL)
+            .min(FILTER_MOST)
+            - SPACE_XS * 2.;
+        let more_width = |hidden| segment_width(measure(&more_label(hidden)));
+        let shown_entries = kept_segments(&widths, SPACE_XS, room, more_width).min(every.len());
+        *folded = every[shown_entries..].to_vec();
+        if folded.is_empty() {
+            *more = None;
+        }
+        let more_segment = (!folded.is_empty()).then(|| More {
+            count: folded.len(),
+            chosen: folded.iter().any(|entry| entry.filter == *filter),
+            open: more.is_some(),
+            toggle: Rc::clone(&toggle_more),
+            bounds: Rc::clone(more_bounds),
+        });
+        let more_menu = more.as_ref().map(|menu| {
+            more_layer(
+                menu,
+                folded,
+                *filter,
+                more_bounds.get(),
+                window.viewport_size(),
+                &palette,
+                &on_more,
+            )
+        });
         let top = top_row(
             search,
             search.read(cx).value().is_empty(),
-            &entries(layout),
-            *filter,
-            &select,
+            Filters {
+                entries: &every[..shown_entries],
+                selected: *filter,
+                select: &select,
+                more: more_segment,
+            },
             &palette,
         )
         .when(tight, |this| this.pt(SPACE_XL));
@@ -1151,8 +1397,9 @@ impl Picker {
                 .vertical_scrollbar(scroll)
                 .into_any_element(),
         );
-        shown_children.push(footer(detail, hints, buttons, &palette, cx).into_any_element());
+        shown_children.push(footer(detail, hints, buttons, &palette, tip, cx).into_any_element());
         shown_children.extend(menu);
+        shown_children.extend(more_menu);
         shown_children
     }
 }
@@ -1195,30 +1442,46 @@ fn tile_element(
     } = *placed;
     let palette = drawing.palette;
     let selected = drawing.selected == Some(&profile.id);
-    let face = face_of(profile, drawing.images, AVATAR, palette, window);
-    let NameLines { text, kept, cut } = name_lines(&profile.name, window, drawing.family);
+    let labelled = label(&profile.name, &profile.id.selector);
+    let face = match face_of(profile, drawing.images, AVATAR, palette, window) {
+        Face::Initials { colours, .. } if labelled.stand_in => Face::Initials {
+            letters: String::new(),
+            colours,
+        },
+        face => face,
+    };
+    let mark = on_tile(profile.is_managed, drawing.mark);
+    let marked = mark == crate::mark::Mark::BeforeName;
+    let NameLines { text, kept, cut } =
+        drawing
+            .names
+            .lines(&labelled.text, marked, window, drawing.family);
     let emphasis = emphasis
         .iter()
+        .filter(|_| labelled.text == profile.name)
         .filter(|range| range.start < kept)
         .map(|range| range.start..range.end.min(kept))
         .collect();
     let bounds = Rc::new(Cell::new(Bounds::default()));
     let owner = TipOwner::Tile(profile.id.clone());
     let (id, menu_id) = (profile.id.clone(), profile.id.clone());
-    let full_name = SharedString::from(profile.name.clone());
+    let full_name = SharedString::from(labelled.text.clone());
     let hovered_bounds = Rc::clone(&bounds);
     let shared = Rc::clone(drawing.shared);
     let look = Look {
-        label: format!("{} in {}", profile.name, profile.browser),
+        label: format!("{} in {}", labelled.text, cleaned(&profile.browser)),
         face,
         badge: drawing.images.icon(profile, BADGE, window, cx),
         digit,
         selected,
         pinned: drawing.layout.is_pinned(&profile.id),
+        mark,
         name: Name {
             text,
             emphasis,
             matching: drawing.matching,
+            stand_in: labelled.stand_in,
+            cut,
         },
     };
     let handlers = Handlers {

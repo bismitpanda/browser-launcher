@@ -54,6 +54,7 @@ fn paint(kit: &mut KitTheme, palette: &Palette) {
         on_accent,
         error,
         selected,
+        toasts,
         ..
     } = *palette;
     kit.radius = RADIUS;
@@ -72,10 +73,15 @@ fn paint(kit: &mut KitTheme, palette: &Palette) {
     colours.primary_hover = accent.opacity(0.9);
     colours.primary_active = accent.opacity(0.8);
     colours.primary_foreground = on_accent;
-    colours.button_primary = accent;
-    colours.button_primary_hover = accent.opacity(0.9);
-    colours.button_primary_active = accent.opacity(0.8);
-    colours.button_primary_foreground = on_accent;
+    colours.button_primary = toasts.info.colour;
+    colours.button_primary_hover = toasts.info.pressed;
+    colours.button_primary_active = toasts.info.pressed;
+    colours.button_primary_foreground = toasts.info.on;
+    colours.success = toasts.success.colour;
+    colours.button_success = toasts.success.colour;
+    colours.button_success_hover = toasts.success.pressed;
+    colours.button_success_active = toasts.success.pressed;
+    colours.button_success_foreground = toasts.success.on;
     colours.secondary = track;
     colours.secondary_hover = hover;
     colours.secondary_active = hover_popover;
@@ -92,10 +98,10 @@ fn paint(kit: &mut KitTheme, palette: &Palette) {
     colours.danger_hover = error.opacity(0.9);
     colours.danger_active = error.opacity(0.8);
     colours.danger_foreground = on_accent;
-    colours.button_danger = error;
-    colours.button_danger_hover = error.opacity(0.9);
-    colours.button_danger_active = error.opacity(0.8);
-    colours.button_danger_foreground = on_accent;
+    colours.button_danger = toasts.error.colour;
+    colours.button_danger_hover = toasts.error.pressed;
+    colours.button_danger_active = toasts.error.pressed;
+    colours.button_danger_foreground = toasts.error.on;
     colours.link = accent;
     colours.link_hover = accent;
     colours.link_active = accent;

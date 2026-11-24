@@ -294,6 +294,22 @@ fn the_line_telling_of_a_link_too_long_to_hand_over_is_read_as_that_refusal() {
 }
 
 #[test]
+fn the_request_telling_of_several_links_at_once_is_one_fixed_line() {
+    assert_eq!(
+        Request::Refused(Refusal::SeveralLinks).line(),
+        "refused several-links"
+    );
+}
+
+#[test]
+fn the_line_telling_of_several_links_at_once_is_read_as_that_refusal() {
+    assert_eq!(
+        Request::read("refused several-links"),
+        Some(Request::Refused(Refusal::SeveralLinks))
+    );
+}
+
+#[test]
 fn a_refusal_line_of_any_other_words_is_no_request() {
     assert_eq!(Request::read("refused the kettle at Larchmere"), None);
 }

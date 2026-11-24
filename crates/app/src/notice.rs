@@ -7,11 +7,14 @@ use std::iter;
 use browser_launcher_core::catalog::Profile;
 use browser_launcher_core::instance::{ClaimError, Refusal};
 use browser_launcher_core::launch::{Link, LinkError, OpenFolderError, printable, shortened};
+use browser_launcher_core::layout::LayoutError;
 use browser_launcher_core::session::{RefreshFailure, SessionError, Unruled};
+use browser_launcher_core::settings::SettingsError;
 use browser_launcher_core::store::{EditError, StoreError};
 
 use crate::fonts::FontError;
 use crate::message::Message;
+use crate::text::clipped;
 
 const A_LINK_STARTS: &str = ", and a link must start with http:// or https://";
 
@@ -161,8 +164,21 @@ pub fn refused_link(error: &LinkError) -> Message {
     let (text, what) = match error {
         LinkError::NotAUrl { text, .. } => (text, "not a web address".to_owned()),
         LinkError::NotWeb { text, scheme } => {
+            let separator = if text
+                .get(scheme.len()..)
+                .is_some_and(|rest| rest.starts_with("://"))
+            {
+                "://"
+            } else {
+                ":"
+            };
             let scheme = shortened(scheme);
-            (text, format!("{} {scheme}", article(&scheme)))
+            return Message {
+                lead: "Not opened:",
+                quote: Some(printable(text)),
+                text: format!(" starts with {scheme}{separator}{A_LINK_STARTS}"),
+                cause: None,
+            };
         }
     };
     Message {
@@ -179,6 +195,11 @@ pub fn handed_refusal(refusal: Refusal) -> Message {
         Refusal::NotALink => said(
             "Not opened:",
             format!("a link given to the launcher is not a web address{A_LINK_STARTS}"),
+            None,
+        ),
+        Refusal::SeveralLinks => said(
+            "Not opened:",
+            "several links came at once, so open them one at a time.",
             None,
         ),
         Refusal::TooLong => said(
@@ -203,22 +224,6 @@ pub fn told(message: &Message) -> String {
         .map_or_else(|| told.clone(), |cause| format!("{told} {cause}"))
 }
 
-#[must_use]
-pub fn article(word: &str) -> &'static str {
-    let lower = word.to_lowercase();
-    let spoken_as_letters = !lower
-        .chars()
-        .take(3)
-        .any(|letter| "aeiouy".contains(letter));
-    let first = lower.chars().next().unwrap_or('a');
-    let vowel_sound = if spoken_as_letters {
-        "aefhilmnorsx".contains(first)
-    } else {
-        "aeiou".contains(first)
-    };
-    if vowel_sound { "an" } else { "a" }
-}
-
 fn sentence(message: &str) -> String {
     let mut letters = message.trim_end_matches('.').chars();
     letters.next().map_or_else(String::new, |first| {
@@ -231,4 +236,103 @@ fn uncapitalised(clause: &str) -> String {
     letters.next().map_or_else(String::new, |first| {
         format!("{}{}", first.to_lowercase(), letters.as_str())
     })
+}
+
+const NAME_IN_A_TOAST: usize = 40;
+
+#[must_use]
+pub fn deleted_folder(name: &str, count: usize) -> String {
+    let name = clipped(name, NAME_IN_A_TOAST);
+    match count {
+        0 => format!("Deleted the folder “{name}”."),
+        1 => format!("Deleted the folder “{name}”. Its profile is still under All."),
+        count => format!("Deleted the folder “{name}”. Its {count} profiles are still under All."),
+    }
+}
+
+#[must_use]
+pub fn removed_rule(host: &str, profile: &str) -> String {
+    format!(
+        "{} no longer always opens in {}.",
+        clipped(host, NAME_IN_A_TOAST),
+        clipped(profile, NAME_IN_A_TOAST)
+    )
+}
+
+#[must_use]
+pub fn removed_browser(name: &str) -> String {
+    format!(
+        "Removed {}. Its profiles are no longer listed.",
+        clipped(name, NAME_IN_A_TOAST)
+    )
+}
+
+#[must_use]
+pub fn added_browser(name: &str) -> String {
+    format!("Added {}.", clipped(name, NAME_IN_A_TOAST))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Undone {
+    pub text: String,
+    pub retry: bool,
+}
+
+#[must_use]
+pub fn not_undone(error: &SessionError, undoing: &str) -> Undone {
+    let because = |reason: String, retry| Undone {
+        text: format!("Could not {undoing}, because {reason}"),
+        retry,
+    };
+    match error {
+        SessionError::Edit(EditError::Write { .. }) => {
+            because("the change could not be saved.".to_owned(), true)
+        }
+        SessionError::Edit(EditError::Unavailable(_)) => because(
+            "the launcher’s saved data cannot be changed now.".to_owned(),
+            false,
+        ),
+        SessionError::Edit(EditError::Layout(LayoutError::NameReturned { name })) => because(
+            format!(
+                "another folder is named “{}” now. Rename that folder, then try again.",
+                clipped(name, NAME_IN_A_TOAST)
+            ),
+            true,
+        ),
+        SessionError::Edit(EditError::Layout(LayoutError::RuleReturned { host })) => because(
+            format!(
+                "{} has another rule now. Remove that rule, then try again.",
+                clipped(&host.unicode(), NAME_IN_A_TOAST)
+            ),
+            true,
+        ),
+        SessionError::Edit(EditError::Layout(LayoutError::NoSuchProfile { .. })) => because(
+            "its profile is no longer found. Bring its browser or profile back first, then try \
+                 again."
+                .to_owned(),
+            true,
+        ),
+        SessionError::Edit(EditError::Settings(SettingsError::DataDirTaken { name, .. })) => {
+            let name = clipped(name, NAME_IN_A_TOAST);
+            because(
+                format!("its data folder is added for {name} now. Remove {name}, then try again."),
+                true,
+            )
+        }
+        SessionError::Edit(EditError::Settings(SettingsError::NoSuchBrowser { .. })) => {
+            because("it is already removed.".to_owned(), false)
+        }
+        _ => Undone {
+            text: format!("Could not {undoing}."),
+            retry: false,
+        },
+    }
+}
+
+#[must_use]
+pub fn dead_rule(host: &str) -> String {
+    format!(
+        "Removed the rule for {}. Its profile is no longer found, so it cannot come back.",
+        clipped(host, NAME_IN_A_TOAST)
+    )
 }

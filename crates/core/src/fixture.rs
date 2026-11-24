@@ -12,7 +12,7 @@ use crate::installed::{Command, Identifier};
 use crate::launch::{Host, Link};
 use crate::layout::{Edit, FolderIcon, FolderId, Site};
 use crate::locate::{Directories, Privacy};
-use crate::settings::{BrowserId, Position, SettingsEdit, Theme};
+use crate::settings::{BrowserId, Position, SettingsEdit, Theme, WorkMark};
 use crate::table::{BrowserEntry, Family};
 
 pub const QUILLMERE: &str = "/srv/wren/.quillmere";
@@ -153,12 +153,20 @@ pub fn executable(root: &Path, name: &str) -> PathBuf {
     path
 }
 
+pub fn picture(root: &Path, name: &str) -> PathBuf {
+    let path = root.join(name);
+    fs::write(&path, b"\x89PNG\r\n\x1a\nKestrel").unwrap();
+    path
+}
+
 pub struct Machine {
     pub root: TempDir,
     pub heronwick: PathBuf,
     pub ospreyton: PathBuf,
     pub tidewater: PathBuf,
     pub kiln: PathBuf,
+    pub saltmarsh: PathBuf,
+    pub picture: PathBuf,
 }
 
 pub fn machine() -> Machine {
@@ -168,6 +176,8 @@ pub fn machine() -> Machine {
         ospreyton: executable(root.path(), "ospreyton"),
         tidewater: chromium_dir(root.path(), "Tidewater"),
         kiln: firefox_dir(root.path(), "Kiln"),
+        saltmarsh: chromium_dir(root.path(), "Saltmarsh"),
+        picture: picture(root.path(), "Kestrel Mark.png"),
         root,
     }
 }
@@ -176,6 +186,7 @@ pub fn add(executable: &Path, data_dir: &Path) -> SettingsEdit {
     SettingsEdit::AddBrowser {
         executable: executable.to_path_buf(),
         data_dir: data_dir.to_path_buf(),
+        icon: None,
     }
 }
 
@@ -194,6 +205,7 @@ pub enum SettingsStep {
     Record(i32, i32, i32, i32),
     Add(usize, usize),
     Remove(u64),
+    Mark(WorkMark),
 }
 
 fn any_step() -> impl Strategy<Value = SettingsStep> {
@@ -206,6 +218,12 @@ fn any_step() -> impl Strategy<Value = SettingsStep> {
         (0_usize..4, 0_usize..4)
             .prop_map(|(executable, data_dir)| SettingsStep::Add(executable, data_dir)),
         (0_u64..6).prop_map(SettingsStep::Remove),
+        prop_oneof![
+            Just(WorkMark::Badge),
+            Just(WorkMark::BeforeName),
+            Just(WorkMark::Unmarked)
+        ]
+        .prop_map(SettingsStep::Mark),
     ]
 }
 
@@ -236,6 +254,7 @@ pub fn settings_edits(machine: &Machine, steps: &[SettingsStep]) -> Vec<Settings
                 add(&executables[executable], &data_dirs[data_dir])
             }
             SettingsStep::Remove(id) => SettingsEdit::RemoveBrowser(BrowserId(id)),
+            SettingsStep::Mark(mark) => SettingsEdit::ChooseWorkMark(mark),
         })
         .collect()
 }

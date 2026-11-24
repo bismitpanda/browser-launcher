@@ -5,7 +5,7 @@ use proptest::prelude::*;
 
 use crate::catalog::ProfileId;
 use crate::fixture::{
-    KESTREL, QUILLMERE, SELECTORS, any_edit, any_edit_of, any_folder_id, any_host, any_icon,
+    HOSTS, KESTREL, QUILLMERE, SELECTORS, any_edit, any_edit_of, any_folder_id, any_host, any_icon,
     any_name, any_selector, any_time, at, catalog, host, profile, profile_in, read_whole, site,
 };
 use crate::layout::{
@@ -267,13 +267,13 @@ fn creating_a_folder_with_a_blank_name_is_refused() {
 }
 
 #[test]
-fn creating_a_folder_with_the_name_of_another_in_another_case_is_refused() {
+fn creating_a_folder_with_the_name_of_another_in_another_case_is_refused_naming_the_other() {
     let layout = applied(&[create("Tidewater")]);
 
     assert_eq!(
         refusal(&layout, &create(" tIDEWATER ")),
         LayoutError::NameTaken {
-            name: "tIDEWATER".to_owned()
+            name: "Tidewater".to_owned()
         }
     );
 }
@@ -305,13 +305,13 @@ fn renaming_a_folder_to_a_blank_name_is_refused() {
 }
 
 #[test]
-fn renaming_a_folder_to_the_name_of_another_in_another_case_is_refused() {
+fn renaming_a_folder_to_the_name_of_another_in_another_case_is_refused_naming_the_other() {
     let layout = applied(&[create("Tidewater"), create("Kiln")]);
 
     assert_eq!(
         refusal(&layout, &rename(2, "TIDEWATER")),
         LayoutError::NameTaken {
-            name: "TIDEWATER".to_owned()
+            name: "Tidewater".to_owned()
         }
     );
 }
@@ -639,6 +639,83 @@ fn removing_the_rule_of_a_host_with_none_changes_nothing() {
         .unwrap();
 
     assert_eq!(removed, layout);
+}
+
+#[test]
+fn a_removed_rule_comes_back_in_its_place_for_its_host_and_profile() {
+    let layout = applied(&[
+        rule("mail.larchmere.example", "p2"),
+        rule("docs.larchmere.example", "p1"),
+        rule("tide.birchgate.example", "p3"),
+    ]);
+    let (removed, gone) = layout
+        .removing_rule(&host("docs.larchmere.example"))
+        .unwrap();
+
+    let restored = removed
+        .apply(&Edit::RestoreRule(gone), &catalog(&["p1", "p2", "p3"]))
+        .unwrap();
+
+    assert_eq!(
+        restored.rules,
+        [
+            site("mail.larchmere.example", profile("p2")),
+            site("docs.larchmere.example", profile("p1")),
+            site("tide.birchgate.example", profile("p3")),
+        ]
+    );
+}
+
+#[test]
+fn a_removed_rule_does_not_come_back_over_a_rule_made_since_for_its_host() {
+    let layout = applied(&[rule("mail.larchmere.example", "p2")]);
+    let (removed, gone) = layout
+        .removing_rule(&host("mail.larchmere.example"))
+        .unwrap();
+    let ruled_again = removed
+        .apply(
+            &rule("mail.larchmere.example", "p3"),
+            &catalog(&["p1", "p2", "p3"]),
+        )
+        .unwrap();
+
+    assert_eq!(
+        refusal(&ruled_again, &Edit::RestoreRule(gone)),
+        LayoutError::RuleReturned {
+            host: host("mail.larchmere.example")
+        }
+    );
+}
+
+#[test]
+fn a_removed_rule_whose_profile_left_the_catalog_does_not_come_back() {
+    let layout = applied(&[rule("mail.larchmere.example", "p2")]);
+    let (removed, gone) = layout
+        .removing_rule(&host("mail.larchmere.example"))
+        .unwrap();
+
+    assert_eq!(
+        removed
+            .apply(&Edit::RestoreRule(gone), &catalog(&["p1"]))
+            .unwrap_err(),
+        LayoutError::NoSuchProfile {
+            profile: profile("p2")
+        }
+    );
+}
+
+#[test]
+fn removing_the_rule_of_a_host_with_none_gives_nothing_to_restore() {
+    let layout = applied(&[rule("mail.larchmere.example", "p2")]);
+
+    assert_eq!(
+        layout
+            .removing_rule(&host("docs.larchmere.example"))
+            .unwrap_err(),
+        LayoutError::NoSuchRule {
+            host: host("docs.larchmere.example")
+        }
+    );
 }
 
 #[test]
@@ -1168,6 +1245,72 @@ proptest! {
                 layout = edited;
             }
             assert_rules(&layout, &catalog);
+        }
+    }
+
+    #[test]
+    fn two_deleted_folders_come_back_in_their_places_whichever_is_undone_first(
+        count in 2_usize..7,
+        first in 0_usize..7,
+        second in 0_usize..7,
+        oldest_first in any::<bool>(),
+    ) {
+        let (first, second) = (first % count, second % count);
+        prop_assume!(first != second);
+        let names: Vec<String> = (0..count).map(|index| format!("Shelf {index}")).collect();
+        let layout = applied(&names.iter().map(|name| create(name)).collect::<Vec<_>>());
+        let id_of = |layout: &Layout, name: &str| {
+            layout.folders.iter().find(|folder| folder.name == name).unwrap().id
+        };
+        let (once, older) = layout.deleting(id_of(&layout, &names[first])).unwrap();
+        let (twice, newer) = once
+            .deleting_after(id_of(&once, &names[second]), older.order())
+            .unwrap();
+        let undos = if oldest_first { [older, newer] } else { [newer, older] };
+        let restored = undos.into_iter().fold(twice, |layout, undo| {
+            layout.apply(&Edit::RestoreFolder(undo), &BTreeSet::new()).unwrap()
+        });
+        let shown: Vec<&String> = restored.folders.iter().map(|folder| &folder.name).collect();
+        prop_assert_eq!(shown, names.iter().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn two_removed_rules_come_back_in_their_places_whichever_is_undone_first(
+        first in 0_usize..4,
+        second in 0_usize..4,
+        oldest_first in any::<bool>(),
+    ) {
+        prop_assume!(first != second);
+        let layout = applied(&[
+            rule(HOSTS[0], "p1"),
+            rule(HOSTS[1], "p2"),
+            rule(HOSTS[2], "p3"),
+            rule(HOSTS[3], "p1"),
+        ]);
+        let (once, older) = layout.removing_rule(&host(HOSTS[first])).unwrap();
+        let (twice, newer) = once
+            .removing_rule_after(&host(HOSTS[second]), older.order())
+            .unwrap();
+        let undos = if oldest_first { [older, newer] } else { [newer, older] };
+        let restored = undos.into_iter().fold(twice, |layout, undo| {
+            layout
+                .apply(&Edit::RestoreRule(undo), &catalog(&["p1", "p2", "p3"]))
+                .unwrap()
+        });
+        prop_assert_eq!(restored.rules, layout.rules);
+    }
+
+    #[test]
+    fn removing_any_rule_and_restoring_it_gives_back_the_layout(
+        edits in prop::collection::vec(any_edit(), 0..40),
+        removed in any_host(),
+    ) {
+        let catalog = catalog(&SELECTORS);
+        let layout = edits.iter().fold(Layout::default(), |layout, edit| {
+            layout.apply(edit, &catalog).unwrap_or(layout)
+        });
+        if let Ok((without, gone)) = layout.removing_rule(&removed) {
+            prop_assert_eq!(without.apply(&Edit::RestoreRule(gone), &catalog), Ok(layout));
         }
     }
 

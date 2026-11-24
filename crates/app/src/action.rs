@@ -9,6 +9,7 @@ use gpui_kit::assets::IconName;
 
 use crate::assets::folder_icon;
 use crate::keys::{MOVE, PIN, Shortcut};
+use crate::text::shown;
 
 pub const OPEN: &str = "Open";
 const OPEN_PRIVATE: &str = "Open in a private window";
@@ -125,7 +126,7 @@ pub fn menu(pinned: bool, filed: Option<FolderId>, folders: &[Folder]) -> Vec<Li
         .iter()
         .map(|folder| {
             Line::Item(Item {
-                label: folder.name.clone(),
+                label: shown(&folder.name),
                 icon: folder_icon(folder.icon),
                 hint: None,
                 action: TileAction::File(folder.id),

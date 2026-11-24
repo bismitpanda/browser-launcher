@@ -17,10 +17,14 @@ pub use self::view::{Filter, QUICK_ROW, View, view};
 use crate::catalog::{CatalogError, Profile, ProfileId, Source, read_catalog, sources};
 use crate::icon::Icon;
 use crate::installed::{Installation, InstalledBrowsers, Listing};
-use crate::launch::{LaunchRequest, Link, StartError, Starter, launch};
-use crate::layout::{DeletedFolder, Edit, FolderId, Layout, Site};
+use crate::launch::{Host, LaunchRequest, Link, StartError, Starter, launch};
+use crate::layout::{DeletedFolder, Edit, FolderId, Layout, RemovedRule, Site};
 use crate::locate::Directories;
-use crate::settings::{AddedBrowser, Settings, SettingsEdit, UnreadableBrowser, added_sources};
+use crate::order::Order;
+use crate::settings::{
+    AddedBrowser, BrowserId, RemovedBrowser, Settings, SettingsEdit, UnreadableBrowser,
+    added_sources,
+};
 use crate::store::{EditError, Store, StoreError};
 use crate::table::{Family, browser};
 
@@ -75,6 +79,14 @@ pub struct Session<D, I, S> {
     failures: Vec<RefreshFailure>,
     read_whole: BTreeSet<PathBuf>,
     dropped_rules: Vec<Site>,
+    removed: Removed,
+}
+
+#[derive(Default)]
+struct Removed {
+    folders: Order<String>,
+    rules: Order<Host>,
+    browsers: Order<PathBuf>,
 }
 
 impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
@@ -90,6 +102,7 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
             failures: Vec::new(),
             read_whole: BTreeSet::new(),
             dropped_rules: Vec::new(),
+            removed: Removed::default(),
         };
         session.refresh();
         session
@@ -184,9 +197,27 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
 
     pub fn delete_folder(&mut self, folder: FolderId) -> Result<DeletedFolder, SessionError> {
         let catalog = self.catalog();
-        Ok(self
-            .store
-            .delete_folder(folder, &catalog, &self.read_whole)?)
+        let deleted =
+            self.store
+                .delete_folder(folder, &self.removed.folders, &catalog, &self.read_whole)?;
+        self.removed.folders = deleted.order().clone();
+        Ok(deleted)
+    }
+
+    pub fn remove_rule(&mut self, host: &Host) -> Result<RemovedRule, SessionError> {
+        let catalog = self.catalog();
+        let removed =
+            self.store
+                .remove_rule(host, &self.removed.rules, &catalog, &self.read_whole)?;
+        self.removed.rules = removed.order().clone();
+        Ok(removed)
+    }
+
+    pub fn remove_browser(&mut self, browser: BrowserId) -> Result<RemovedBrowser, SessionError> {
+        let removed = self.store.remove_browser(browser, &self.removed.browsers)?;
+        self.removed.browsers = removed.order().clone();
+        self.refresh();
+        Ok(removed)
     }
 
     pub fn launch(
@@ -243,13 +274,15 @@ fn browsers(
             icon: installation.icon.clone(),
         })
     });
-    let added = added.iter().map(|added| Browser {
-        name: added.name.clone(),
-        family: readable
+    let added = added.iter().map(|added| {
+        let source = readable
             .iter()
-            .find(|source| source.data_dir == added.data_dir)
-            .map(|source| source.family),
-        icon: None,
+            .find(|source| source.data_dir == added.data_dir);
+        Browser {
+            name: added.name.clone(),
+            family: source.map(|source| source.family),
+            icon: source.and_then(|source| source.icon.clone()),
+        }
     });
     let mut browsers: Vec<Browser> = Vec::new();
     for found in installed.chain(added) {

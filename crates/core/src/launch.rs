@@ -20,6 +20,16 @@ impl Host {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    #[must_use]
+    pub fn unicode(&self) -> String {
+        let unicode = url::quirks::domain_to_unicode(&self.0);
+        if unicode.is_empty() {
+            self.0.clone()
+        } else {
+            unicode
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

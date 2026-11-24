@@ -2,12 +2,13 @@ use std::rc::Rc;
 
 use browser_launcher_core::catalog::ProfileId;
 use gpui_kit::assets::IconName;
+use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, Div, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
-    Point, Role, Size, StatefulInteractiveElement, Styled, Toggled, Window, anchored, deferred,
-    div, point,
+    Point, Role, ScrollHandle, Size, StatefulInteractiveElement, Styled, Toggled, Window, anchored,
+    deferred, div, point,
 };
 
 use crate::action::{Cursor, Line, Spot, sublines};
@@ -15,7 +16,7 @@ use crate::caps::{bare, face};
 use crate::footer::MORE;
 use crate::metrics::{
     HAIRLINE, ICON, MENU_ROW, MENU_WIDTH, POPOVER_RADIUS, RADIUS, SMALL, SPACE_L, SPACE_M,
-    SPACE_XS, SUBMENU_WIDTH, TEXT,
+    SPACE_XS, TEXT,
 };
 use crate::palette::Palette;
 
@@ -35,10 +36,12 @@ pub struct TileMenu {
     pub lines: Vec<Line>,
     pub cursor: Cursor,
     pub leftward: bool,
+    pub scroll: ScrollHandle,
 }
 
 pub fn menu_layer(
     menu: &TileMenu,
+    sub_width: Pixels,
     viewport: Size<Pixels>,
     palette: &Palette,
     on: &OnMenu,
@@ -48,14 +51,15 @@ pub fn menu_layer(
         |at: Pixels, length: Pixels, room: Pixels| at.min(room - SPACE_M - length).max(SPACE_M);
     let main_left = inside(menu.at.x, MENU_WIDTH, viewport.width);
     let main_top = inside(menu.at.y, height_of(&menu.lines), viewport.height);
-    let opens_left = menu.leftward
-        || main_left + MENU_WIDTH + SPACE_XS + SUBMENU_WIDTH > viewport.width - SPACE_M;
+    let opens_left =
+        menu.leftward || main_left + MENU_WIDTH + SPACE_XS + sub_width > viewport.width - SPACE_M;
     let submenu = menu.cursor.sub.map(|highlighted| {
         let lines = sublines(&menu.lines, menu.cursor.row);
         let wanted = main_top + offset_of(&menu.lines, menu.cursor.row) - SPACE_XS;
-        let top = inside(wanted, height_of(lines), viewport.height) - main_top;
+        let tall = height_of(lines).min(viewport.height - SPACE_M * 2.);
+        let top = inside(wanted, tall, viewport.height) - main_top;
         let beside = if opens_left {
-            main_left - SPACE_XS - SUBMENU_WIDTH
+            main_left - SPACE_XS - sub_width
         } else {
             main_left + MENU_WIDTH + SPACE_XS
         };
@@ -63,21 +67,31 @@ pub fn menu_layer(
             Some(Line::Submenu { label, .. }) => label.clone(),
             _ => String::new(),
         };
-        panel(SUBMENU_WIDTH, palette)
-            .id("tile-submenu")
-            .role(Role::Menu)
-            .aria_label(title)
+        panel(sub_width, palette)
+            .p_0()
             .absolute()
             .top(top)
-            .left(inside(beside, SUBMENU_WIDTH, viewport.width) - main_left)
-            .children(rows(
-                lines,
-                (Some(highlighted), false),
-                Spot::Sub,
-                palette,
-                on,
-                cx,
-            ))
+            .left(inside(beside, sub_width, viewport.width) - main_left)
+            .h(tall)
+            .child(
+                v_flex()
+                    .id("tile-submenu")
+                    .role(Role::Menu)
+                    .aria_label(title)
+                    .size_full()
+                    .p(SPACE_XS)
+                    .overflow_y_scroll()
+                    .track_scroll(&menu.scroll)
+                    .children(rows(
+                        lines,
+                        (Some(highlighted), false),
+                        Spot::Sub,
+                        palette,
+                        on,
+                        cx,
+                    )),
+            )
+            .vertical_scrollbar(&menu.scroll)
             .into_any_element()
     });
     let main = panel(MENU_WIDTH, palette)
@@ -159,6 +173,7 @@ fn rows(
             let (label, icon, hint, checked, opens) = match line {
                 Line::Separator => {
                     return div()
+                        .flex_shrink_0()
                         .h(HAIRLINE)
                         .my(SPACE_XS)
                         .mx(SPACE_M)
@@ -193,6 +208,7 @@ fn rows(
                     })
                 })
                 .when(opens, |this| this.aria_expanded(lit && sub_open))
+                .flex_shrink_0()
                 .h(MENU_ROW)
                 .pl(SPACE_L)
                 .pr(SPACE_M)
@@ -208,7 +224,7 @@ fn rows(
                 })
                 .on_click(move |_, window, cx| chosen(&MenuEvent::Choose(at), window, cx))
                 .child(Icon::new(icon).size(ICON).text_color(icon_colour))
-                .child(div().flex_1().whitespace_nowrap().child(label.clone()))
+                .child(div().flex_1().min_w_0().truncate().child(label.clone()))
                 .child(
                     h_flex()
                         .gap(SPACE_XS)
@@ -225,4 +241,25 @@ fn rows(
                 .into_any_element()
         })
         .collect()
+}
+
+pub fn widest_row(menu: &TileMenu, measure: impl Fn(&str) -> Pixels) -> Pixels {
+    sublines(&menu.lines, submenu_row(&menu.lines))
+        .iter()
+        .filter_map(|line| match line {
+            Line::Item(item) => Some(measure(&item.label)),
+            _ => None,
+        })
+        .fold(Pixels::ZERO, Pixels::max)
+        + SPACE_XS * 2.
+        + SPACE_L * 3.
+        + ICON * 2.
+        + SPACE_M
+}
+
+fn submenu_row(lines: &[Line]) -> usize {
+    lines
+        .iter()
+        .position(|line| matches!(line, Line::Submenu { .. }))
+        .unwrap_or_default()
 }

@@ -11,6 +11,7 @@ pub mod instance;
 pub mod launch;
 pub mod layout;
 pub mod locate;
+pub mod order;
 pub mod session;
 pub mod settings;
 pub mod store;

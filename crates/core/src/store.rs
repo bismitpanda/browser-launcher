@@ -18,11 +18,13 @@ use redb::{
 use tempfile::TempDir;
 
 use crate::catalog::ProfileId;
-use crate::layout::{DeletedFolder, Edit, FolderId, Layout, LayoutError, reconcile};
+use crate::launch::Host;
+use crate::layout::{DeletedFolder, Edit, FolderId, Layout, LayoutError, RemovedRule, reconcile};
 use crate::locate::Directories;
-use crate::settings::{Settings, SettingsEdit, SettingsError};
+use crate::order::Order;
+use crate::settings::{BrowserId, RemovedBrowser, Settings, SettingsEdit, SettingsError};
 use crate::store::layout_tables::Unknown;
-use crate::store::settings_tables::UnknownTheme;
+use crate::store::settings_tables::UnknownSetting;
 
 const DATABASE_FILE: &str = "launcher.redb";
 
@@ -97,6 +99,11 @@ pub enum StoreError {
         path.display()
     )]
     UnknownTheme { path: PathBuf, code: u8 },
+    #[error(
+        "{} holds a mark for managed profiles, numbered {code}, that this version does not know",
+        path.display()
+    )]
+    UnknownWorkMark { path: PathBuf, code: u8 },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -228,10 +235,25 @@ impl Store {
     pub fn delete_folder(
         &mut self,
         folder: FolderId,
+        remembered: &Order<String>,
         catalog: &BTreeSet<ProfileId>,
         read_whole: &BTreeSet<PathBuf>,
     ) -> Result<DeletedFolder, EditError> {
-        self.change_layout(catalog, read_whole, |layout| Ok(layout.deleting(folder)?))
+        self.change_layout(catalog, read_whole, |layout| {
+            Ok(layout.deleting_after(folder, remembered)?)
+        })
+    }
+
+    pub fn remove_rule(
+        &mut self,
+        host: &Host,
+        remembered: &Order<Host>,
+        catalog: &BTreeSet<ProfileId>,
+        read_whole: &BTreeSet<PathBuf>,
+    ) -> Result<RemovedRule, EditError> {
+        self.change_layout(catalog, read_whole, |layout| {
+            Ok(layout.removing_rule_after(host, remembered)?)
+        })
     }
 
     fn change_layout<T>(
@@ -254,8 +276,24 @@ impl Store {
     }
 
     pub fn edit_settings(&mut self, edit: &SettingsEdit) -> Result<&Settings, EditError> {
+        self.change_settings(|settings| Ok((settings.apply(edit)?, ())))?;
+        Ok(&self.settings)
+    }
+
+    pub fn remove_browser(
+        &mut self,
+        browser: BrowserId,
+        remembered: &Order<PathBuf>,
+    ) -> Result<RemovedBrowser, EditError> {
+        self.change_settings(|settings| Ok(settings.removing(browser, remembered)?))
+    }
+
+    fn change_settings<T>(
+        &mut self,
+        step: impl FnOnce(&Settings) -> Result<(Settings, T), EditError>,
+    ) -> Result<T, EditError> {
         let (database, path) = self.state.open()?;
-        let edited = self.settings.apply(edit)?;
+        let (edited, made) = step(&self.settings)?;
         if edited != self.settings {
             let encoded =
                 settings_tables::encode(&edited).map_err(|path| EditError::PathNotUnicode {
@@ -266,7 +304,7 @@ impl Store {
             })?;
         }
         self.settings = edited;
-        Ok(&self.settings)
+        Ok(made)
     }
 }
 
@@ -390,9 +428,15 @@ fn load(database: &Database, path: &Path) -> Result<Kept, StoreError> {
         })?;
     let settings = settings_tables::read(&transaction)
         .map_err(unreadable)?
-        .map_err(|UnknownTheme(code)| StoreError::UnknownTheme {
-            path: path.to_path_buf(),
-            code,
+        .map_err(|unknown| match unknown {
+            UnknownSetting::Theme(code) => StoreError::UnknownTheme {
+                path: path.to_path_buf(),
+                code,
+            },
+            UnknownSetting::WorkMark(code) => StoreError::UnknownWorkMark {
+                path: path.to_path_buf(),
+                code,
+            },
         })?;
     Ok(Kept { layout, settings })
 }

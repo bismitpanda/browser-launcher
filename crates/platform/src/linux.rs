@@ -451,6 +451,7 @@ mod tests {
             let refused = store.edit_settings(&SettingsEdit::AddBrowser {
                 executable: executable.clone(),
                 data_dir: data_dir.clone(),
+                icon: None,
             });
 
             assert!(
@@ -470,6 +471,7 @@ mod tests {
         let refused = Settings::default().apply(&SettingsEdit::AddBrowser {
             executable,
             data_dir: data_dir.to_path_buf(),
+            icon: None,
         });
         fs::set_permissions(closed, Permissions::from_mode(0o755)).unwrap();
         refused.unwrap_err()

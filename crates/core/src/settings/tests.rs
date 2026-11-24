@@ -8,6 +8,7 @@ use crate::DirectoryError;
 use crate::catalog::Source;
 use crate::fixture::{add, any_settings_edits, machine, record, settings_edits};
 use crate::installed::{Command, DataDirError};
+use crate::order::Order;
 use crate::settings::{
     AddedBrowser, BrowserId, Geometry, Position, Settings, SettingsEdit, SettingsError, Size,
     Theme, UnreadableBrowser, added_sources,
@@ -30,6 +31,7 @@ fn added(id: u64, name: &str, executable: &Path, data_dir: &Path) -> AddedBrowse
         name: name.to_owned(),
         executable: executable.to_path_buf(),
         data_dir: data_dir.to_path_buf(),
+        icon: None,
     }
 }
 
@@ -192,7 +194,7 @@ fn an_added_browser_is_numbered_one_above_the_highest_number_kept() {
     let settings = applied(&[
         add(&machine.heronwick, &machine.tidewater),
         add(&machine.heronwick, &machine.kiln),
-        add(&machine.ospreyton, &machine.kiln),
+        add(&machine.ospreyton, &machine.saltmarsh),
         SettingsEdit::RemoveBrowser(BrowserId(3)),
         SettingsEdit::RemoveBrowser(BrowserId(1)),
         add(&machine.ospreyton, &machine.tidewater),
@@ -312,22 +314,108 @@ fn a_data_folder_holding_no_profile_file_is_refused_as_not_a_browser_folder() {
 }
 
 #[test]
-fn an_executable_and_data_folder_already_added_are_refused() {
+fn a_data_folder_already_added_is_refused_naming_the_browser_that_has_it() {
     let machine = machine();
     let settings = applied(&[
         add(&machine.heronwick, &machine.tidewater),
         add(&machine.ospreyton, &machine.kiln),
     ]);
 
-    let refused = refusal(&settings, &add(&machine.heronwick, &machine.tidewater));
+    let refused = refusal(&settings, &add(&machine.ospreyton, &machine.tidewater));
 
     assert!(
         matches!(
             &refused,
-            SettingsError::AlreadyAdded { executable, data_dir }
-                if *executable == machine.root.path().join("heronwick.AppImage")
-                    && *data_dir == machine.root.path().join("Tidewater")
+            SettingsError::DataDirTaken { name, data_dir }
+                if name == "heronwick" && *data_dir == machine.root.path().join("Tidewater")
         ),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn an_icon_that_is_not_an_image_is_refused() {
+    let machine = machine();
+    let notes = machine.root.path().join("notes.png");
+    fs::write(&notes, "Kestrel nightly notes").unwrap();
+
+    let refused = refusal(
+        &Settings::default(),
+        &SettingsEdit::AddBrowser {
+            executable: machine.heronwick.clone(),
+            data_dir: machine.tidewater,
+            icon: Some(notes.clone()),
+        },
+    );
+
+    assert!(
+        matches!(&refused, SettingsError::NotAnImage { path } if *path == notes),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_removed_browser_comes_back_in_its_place_with_its_id_program_folder_and_icon() {
+    let machine = machine();
+    let settings = applied(&[
+        add(&machine.heronwick, &machine.tidewater),
+        add(&machine.ospreyton, &machine.kiln),
+        add(&machine.ospreyton, &machine.saltmarsh),
+        SettingsEdit::SetBrowserIcon {
+            browser: BrowserId(2),
+            icon: Some(machine.picture.clone()),
+        },
+    ]);
+    let (removed, gone) = settings.removing(BrowserId(2), &Order::default()).unwrap();
+
+    let restored = removed.apply(&SettingsEdit::RestoreBrowser(gone)).unwrap();
+
+    assert_eq!(
+        restored.added,
+        vec![
+            added(1, "heronwick", &machine.heronwick, &machine.tidewater),
+            AddedBrowser {
+                icon: Some(machine.root.path().join("Kestrel Mark.png")),
+                ..added(2, "ospreyton", &machine.ospreyton, &machine.kiln)
+            },
+            added(3, "ospreyton", &machine.ospreyton, &machine.saltmarsh),
+        ]
+    );
+}
+
+#[test]
+fn a_removed_browser_whose_id_was_given_again_comes_back_one_above_the_highest() {
+    let machine = machine();
+    let settings = applied(&[add(&machine.heronwick, &machine.tidewater)]);
+    let (removed, gone) = settings.removing(BrowserId(1), &Order::default()).unwrap();
+    let readded = removed
+        .apply(&add(&machine.ospreyton, &machine.kiln))
+        .unwrap();
+
+    let restored = readded.apply(&SettingsEdit::RestoreBrowser(gone)).unwrap();
+
+    assert_eq!(
+        restored.added,
+        vec![
+            added(2, "heronwick", &machine.heronwick, &machine.tidewater),
+            added(1, "ospreyton", &machine.ospreyton, &machine.kiln),
+        ]
+    );
+}
+
+#[test]
+fn a_removed_browser_whose_data_folder_was_added_again_does_not_come_back() {
+    let machine = machine();
+    let settings = applied(&[add(&machine.heronwick, &machine.tidewater)]);
+    let (removed, gone) = settings.removing(BrowserId(1), &Order::default()).unwrap();
+    let readded = removed
+        .apply(&add(&machine.ospreyton, &machine.tidewater))
+        .unwrap();
+
+    let refused = refusal(&readded, &SettingsEdit::RestoreBrowser(gone));
+
+    assert!(
+        matches!(&refused, SettingsError::DataDirTaken { name, .. } if name == "ospreyton"),
         "{refused:?}"
     );
 }
@@ -339,7 +427,7 @@ fn removing_a_browser_keeps_the_others_in_order() {
     let settings = applied(&[
         add(&machine.heronwick, &machine.tidewater),
         add(&machine.ospreyton, &machine.kiln),
-        add(&machine.ospreyton, &machine.tidewater),
+        add(&machine.ospreyton, &machine.saltmarsh),
         SettingsEdit::RemoveBrowser(BrowserId(2)),
     ]);
 
@@ -476,13 +564,13 @@ fn an_added_browser_whose_folder_lost_its_profile_file_is_reported() {
 
 fn assert_rules(settings: &Settings) {
     let ids = ids(settings);
-    let pairs: HashSet<(&PathBuf, &PathBuf)> = settings
+    let data_dirs: HashSet<&PathBuf> = settings
         .added
         .iter()
-        .map(|browser| (&browser.executable, &browser.data_dir))
+        .map(|browser| &browser.data_dir)
         .collect();
     assert!(ids.is_sorted_by(|a, b| a < b), "{settings:?}");
-    assert_eq!(pairs.len(), settings.added.len(), "{settings:?}");
+    assert_eq!(data_dirs.len(), settings.added.len(), "{settings:?}");
     assert!(
         settings
             .geometry
@@ -492,6 +580,37 @@ fn assert_rules(settings: &Settings) {
 }
 
 proptest! {
+    #[test]
+    fn two_removed_browsers_come_back_in_their_places_whichever_is_undone_first(
+        count in 2_u64..7,
+        first in 0_u64..7,
+        second in 0_u64..7,
+        oldest_first in any::<bool>(),
+    ) {
+        let (first, second) = (first % count + 1, second % count + 1);
+        prop_assume!(first != second);
+        let settings = Settings {
+            added: (1..=count)
+                .map(|id| {
+                    added(
+                        id,
+                        "ospreyton",
+                        Path::new("/opt/ospreyton/ospreyton"),
+                        &PathBuf::from(format!("/srv/wren/Kiln {id}")),
+                    )
+                })
+                .collect(),
+            ..Settings::default()
+        };
+        let (once, older) = settings.removing(BrowserId(first), &Order::default()).unwrap();
+        let (twice, newer) = once.removing(BrowserId(second), older.order()).unwrap();
+        let undos = if oldest_first { [older, newer] } else { [newer, older] };
+        let restored = undos.into_iter().fold(twice, |settings, undo| {
+            settings.apply(&SettingsEdit::RestoreBrowser(undo)).unwrap()
+        });
+        prop_assert_eq!(restored.added, settings.added);
+    }
+
     #[test]
     fn any_sequence_of_edits_keeps_the_rules_of_the_settings(steps in any_settings_edits()) {
         let machine = machine();

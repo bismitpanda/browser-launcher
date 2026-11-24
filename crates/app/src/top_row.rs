@@ -1,25 +1,27 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use browser_launcher_core::session::Filter;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{Icon, h_flex};
+use gpui_kit::component::{ElementExt, Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    App, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Toggled, ViewElement,
-    Window, div,
+    App, Bounds, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Toggled,
+    ViewElement, Window, div,
 };
 
 use crate::controls::{keyed, press_keeps_focus, ring, tab_stop};
 use crate::filter_row::Entry;
 use crate::metrics::{
-    CONTROL, GUTTER, HAIRLINE, ICON, RADIUS, RADIUS_M, SEARCH_TEXT, SEGMENT, SPACE_2XL, SPACE_L,
-    SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, TEXT,
+    CONTROL, FILTER_LABEL, GUTTER, HAIRLINE, ICON, RADIUS, RADIUS_M, SEARCH_LEAST, SEARCH_TEXT,
+    SEGMENT, SPACE_2XL, SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, TEXT,
 };
 use crate::palette::Palette;
 
 pub type Select = Rc<dyn Fn(&Filter, &mut Window, &mut App)>;
+pub type Toggle = Rc<dyn Fn(&mut Window, &mut App)>;
 
 const SEARCH: &str = "Search profiles";
 const FILTER: &str = "Folder";
@@ -28,12 +30,25 @@ pub fn search_field(window: &mut Window, cx: &mut Context<InputState>) -> InputS
     InputState::new(window, cx)
 }
 
+pub struct More {
+    pub count: usize,
+    pub chosen: bool,
+    pub open: bool,
+    pub toggle: Toggle,
+    pub bounds: Rc<Cell<Bounds<Pixels>>>,
+}
+
+pub struct Filters<'a> {
+    pub entries: &'a [Entry],
+    pub selected: Filter,
+    pub select: &'a Select,
+    pub more: Option<More>,
+}
+
 pub fn top_row(
     search: &Entity<InputState>,
     empty: bool,
-    entries: &[Entry],
-    selected: Filter,
-    select: &Select,
+    filters: Filters<'_>,
     palette: &Palette,
 ) -> Div {
     h_flex()
@@ -44,7 +59,7 @@ pub fn top_row(
         .child(
             h_flex()
                 .flex_1()
-                .min_w_0()
+                .min_w(SEARCH_LEAST)
                 .h(CONTROL)
                 .gap(SPACE_M)
                 .px(SPACE_XL)
@@ -83,17 +98,18 @@ pub fn top_row(
                         }),
                 ),
         )
-        .when(!entries.is_empty(), |this| {
-            this.child(segments(entries, selected, select, palette))
+        .when(!filters.entries.is_empty(), |this| {
+            this.child(segments(filters, palette))
         })
 }
 
-fn segments(
-    entries: &[Entry],
-    selected: Filter,
-    select: &Select,
-    palette: &Palette,
-) -> impl IntoElement {
+fn segments(filters: Filters<'_>, palette: &Palette) -> impl IntoElement {
+    let Filters {
+        entries,
+        selected,
+        select,
+        more,
+    } = filters;
     h_flex()
         .id("filter")
         .role(Role::RadioGroup)
@@ -110,6 +126,10 @@ fn segments(
             chosen: entry.filter == selected,
             palette: *palette,
             select: Rc::clone(select),
+        }))
+        .children(more.map(|more| MoreSegment {
+            more,
+            palette: *palette,
         }))
 }
 
@@ -173,6 +193,79 @@ impl RenderOnce for Segment {
             })
             .on_click(move |_, window, cx| select(&filter, window, cx))
             .child(Icon::new(entry.icon).size(ICON))
-            .child(entry.label)
+            .child(div().max_w(FILTER_LABEL).truncate().child(entry.label))
     }
+}
+
+struct MoreSegment {
+    more: More,
+    palette: Palette,
+}
+
+impl IntoElement for MoreSegment {
+    type Element = ViewElement<Self>;
+
+    fn into_element(self) -> Self::Element {
+        ViewElement::new(self)
+    }
+}
+
+pub const MORE_ID: &str = "filter-more";
+
+#[must_use]
+pub fn more_label(count: usize) -> String {
+    format!("{count} more")
+}
+
+impl RenderOnce for MoreSegment {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self { more, palette } = self;
+        let id = SharedString::from(MORE_ID);
+        let focus = tab_stop(&id, window, cx);
+        let More {
+            count,
+            chosen,
+            open,
+            toggle,
+            bounds,
+        } = more;
+        let label = more_label(count);
+        press_keeps_focus(h_flex().id(id).track_focus(&focus))
+            .relative()
+            .h(SEGMENT)
+            .pl(SPACE_M)
+            .pr(SPACE_L)
+            .gap(SPACE_S)
+            .rounded(RADIUS_M)
+            .text_size(TEXT)
+            .font_weight(FontWeight::MEDIUM)
+            .whitespace_nowrap()
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .aria_expanded(open)
+            .map(|this| {
+                if chosen {
+                    this.bg(palette.thumb)
+                        .text_color(palette.text)
+                        .shadow(vec![palette.outline()])
+                } else {
+                    let text = palette.text;
+                    this.text_color(palette.secondary)
+                        .hover(move |style| style.text_color(text))
+                }
+            })
+            .when(keyed(&focus, window), |this| {
+                let gap = if chosen { HAIRLINE } else { Pixels::ZERO };
+                this.child(ring(RADIUS_M, gap, &palette))
+            })
+            .on_prepaint(move |over, _, _| bounds.set(over))
+            .on_click(move |_, window, cx| toggle(window, cx))
+            .child(Icon::new(IconName::ChevronDown).size(ICON))
+            .child(label)
+    }
+}
+
+#[must_use]
+pub fn segment_width(label: Pixels) -> Pixels {
+    SPACE_M + ICON + SPACE_S + label.min(FILTER_LABEL) + SPACE_L
 }

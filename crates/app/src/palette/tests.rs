@@ -53,6 +53,19 @@ fn text_pairs(palette: &Palette) -> Vec<(String, Hsla, Hsla)> {
         ]
         .map(|(pair, text, ground)| (pair.to_owned(), text, ground)),
     );
+    for (kind, toned) in [
+        ("info", p.toasts.info),
+        ("success", p.toasts.success),
+        ("error", p.toasts.error),
+    ] {
+        pairs.push((format!("text on the {kind} toast"), p.text, toned.tint));
+        pairs.push((format!("button text on {kind}"), toned.on, toned.colour));
+        pairs.push((
+            format!("button text on {kind} pressed"),
+            toned.on,
+            toned.pressed,
+        ));
+    }
     pairs.extend(
         p.swatches
             .iter()
@@ -73,6 +86,9 @@ fn ring_pairs(palette: &Palette) -> Vec<(&'static str, Hsla, Hsla)> {
         ("ring on a hovered tile", p.accent, p.hover),
         ("ring on a selected tile", p.accent, p.selected),
         ("ring on a highlighted row", p.accent, p.hover_popover),
+        ("ring on the info toast", p.accent, p.toasts.info.tint),
+        ("ring on the success toast", p.accent, p.toasts.success.tint),
+        ("ring on the error toast", p.accent, p.toasts.error.tint),
     ]
 }
 

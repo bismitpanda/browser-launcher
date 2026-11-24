@@ -19,11 +19,13 @@ use crate::fixture::{
 use crate::installed::Identifier;
 use crate::layout::{DeletedFolder, Edit, Folder, FolderIcon, FolderId, Layout, LayoutError, Use};
 use crate::locate::Directories;
+use crate::order::Order;
 use crate::settings::{
-    AddedBrowser, BrowserId, Geometry, Position, Settings, SettingsEdit, SettingsError, Size, Theme,
+    AddedBrowser, BrowserId, Geometry, Position, Settings, SettingsEdit, SettingsError, Size,
+    Theme, WorkMark,
 };
 use crate::store::layout_tables::{FILED, FOLDERS, PINNED, USES};
-use crate::store::settings_tables::{ADDED, CLOSE_AFTER_LAUNCH, THEME, WINDOW};
+use crate::store::settings_tables::{ADDED, CLOSE_AFTER_LAUNCH, THEME, WINDOW, WORK_MARK};
 use crate::store::{DATABASE_FILE, EditError, SCHEMA, Store, StoreError, scratch_in, version_one};
 use crate::table::BrowserEntry;
 
@@ -142,7 +144,12 @@ fn assert_every_edit_refused_with_the_failure(store: &mut Store) {
         assert!(refused_with_the_failure(&refused), "{edit:?}: {refused:?}");
     }
     let deleted = store
-        .delete_folder(FolderId(1), &the_catalog(), &BTreeSet::new())
+        .delete_folder(
+            FolderId(1),
+            &Order::default(),
+            &the_catalog(),
+            &BTreeSet::new(),
+        )
         .map(drop);
     assert!(refused_with_the_failure(&deleted), "{deleted:?}");
     let machine = machine();
@@ -316,7 +323,9 @@ fn migrated_settings() -> Settings {
             name: "ospreyton".to_owned(),
             executable: PathBuf::from("/opt/ospreyton/ospreyton"),
             data_dir: PathBuf::from("/srv/wren/Kiln"),
+            icon: None,
         }],
+        work_mark: WorkMark::BeforeName,
     }
 }
 
@@ -501,7 +510,12 @@ fn a_deleted_folder_comes_back_through_its_undo_value_after_a_reopen() {
         ],
     );
     let undo = store
-        .delete_folder(FolderId(1), &the_catalog(), &BTreeSet::new())
+        .delete_folder(
+            FolderId(1),
+            &Order::default(),
+            &the_catalog(),
+            &BTreeSet::new(),
+        )
         .unwrap();
     let deleted = store.layout().clone();
 
@@ -538,7 +552,12 @@ fn deleting_a_folder_that_does_not_exist_is_refused_and_changes_nothing() {
     let mut store = open(launcher_dir.path());
     let layout = edited(&mut store, &[create("Tidewater", FolderIcon::Leaf)]);
 
-    let refused = store.delete_folder(FolderId(4), &the_catalog(), &BTreeSet::new());
+    let refused = store.delete_folder(
+        FolderId(4),
+        &Order::default(),
+        &the_catalog(),
+        &BTreeSet::new(),
+    );
 
     assert!(
         matches!(
@@ -1270,9 +1289,14 @@ fn every_setting_and_every_added_browser_survive_a_reopen() {
             SettingsEdit::ChooseTheme(Theme::Dark),
             SettingsEdit::SetCloseAfterLaunch(false),
             record(-1280, 64, 1366, 742),
+            SettingsEdit::ChooseWorkMark(WorkMark::Badge),
             add(&machine.ospreyton, &machine.kiln),
-            add(&machine.heronwick, &machine.kiln),
+            add(&machine.heronwick, &machine.saltmarsh),
             add(&machine.heronwick, &machine.tidewater),
+            SettingsEdit::SetBrowserIcon {
+                browser: BrowserId(3),
+                icon: Some(machine.picture.clone()),
+            },
             SettingsEdit::RemoveBrowser(BrowserId(2)),
         ],
     );
@@ -1294,14 +1318,17 @@ fn every_setting_and_every_added_browser_survive_a_reopen() {
                     name: "ospreyton".to_owned(),
                     executable: machine.root.path().join("ospreyton"),
                     data_dir: machine.root.path().join("Kiln"),
+                    icon: None,
                 },
                 AddedBrowser {
                     id: BrowserId(3),
                     name: "heronwick".to_owned(),
                     executable: machine.root.path().join("heronwick.AppImage"),
                     data_dir: machine.root.path().join("Tidewater"),
+                    icon: Some(machine.root.path().join("Kestrel Mark.png")),
                 },
             ],
+            work_mark: WorkMark::Badge,
         }
     );
 }
@@ -1391,7 +1418,7 @@ fn a_refused_settings_edit_leaves_the_settings_and_the_database_as_they_were() {
     assert!(
         matches!(
             &refused,
-            Err(EditError::Settings(SettingsError::AlreadyAdded { .. }))
+            Err(EditError::Settings(SettingsError::DataDirTaken { .. }))
         ),
         "{refused:?}"
     );
@@ -1464,6 +1491,38 @@ fn a_theme_this_version_does_not_know_is_reported_and_the_database_left_as_it_wa
         ),
         "{failure:?}"
     );
+}
+
+#[test]
+fn a_mark_this_version_does_not_know_is_reported_and_the_database_left_as_it_was() {
+    let launcher_dir = launcher_dir_with_row(WORK_MARK, 9);
+
+    let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
+
+    assert!(
+        matches!(
+            &*failure,
+            StoreError::UnknownWorkMark { path, code: 9 } if *path == database_path(launcher_dir.path())
+        ),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn each_stored_mark_reads_back_as_the_mark_written() {
+    for (code, mark) in [
+        (0, WorkMark::Badge),
+        (1, WorkMark::BeforeName),
+        (2, WorkMark::Unmarked),
+    ] {
+        let launcher_dir = launcher_dir_with_row(WORK_MARK, code);
+
+        assert_eq!(
+            open(launcher_dir.path()).settings().work_mark,
+            mark,
+            "{code}"
+        );
+    }
 }
 
 #[test]

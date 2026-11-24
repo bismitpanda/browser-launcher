@@ -53,12 +53,51 @@ pub fn fitted(link: &Link, room: Pixels, measure: impl Fn(&str, FontWeight) -> P
 
 #[must_use]
 pub fn fitted_middle(text: &str, room: Pixels, measure: impl Fn(&str) -> Pixels) -> String {
+    cut_middle(text, room, |kept| kept / 3, measure)
+}
+
+#[must_use]
+pub fn fitted_keeping_end(text: &str, room: Pixels, measure: impl Fn(&str) -> Pixels) -> String {
+    cut_middle(text, room, |kept| kept * 2 / 3, measure)
+}
+
+#[must_use]
+pub fn fitted_longest_word(text: &str, room: Pixels, measure: impl Fn(&str) -> Pixels) -> String {
+    if measure(text) <= room {
+        return text.to_owned();
+    }
+    let Some((start, word)) = text
+        .split(' ')
+        .scan(0, |at, word| {
+            let start = *at;
+            *at += word.len() + 1;
+            Some((start, word))
+        })
+        .max_by_key(|(_, word)| word.len())
+    else {
+        return text.to_owned();
+    };
+    let (before, after) = (&text[..start], &text[start + word.len()..]);
+    let left = room - measure(&format!("{before}{after}"));
+    format!(
+        "{before}{}{after}",
+        fitted_keeping_end(word, left, &measure)
+    )
+}
+
+fn cut_middle(
+    text: &str,
+    room: Pixels,
+    tail_of: impl Fn(usize) -> usize,
+    measure: impl Fn(&str) -> Pixels,
+) -> String {
     if measure(text) <= room {
         return text.to_owned();
     }
     let letters: Vec<char> = text.chars().collect();
     let cut = |kept: usize| {
-        let (head, tail) = (kept - kept / 3, kept / 3);
+        let tail = tail_of(kept);
+        let head = kept - tail;
         let mut shown: String = letters[..head].iter().collect();
         shown.push_str(ELLIPSIS);
         shown.extend(&letters[letters.len() - tail..]);

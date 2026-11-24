@@ -32,7 +32,9 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
   - With a database that failed to open, a launch starts the browser and records nothing, and that is no failure of the launch.
 - **What is recorded is read from the layout**: the uses (`Layout::uses`), the rules (`Layout::rules`, `rule_for`) and the profile last used for a host (`last_opened_for`); with a database that failed to open they are empty.
 - **The session keeps the rules each refresh's reconciling dropped**, in memory, so an arriving link for such a site is told its profile is gone rather than asked as if it had no rule (`Session::arriving`, [instance.md](instance.md)).
-- **Deleting a folder through the session gives back the value that restores it** (`Session::delete_folder`); applying it is the layout edit `Edit::RestoreFolder`, and keeping or dropping it is the caller's choice.
+- **Each delete through the session gives back the value that restores it, and keeping or dropping it is the caller's choice**: a folder (`Session::delete_folder`, restored by `Edit::RestoreFolder`), a site rule (`Session::remove_rule`, `Edit::RestoreRule`) and a browser added by hand (`Session::remove_browser`, `SettingsEdit::RestoreBrowser`).
+  - Removing or restoring a browser added by hand refreshes at once, so its profiles leave and come back with it.
+  - The session remembers, in memory, the order of each kind as it stood before every removal, and each removal record carries it, so Undos taken in any order restore the original order ([store.md](store.md)).
 - **`browsers()` lists every installation found and every browser added by hand, without repeats**, the latter with no family when its folder cannot be read, so the window tells "no browser found" from "no profile".
   - A repeat is a name and family listed before, and the first one's icon is kept.
 - **The view is a pure function of the profiles, the layout, the query and the filter** (`view`), so the same inputs give the same view; the folder filter restricts the profiles before anything else.

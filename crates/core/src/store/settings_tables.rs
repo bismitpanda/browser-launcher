@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 
 use redb::{ReadTransaction, ReadableTable, TableDefinition, WriteTransaction};
 
-use crate::settings::{AddedBrowser, BrowserId, Geometry, Position, Settings, Size, Theme};
+use crate::settings::{
+    AddedBrowser, BrowserId, Geometry, Position, Settings, Size, Theme, WorkMark,
+};
 use crate::store::existing;
 
 pub const THEME: TableDefinition<(), u8> = TableDefinition::new("theme");
@@ -14,13 +16,22 @@ pub const WINDOW: TableDefinition<(), (i32, i32, i32, i32)> = TableDefinition::n
 
 pub const ADDED: TableDefinition<u64, (&str, &str, &str)> = TableDefinition::new("added_browsers");
 
-pub struct UnknownTheme(pub u8);
+pub const ADDED_ICONS: TableDefinition<u64, &str> = TableDefinition::new("added_browser_icons");
+
+pub const WORK_MARK: TableDefinition<(), u8> = TableDefinition::new("work_mark");
+
+pub enum UnknownSetting {
+    Theme(u8),
+    WorkMark(u8),
+}
 
 pub struct Encoded<'a> {
     theme: u8,
     close_after_launch: bool,
     window: Option<(i32, i32, i32, i32)>,
     added: Vec<(u64, (&'a str, &'a str, &'a str))>,
+    icons: Vec<(u64, &'a str)>,
+    work_mark: u8,
 }
 
 pub fn encode(settings: &Settings) -> Result<Encoded<'_>, &Path> {
@@ -49,6 +60,13 @@ pub fn encode(settings: &Settings) -> Result<Encoded<'_>, &Path> {
                 ))
             })
             .collect::<Result<_, _>>()?,
+        icons: settings
+            .added
+            .iter()
+            .filter_map(|browser| Some((browser.id.0, browser.icon.as_deref()?)))
+            .map(|(id, icon)| Ok((id, stored(icon)?)))
+            .collect::<Result<_, _>>()?,
+        work_mark: work_mark_code(settings.work_mark),
     })
 }
 
@@ -65,23 +83,41 @@ pub fn write(transaction: &WriteTransaction, encoded: &Encoded) -> Result<(), re
     for (id, browser) in &encoded.added {
         added.insert(id, browser)?;
     }
+    let mut icons = transaction.open_table(ADDED_ICONS)?;
+    icons.retain(|_, _| false)?;
+    for (id, icon) in &encoded.icons {
+        icons.insert(id, icon)?;
+    }
+    transaction
+        .open_table(WORK_MARK)?
+        .insert((), encoded.work_mark)?;
     Ok(())
 }
 
-pub fn read(transaction: &ReadTransaction) -> Result<Result<Settings, UnknownTheme>, redb::Error> {
+pub fn read(
+    transaction: &ReadTransaction,
+) -> Result<Result<Settings, UnknownSetting>, redb::Error> {
     let mut settings = Settings::default();
     if let Some(table) = existing(transaction, THEME)?
         && let Some(code) = table.get(())?
     {
         match theme(code.value()) {
             Some(theme) => settings.theme = theme,
-            None => return Ok(Err(UnknownTheme(code.value()))),
+            None => return Ok(Err(UnknownSetting::Theme(code.value()))),
         }
     }
     if let Some(table) = existing(transaction, CLOSE_AFTER_LAUNCH)?
         && let Some(close) = table.get(())?
     {
         settings.close_after_launch = close.value();
+    }
+    if let Some(table) = existing(transaction, WORK_MARK)?
+        && let Some(code) = table.get(())?
+    {
+        match work_mark(code.value()) {
+            Some(mark) => settings.work_mark = mark,
+            None => return Ok(Err(UnknownSetting::WorkMark(code.value()))),
+        }
     }
     if let Some(table) = existing(transaction, WINDOW)?
         && let Some(window) = table.get(())?
@@ -92,15 +128,23 @@ pub fn read(transaction: &ReadTransaction) -> Result<Result<Settings, UnknownThe
             size,
         });
     }
+    let icons = existing(transaction, ADDED_ICONS)?;
     if let Some(table) = existing(transaction, ADDED)? {
         for entry in table.iter()? {
             let (id, browser) = entry?;
             let (name, executable, data_dir) = browser.value();
+            let icon = match &icons {
+                Some(icons) => icons
+                    .get(id.value())?
+                    .map(|icon| PathBuf::from(icon.value())),
+                None => None,
+            };
             settings.added.push(AddedBrowser {
                 id: BrowserId(id.value()),
                 name: name.to_owned(),
                 executable: PathBuf::from(executable),
                 data_dir: PathBuf::from(data_dir),
+                icon,
             });
         }
     }
@@ -124,6 +168,23 @@ const fn theme(code: u8) -> Option<Theme> {
         0 => Some(Theme::System),
         1 => Some(Theme::Light),
         2 => Some(Theme::Dark),
+        _ => None,
+    }
+}
+
+const fn work_mark_code(mark: WorkMark) -> u8 {
+    match mark {
+        WorkMark::Badge => 0,
+        WorkMark::BeforeName => 1,
+        WorkMark::Unmarked => 2,
+    }
+}
+
+const fn work_mark(code: u8) -> Option<WorkMark> {
+    match code {
+        0 => Some(WorkMark::Badge),
+        1 => Some(WorkMark::BeforeName),
+        2 => Some(WorkMark::Unmarked),
         _ => None,
     }
 }

@@ -5,6 +5,7 @@ use crate::catalog::ProfileId;
 use crate::launch::Host;
 use crate::layout::folder_icon::FolderIcon;
 use crate::layout::model::{Folder, FolderId, HOSTS_REMEMBERED, Layout, Site, Use};
+use crate::order::Order;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Edit {
@@ -31,6 +32,7 @@ pub enum Edit {
     RestoreFolder(DeletedFolder),
     SetRule(Site),
     RemoveRule(Host),
+    RestoreRule(RemovedRule),
     RecordLaunch {
         profile: ProfileId,
         at: SystemTime,
@@ -43,8 +45,38 @@ pub enum Edit {
 pub struct DeletedFolder {
     name: String,
     icon: FolderIcon,
-    place: usize,
+    place: Order<String>,
     profiles: Vec<ProfileId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovedRule {
+    rule: Site,
+    place: Order<Host>,
+}
+
+impl RemovedRule {
+    #[must_use]
+    pub const fn rule(&self) -> &Site {
+        &self.rule
+    }
+
+    #[must_use]
+    pub const fn order(&self) -> &Order<Host> {
+        &self.place
+    }
+}
+
+impl DeletedFolder {
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    #[must_use]
+    pub const fn order(&self) -> &Order<String> {
+        &self.place
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -63,6 +95,10 @@ pub enum LayoutError {
     NameTaken { name: String },
     #[error("Another folder is now named {name}, so the deleted one cannot come back")]
     NameReturned { name: String },
+    #[error("No site rule is kept for {}", host.as_str())]
+    NoSuchRule { host: Host },
+    #[error("{} has another rule now, so the removed one cannot come back", host.as_str())]
+    RuleReturned { host: Host },
 }
 
 impl Edit {
@@ -74,6 +110,10 @@ impl Edit {
             | Self::File { profile, .. }
             | Self::Unfile(profile)
             | Self::SetRule(Site { profile, .. })
+            | Self::RestoreRule(RemovedRule {
+                rule: Site { profile, .. },
+                ..
+            })
             | Self::RecordLaunch { profile, .. } => Some(profile),
             Self::CreateFolder { .. }
             | Self::RenameFolder { .. }
@@ -130,6 +170,15 @@ impl Layout {
             Edit::RestoreFolder(deleted) => layout.restore(deleted, catalog)?,
             Edit::SetRule(rule) => layout.set_rule(rule),
             Edit::RemoveRule(host) => layout.rules.retain(|rule| rule.host != *host),
+            Edit::RestoreRule(removed) => {
+                if layout.rule_for(&removed.rule.host).is_some() {
+                    return Err(LayoutError::RuleReturned {
+                        host: removed.rule.host.clone(),
+                    });
+                }
+                let at = removed.place.index_in(&removed.rule.host, &layout.hosts());
+                layout.rules.insert(at, removed.rule.clone());
+            }
             Edit::RecordLaunch {
                 profile,
                 at,
@@ -162,9 +211,18 @@ impl Layout {
     }
 
     pub fn deleting(&self, folder: FolderId) -> Result<(Self, DeletedFolder), LayoutError> {
-        let place = self.position(folder)?;
+        self.deleting_after(folder, &Order::default())
+    }
+
+    pub fn deleting_after(
+        &self,
+        folder: FolderId,
+        remembered: &Order<String>,
+    ) -> Result<(Self, DeletedFolder), LayoutError> {
+        let at = self.position(folder)?;
+        let place = remembered.merged(&self.folded_names());
         let mut layout = self.clone();
-        let removed = layout.folders.remove(place);
+        let removed = layout.folders.remove(at);
         layout.filed.retain(|_, filed_in| *filed_in != folder);
         let profiles = self
             .filed
@@ -183,6 +241,26 @@ impl Layout {
         ))
     }
 
+    pub fn removing_rule(&self, host: &Host) -> Result<(Self, RemovedRule), LayoutError> {
+        self.removing_rule_after(host, &Order::default())
+    }
+
+    pub fn removing_rule_after(
+        &self,
+        host: &Host,
+        remembered: &Order<Host>,
+    ) -> Result<(Self, RemovedRule), LayoutError> {
+        let at = self
+            .rules
+            .iter()
+            .position(|rule| rule.host == *host)
+            .ok_or_else(|| LayoutError::NoSuchRule { host: host.clone() })?;
+        let place = remembered.merged(&self.hosts());
+        let mut layout = self.clone();
+        let rule = layout.rules.remove(at);
+        Ok((layout, RemovedRule { rule, place }))
+    }
+
     fn restore(
         &mut self,
         deleted: &DeletedFolder,
@@ -199,8 +277,11 @@ impl Layout {
             });
         }
         let id = self.next_folder_id();
+        let at = deleted
+            .place
+            .index_in(&deleted.name.to_lowercase(), &self.folded_names());
         self.folders.insert(
-            deleted.place.min(self.folders.len()),
+            at,
             Folder {
                 id,
                 name: deleted.name.clone(),
@@ -215,6 +296,17 @@ impl Layout {
             self.filed.insert(profile.clone(), id);
         }
         Ok(())
+    }
+
+    fn folded_names(&self) -> Vec<String> {
+        self.folders
+            .iter()
+            .map(|folder| folder.name.to_lowercase())
+            .collect()
+    }
+
+    fn hosts(&self) -> Vec<Host> {
+        self.rules.iter().map(|rule| rule.host.clone()).collect()
     }
 
     fn set_rule(&mut self, rule: &Site) {
@@ -248,13 +340,13 @@ impl Layout {
             return Err(LayoutError::BlankName);
         }
         let folded = name.to_lowercase();
-        if self
+        if let Some(holder) = self
             .folders
             .iter()
-            .any(|folder| Some(folder.id) != renaming && folder.name.to_lowercase() == folded)
+            .find(|folder| Some(folder.id) != renaming && folder.name.to_lowercase() == folded)
         {
             return Err(LayoutError::NameTaken {
-                name: name.to_owned(),
+                name: holder.name.clone(),
             });
         }
         Ok(name.to_owned())

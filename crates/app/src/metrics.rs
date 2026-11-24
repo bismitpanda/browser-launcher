@@ -62,10 +62,13 @@ pub const CHECK_EDGE: Pixels = px(1.5);
 
 pub const MENU_WIDTH: Pixels = px(280.);
 pub const SUBMENU_WIDTH: Pixels = px(200.);
+pub const SUBMENU_WIDEST: Pixels = px(248.);
 pub const MENU_ROW: Pixels = px(32.);
 pub const TIP_GAP: Pixels = SPACE_S;
 pub const TIP_MARGIN: Pixels = SPACE_XL;
 pub const TIP_WIDE: Pixels = px(480.);
+pub const TIP_MOST: Pixels = px(360.);
+pub const TIP_PATHS: Pixels = px(772.);
 pub const NAME_TILE_LIFT: Pixels = px(-4.);
 pub const FOCUS_RING: Pixels = SPACE_2XS;
 pub const SWITCH_RADIUS: Pixels = px(10.);
@@ -79,12 +82,26 @@ pub const BOX_RADIUS: Pixels = TILE_RADIUS;
 pub const ROW: Pixels = px(40.);
 pub const GROUP_LABEL: Pixels = px(20.);
 pub const FIELD: Pixels = px(28.);
-pub const FIELD_LABEL: Pixels = px(96.);
+pub const FORM_LABEL: Pixels = px(84.);
+pub const FORM_ROW: Pixels = px(36.);
 pub const PRIMARY: Pixels = px(32.);
 pub const ICON_SEGMENTS: Pixels = px(32.);
 pub const DOMAIN: Pixels = px(160.);
+pub const SAMPLE_WIDTH: Pixels = px(176.);
+pub const SAMPLE_HEIGHT: Pixels = px(136.);
+pub const RADIO: Pixels = px(16.);
+pub const RADIO_DOT: Pixels = px(8.);
+pub const MARK: Pixels = px(14.);
+pub const MARK_GLYPH: Pixels = px(12.);
+pub const FIELD_ICON: Pixels = px(16.);
+pub const CLEAR: Pixels = px(20.);
+pub const ICON_MENU_WIDTH: Pixels = px(232.);
+pub const SEARCH_LEAST: Pixels = px(280.);
+pub const FILTER_MOST: Pixels = px(464.);
+pub const FILTER_LABEL: Pixels = px(112.);
+pub const MORE_MENU_WIDTH: Pixels = px(264.);
+pub const FOOTER_BROWSER: Pixels = px(200.);
 pub const MINI_AVATAR: Pixels = px(24.);
-pub const ROW_ICON: Pixels = px(20.);
 pub const GLYPH: Pixels = px(56.);
 pub const GLYPH_ICON: Pixels = px(24.);
 pub const CHOOSER_WIDTH: Pixels = px(228.);
@@ -107,4 +124,9 @@ pub fn columns(width: Pixels) -> usize {
         used += TILE_WIDTH;
     }
     columns
+}
+
+#[must_use]
+pub fn submenu_width(widest_row: Pixels) -> Pixels {
+    widest_row.clamp(SUBMENU_WIDTH, SUBMENU_WIDEST)
 }

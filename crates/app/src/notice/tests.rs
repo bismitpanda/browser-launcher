@@ -4,9 +4,10 @@ use std::path::PathBuf;
 use browser_launcher_core::launch::StartError;
 use browser_launcher_core::layout::{FolderId, LayoutError};
 use browser_launcher_core::session::SessionError;
+use browser_launcher_core::settings::{BrowserId, SettingsError};
 use browser_launcher_core::store::EditError;
 
-use super::{article, chooser_line, edit_line, explained};
+use super::{chooser_line, edit_line, explained, not_undone};
 
 fn refused(cause: &str) -> StartError {
     StartError::Refused {
@@ -61,17 +62,47 @@ fn a_file_chooser_that_did_not_open_says_so_and_why() {
     );
 }
 
+fn retried(error: &SessionError) -> bool {
+    not_undone(error, "bring back the folder “Kiln”").retry
+}
+
 #[test]
-fn the_article_before_a_scheme_follows_how_the_scheme_is_said() {
-    for (scheme, expected) in [
-        ("file", "a"),
-        ("ftp", "an"),
-        ("irc", "an"),
-        ("mailto", "a"),
-        ("sms", "an"),
-        ("ws", "a"),
-        ("xmpp", "an"),
-    ] {
-        assert_eq!(article(scheme), expected, "{scheme}");
-    }
+fn an_undo_refused_by_a_clash_the_person_can_clear_offers_to_try_again() {
+    assert!(retried(&SessionError::Edit(EditError::Layout(
+        LayoutError::NameReturned {
+            name: "Kiln".to_owned(),
+        }
+    ))));
+    assert!(retried(&SessionError::Edit(EditError::Settings(
+        SettingsError::DataDirTaken {
+            name: "ospreyton".to_owned(),
+            data_dir: PathBuf::from("/srv/wren/Kiln"),
+        }
+    ))));
+}
+
+#[test]
+fn an_undo_of_a_rule_whose_profile_is_gone_offers_to_try_again_once_it_is_back() {
+    assert!(retried(&SessionError::Edit(EditError::Layout(
+        LayoutError::NoSuchProfile {
+            profile: browser_launcher_core::catalog::ProfileId {
+                data_dir: PathBuf::from("/srv/wren/Kiln"),
+                selector: "q3m8.gullhaven".into(),
+            },
+        }
+    ))));
+}
+
+#[test]
+fn an_undo_of_something_gone_for_good_offers_no_retry() {
+    assert!(!retried(&SessionError::Edit(EditError::Settings(
+        SettingsError::NoSuchBrowser {
+            browser: BrowserId(4)
+        }
+    ))));
+    assert!(!retried(&SessionError::Edit(EditError::Layout(
+        LayoutError::NoSuchFolder {
+            folder: FolderId(3)
+        }
+    ))));
 }

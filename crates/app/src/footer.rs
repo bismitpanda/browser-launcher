@@ -1,16 +1,25 @@
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex};
+use gpui_kit::component::{ElementExt, Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, Div, FontWeight, IntoElement, ParentElement, RenderImage, Styled, div, img,
+    AnyElement, App, Bounds, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Pixels, RenderImage, Role, StatefulInteractiveElement, Styled, div, img,
 };
 
 use crate::action::Hint;
 use crate::caps::{boxed, face};
-use crate::metrics::{FOOTER, GUTTER, ICON, LINE, SMALL, SPACE_M, SPACE_XL, SPACE_XS};
+use crate::controls::OnTip;
+use crate::mark::MANAGED;
+use crate::metrics::{
+    FOOTER, FOOTER_BROWSER, GUTTER, ICON, LINE, MARK, SMALL, SPACE_M, SPACE_XL, SPACE_XS,
+};
 use crate::palette::Palette;
+use crate::text::shown;
+use crate::tip::{Tip, TipOwner};
 
 const NO_ACCOUNT: &str = "No account";
 pub const PRIVATE: &str = "Private";
@@ -21,6 +30,7 @@ pub struct Detail {
     pub icon: Option<Arc<RenderImage>>,
     pub browser: String,
     pub account: Option<String>,
+    pub managed: bool,
 }
 
 pub fn footer(
@@ -28,6 +38,7 @@ pub fn footer(
     hints: Vec<(Hint, &'static str)>,
     buttons: Vec<AnyElement>,
     palette: &Palette,
+    tip: &OnTip,
     cx: &App,
 ) -> Div {
     h_flex()
@@ -60,16 +71,22 @@ pub fn footer(
                         .child(
                             div()
                                 .flex_shrink_0()
+                                .max_w(FOOTER_BROWSER)
+                                .truncate()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(palette.text)
-                                .child(detail.browser),
+                                .child(shown(&detail.browser)),
                         )
+                        .when(detail.managed, |this| this.child(managed(palette, tip)))
                         .child(
                             div()
                                 .min_w_0()
                                 .truncate()
                                 .text_color(palette.secondary)
-                                .child(detail.account.unwrap_or_else(|| NO_ACCOUNT.to_owned())),
+                                .child(detail.account.map_or_else(
+                                    || NO_ACCOUNT.to_owned(),
+                                    |account| shown(&account),
+                                )),
                         )
                 }),
         )
@@ -92,4 +109,23 @@ pub fn footer(
                 .ml(SPACE_XS)
                 .children(buttons),
         )
+}
+
+fn managed(palette: &Palette, tip: &OnTip) -> AnyElement {
+    let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+    let measured = Rc::clone(&bounds);
+    let tip = Rc::clone(tip);
+    div()
+        .id("managed")
+        .flex_shrink_0()
+        .role(Role::Image)
+        .aria_label(MANAGED)
+        .text_color(palette.secondary)
+        .on_prepaint(move |over, _, _| measured.set(over))
+        .on_hover(move |hovered, window, cx| {
+            let shown = Tip::above(TipOwner::Button("managed".into()), MANAGED, bounds.get());
+            tip(*hovered, shown, window, cx);
+        })
+        .child(Icon::new(IconName::Building2).size(MARK))
+        .into_any_element()
 }

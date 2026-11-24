@@ -1,18 +1,20 @@
 use std::time::Duration;
 
 use browser_launcher_core::catalog::ProfileId;
-use gpui_kit::component::h_flex;
+use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Anchor, AnyElement, Bounds, FontWeight, IntoElement, ParentElement, Pixels, SharedString,
-    Styled, anchored, deferred, div, point,
+    Anchor, AnyElement, App, Bounds, FontWeight, Global, IntoElement, ParentElement, Pixels,
+    SharedString, Size, Styled, Window, anchored, deferred, div, point, size,
 };
 
+use crate::measure;
 use crate::metrics::{
     LINE, RADIUS, RADIUS_XS, SMALL, SPACE_L, SPACE_M, SPACE_S, SPACE_XS, TIP_GAP, TIP_MARGIN,
-    TIP_WIDE,
+    TIP_MOST, TIP_PATHS, TIP_WIDE,
 };
 use crate::palette::Palette;
+use crate::tip_place::{Across, Down, Room, placed};
 
 pub const DELAY: Duration = Duration::from_millis(500);
 const LAYER: usize = 3;
@@ -32,6 +34,7 @@ pub struct Tip {
     pub over: Bounds<Pixels>,
     pub lift: Pixels,
     pub wide: bool,
+    pub mono: Option<SharedString>,
 }
 
 impl Tip {
@@ -44,25 +47,110 @@ impl Tip {
             over,
             lift: TIP_GAP,
             wide: false,
+            mono: None,
         }
     }
 }
 
-pub fn tip_layer(tip: &Tip, palette: &Palette) -> AnyElement {
-    let at = point(tip.over.center().x, tip.over.top() - tip.lift);
+#[derive(Debug, Clone, Copy)]
+pub struct TipFloor(pub Pixels);
+
+impl Global for TipFloor {}
+
+fn estimated(tip: &Tip, window: &Window, cx: &App) -> Size<Pixels> {
+    let family = tip
+        .mono
+        .clone()
+        .unwrap_or_else(|| cx.theme().font_family.clone());
+    let measure = |text: &str, weight| measure::width(text, SMALL, weight, &family, window);
+    let cap = tip.key.as_ref().map_or(Pixels::ZERO, |key| {
+        SPACE_M + SPACE_XS * 2. + measure(key, FontWeight::MEDIUM)
+    });
+    let most = match (&tip.mono, tip.wide) {
+        (Some(_), _) => TIP_PATHS,
+        (None, true) => TIP_WIDE,
+        (None, false) => TIP_MOST,
+    };
+    let inner = most - SPACE_L * 2. - cap;
+    let (mut lines, mut longest) = (0_u16, Pixels::ZERO);
+    for paragraph in tip.text.split('\n') {
+        let mut line = String::new();
+        for word in paragraph.split(' ') {
+            let candidate = if line.is_empty() {
+                word.to_owned()
+            } else {
+                format!("{line} {word}")
+            };
+            let width = measure(&candidate, FontWeight::NORMAL);
+            if width <= inner {
+                line = candidate;
+                longest = longest.max(width);
+                continue;
+            }
+            if !line.is_empty() {
+                lines += 1;
+            }
+            let alone = measure(word, FontWeight::NORMAL);
+            let mut rest = alone;
+            while rest > inner && inner > Pixels::ZERO {
+                lines = lines.saturating_add(1);
+                rest -= inner;
+            }
+            longest = longest.max(alone.min(inner));
+            word.clone_into(&mut line);
+        }
+        lines += 1;
+    }
+    let width = if tip.wide && tip.mono.is_none() {
+        TIP_WIDE
+    } else {
+        (longest + SPACE_L * 2. + cap).min(most)
+    };
+    size(width, LINE * f32::from(lines) + SPACE_S * 2.)
+}
+
+pub fn tip_layer(tip: &Tip, palette: &Palette, window: &Window, cx: &App) -> AnyElement {
+    let floor = cx
+        .try_global::<TipFloor>()
+        .map_or(TIP_MARGIN, |floor| floor.0);
+    let (across, down) = placed(
+        tip.over,
+        estimated(tip, window, cx),
+        tip.lift,
+        Room {
+            window: window.viewport_size(),
+            floor,
+            margin: TIP_MARGIN,
+        },
+    );
+    let (x, horizontal) = match across {
+        Across::Centre(x) => (x, Horizontal::Centre),
+        Across::Left(x) => (x, Horizontal::Left),
+        Across::Right(x) => (x, Horizontal::Right),
+    };
+    let (y, bottom) = match down {
+        Down::BottomAt(y) => (y, true),
+        Down::TopAt(y) => (y, false),
+    };
+    let anchor = match (horizontal, bottom) {
+        (Horizontal::Centre, true) => Anchor::BottomCenter,
+        (Horizontal::Left, true) => Anchor::BottomLeft,
+        (Horizontal::Right, true) => Anchor::BottomRight,
+        (Horizontal::Centre, false) => Anchor::TopCenter,
+        (Horizontal::Left, false) => Anchor::TopLeft,
+        (Horizontal::Right, false) => Anchor::TopRight,
+    };
     deferred(
         anchored()
-            .anchor(Anchor::BottomCenter)
-            .position(at)
+            .anchor(anchor)
+            .position(point(x, y))
             .snap_to_window_with_margin(TIP_MARGIN)
             .child(
                 h_flex()
-                    .map(|this| {
-                        if tip.wide {
-                            this.w(TIP_WIDE)
-                        } else {
-                            this.whitespace_nowrap()
-                        }
+                    .map(|this| match (&tip.mono, tip.wide) {
+                        (Some(mono), _) => this.max_w(TIP_PATHS).font_family(mono.clone()),
+                        (None, true) => this.w(TIP_WIDE),
+                        (None, false) => this.max_w(TIP_MOST),
                     })
                     .px(SPACE_L)
                     .py(SPACE_S)
@@ -72,7 +160,7 @@ pub fn tip_layer(tip: &Tip, palette: &Palette) -> AnyElement {
                     .text_size(SMALL)
                     .line_height(LINE)
                     .shadow(palette.shadow())
-                    .child(div().flex_1().min_w_0().child(tip.text.clone()))
+                    .child(div().min_w_0().child(tip.text.clone()))
                     .when_some(tip.key.clone(), |this, key| {
                         this.child(
                             div()
@@ -88,4 +176,11 @@ pub fn tip_layer(tip: &Tip, palette: &Palette) -> AnyElement {
     )
     .with_priority(LAYER)
     .into_any_element()
+}
+
+#[derive(Clone, Copy)]
+enum Horizontal {
+    Centre,
+    Left,
+    Right,
 }

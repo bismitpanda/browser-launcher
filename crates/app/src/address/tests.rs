@@ -1,6 +1,6 @@
 use gpui_kit::{FontWeight, Pixels, px};
 
-use super::{Address, fitted, fitted_middle};
+use super::{Address, fitted, fitted_keeping_end, fitted_longest_word, fitted_middle};
 
 fn by_letter(text: &str, weight: FontWeight) -> Pixels {
     let width = if weight == FontWeight::MEDIUM { 2. } else { 1. };
@@ -74,4 +74,26 @@ fn an_address_shows_no_password_and_is_cut_in_its_path_or_else_at_the_left_of_it
             "{text} in {room}"
         );
     }
+}
+
+#[test]
+fn a_path_cut_to_keep_its_end_keeps_twice_as_much_of_the_end_as_of_the_start() {
+    assert_eq!(
+        fitted_keeping_end("/home/wren/.local/opt/kestrel/kestrel", px(16.), |text| {
+            by_letter(text, FontWeight::NORMAL)
+        }),
+        "/home…el/kestrel"
+    );
+}
+
+#[test]
+fn a_sentence_too_long_for_its_room_is_cut_inside_its_longest_word_and_kept_whole_around_it() {
+    assert_eq!(
+        fitted_longest_word(
+            "No program at /home/wren/.local/opt/kestrel/kestrel-nightly.",
+            px(40.),
+            |text| by_letter(text, FontWeight::NORMAL)
+        ),
+        "No program at /home/wre…kestrel-nightly."
+    );
 }

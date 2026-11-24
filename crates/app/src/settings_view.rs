@@ -1,42 +1,67 @@
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use browser_launcher_core::launch::Host;
-use browser_launcher_core::settings::{BrowserId, Theme};
+use browser_launcher_core::settings::{BrowserId, Theme, WorkMark};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ElementExt, FocusableExt, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, EntityId, FocusHandle,
-    FontWeight, InteractiveElement, IntoElement, ParentElement, RenderImage, Role, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, img,
+    AnyElement, App, AppContext, Bounds, ClickEvent, Context, Div, Entity, EntityId, FocusHandle,
+    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels,
+    RenderImage, Role, SharedString, Stateful, StatefulInteractiveElement, Styled, Toggled, Window,
+    anchored, deferred, div, img, point,
 };
 
 use crate::controls::{
-    Field, IconButton, Look, OnClick, OnTip, TextButton, Tone, field, ring, shown_when,
+    Field, IconButton, Look, OnClick, OnTip, TextButton, Tone, field, keyed, ring, shown_when,
+    tab_stop,
 };
+use crate::mark::Mark;
 use crate::metrics::{
-    DOMAIN, FIELD_LABEL, FOCUS_RING, ICON, ICON_SEGMENTS, LINE, MINI_AVATAR, RADIUS, ROW_ICON,
-    SMALL, SPACE_2XS, SPACE_M, SPACE_S, SPACE_XL, SWITCH_RADIUS,
+    BOX_RADIUS, CLEAR, DOMAIN, FIELD_ICON, FOCUS_RING, FORM_LABEL, FORM_ROW, HAIRLINE, ICON,
+    ICON_BUTTON, ICON_MENU_WIDTH, ICON_SEGMENTS, LINE, MENU_ROW, MINI_AVATAR, POPOVER_RADIUS,
+    RADIO, RADIO_DOT, RADIUS, SAMPLE_HEIGHT, SAMPLE_WIDTH, SMALL, SPACE_2XL, SPACE_2XS, SPACE_L,
+    SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, SWITCH_RADIUS, TEXT, TILE_HEIGHT, TILE_RADIUS,
+    TILE_WIDTH,
 };
 use crate::palette::Palette;
 use crate::picker::{Picker, clicked};
 use crate::sections::{boxed, group, quiet_line, refusal_line, row};
+use crate::text::shown;
 use crate::theme::{THEMES, label};
-use crate::tile::Face;
+use crate::tile::{Face, Ground, Likeness, Name, likeness};
+use crate::tip::{Tip, TipOwner};
 
 pub const TITLE: &str = "Settings";
 const PROGRAM: &str = "Program";
 const DATA_FOLDER: &str = "Data folder";
+const ICON_LABEL: &str = "Icon";
 const CLOSE: &str = "Close after opening a profile";
+const MARKS: &str = "Mark on profiles an organisation manages";
+const SAMPLE: &str = "Work";
+const SAMPLE_INSET: Pixels = SPACE_2XS;
 pub const ADD_BROWSER: &str = "add-browser";
 pub const OPEN_DATA_FOLDER: &str = "open-data-folder";
+const ICON_MENU_LAYER: usize = 2;
+pub const CHOOSE_ICON: &str = "choose-browser-icon";
+const MARK_CHOICES: [(WorkMark, &str, &str); 3] = [
+    (WorkMark::Badge, "mark-badge", "Badge"),
+    (WorkMark::BeforeName, "mark-before-name", "Before the name"),
+    (WorkMark::Unmarked, "mark-none", "No mark"),
+];
 
 #[must_use]
 pub fn browser_trash(browser: BrowserId) -> String {
     format!("remove-browser-{}", browser.0)
+}
+
+#[must_use]
+pub fn browser_icon_button(browser: BrowserId) -> String {
+    format!("browser-icon-{}", browser.0)
 }
 
 #[must_use]
@@ -47,6 +72,7 @@ pub fn rule_trash(index: usize) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
     General,
+    Marks,
     Browsers,
     Sites,
     Data,
@@ -56,14 +82,18 @@ pub enum Group {
 pub enum PathField {
     Program,
     DataFolder,
+    Icon,
 }
 
 pub struct SettingsForm {
     pub program: Entity<InputState>,
     pub data_folder: Entity<InputState>,
+    pub icon: Entity<InputState>,
     pub switch: FocusHandle,
     pub adding: bool,
     pub refusal: Option<(Group, String)>,
+    pub icon_menu: Option<BrowserId>,
+    pub icon_menu_at: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl SettingsForm {
@@ -71,9 +101,12 @@ impl SettingsForm {
         Self {
             program: cx.new(|cx| InputState::new(window, cx)),
             data_folder: cx.new(|cx| InputState::new(window, cx)),
+            icon: cx.new(|cx| InputState::new(window, cx)),
             switch: cx.focus_handle(),
             adding: false,
             refusal: None,
+            icon_menu: None,
+            icon_menu_at: Rc::default(),
         }
     }
 
@@ -81,6 +114,7 @@ impl SettingsForm {
         match field {
             PathField::Program => &self.program,
             PathField::DataFolder => &self.data_folder,
+            PathField::Icon => &self.icon,
         }
     }
 
@@ -96,22 +130,35 @@ pub struct Added {
     pub id: BrowserId,
     pub name: String,
     pub program: String,
+    pub program_shown: String,
+    pub data_folder: String,
     pub icon: Option<Arc<RenderImage>>,
 }
 
 pub struct Rule {
     pub host: Host,
+    pub shown: String,
+    pub full: String,
     pub profile: Option<(String, Face)>,
+}
+
+pub struct Sample {
+    pub face: Face,
+    pub badge: Option<Arc<RenderImage>>,
 }
 
 pub struct Facts<'a> {
     pub theme: Theme,
     pub close: bool,
+    pub mark: WorkMark,
+    pub sample: Sample,
     pub added: Vec<Added>,
     pub rules: Vec<Rule>,
     pub data_folder: Option<String>,
     pub unknown_folder: String,
     pub form: &'a SettingsForm,
+    pub preview: Option<Arc<RenderImage>>,
+    pub refusal: Option<(String, String)>,
     pub mono: SharedString,
 }
 
@@ -137,11 +184,12 @@ impl Draw<'_> {
 pub fn settings_view(
     facts: &Facts<'_>,
     draw: &Draw<'_>,
-    window: &Window,
-    cx: &Context<Picker>,
+    window: &mut Window,
+    cx: &mut Context<Picker>,
 ) -> Vec<AnyElement> {
     vec![
         general(facts, draw, window, cx),
+        marks(facts, draw, window, cx),
         browsers(facts, draw, window, cx),
         sites(facts, draw, cx),
         data(facts, draw, cx),
@@ -180,6 +228,26 @@ fn icon_button(
         click,
         tip: Rc::clone(draw.tip),
     }
+}
+
+fn tipped(
+    element: Stateful<Div>,
+    owner: &str,
+    text: String,
+    mono: Option<SharedString>,
+    tip: &OnTip,
+) -> Stateful<Div> {
+    let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+    let measured = Rc::clone(&bounds);
+    let tip = Rc::clone(tip);
+    let owner = TipOwner::Button(SharedString::from(owner.to_owned()));
+    element
+        .on_prepaint(move |over, _, _| measured.set(over))
+        .on_hover(move |hovered, window, cx| {
+            let mut shown = Tip::above(owner.clone(), text.clone(), bounds.get());
+            shown.mono.clone_from(&mono);
+            tip(*hovered, shown, window, cx);
+        })
 }
 
 fn general(
@@ -272,63 +340,292 @@ fn general(
     )
 }
 
-fn browser_icon(icon: Option<Arc<RenderImage>>, palette: &Palette) -> AnyElement {
+fn marks(
+    facts: &Facts<'_>,
+    draw: &Draw<'_>,
+    window: &mut Window,
+    cx: &mut Context<Picker>,
+) -> AnyElement {
+    let palette = draw.palette;
+    let handles = MARK_CHOICES.map(|(_, id, _)| tab_stop(&SharedString::from(id), window, cx));
+    let stepping = handles.clone();
+    let cards = MARK_CHOICES
+        .iter()
+        .zip(handles)
+        .map(|(&(mark, id, caption), focus)| {
+            let chosen = mark == facts.mark;
+            let keyed = keyed(&focus, window);
+            let shown_mark = match mark {
+                WorkMark::Badge => Mark::Badge,
+                WorkMark::BeforeName => Mark::BeforeName,
+                WorkMark::Unmarked => Mark::Nothing,
+            };
+            let ground = if chosen {
+                palette.selected
+            } else {
+                palette.raised
+            };
+            let hover = palette.hover_popover;
+            div()
+                .id(id)
+                .track_focus(&focus)
+                .role(Role::RadioButton)
+                .aria_label(caption)
+                .aria_toggled(if chosen {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
+                .relative()
+                .w(SAMPLE_WIDTH)
+                .h(SAMPLE_HEIGHT)
+                .flex_1()
+                .rounded(TILE_RADIUS)
+                .bg(ground)
+                .when(!chosen, |this| this.hover(move |style| style.bg(hover)))
+                .when(keyed, |this| {
+                    this.child(ring(TILE_RADIUS, FOCUS_RING, palette))
+                })
+                .on_prepaint(shown_when(keyed))
+                .on_click(cx.listener(move |picker, _: &ClickEvent, _, cx| {
+                    picker.choose_work_mark(mark, cx);
+                }))
+                .child(
+                    div()
+                        .absolute()
+                        .top(SAMPLE_INSET)
+                        .left_0()
+                        .right_0()
+                        .h(TILE_HEIGHT)
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .relative()
+                                .w(TILE_WIDTH)
+                                .h(TILE_HEIGHT)
+                                .child(likeness(
+                                    Likeness {
+                                        face: facts.sample.face.clone(),
+                                        badge: facts.sample.badge.clone(),
+                                        ground: Ground {
+                                            ground,
+                                            selected: true,
+                                        },
+                                        mark: shown_mark,
+                                        name: Name {
+                                            text: SAMPLE.to_owned(),
+                                            emphasis: Vec::new(),
+                                            matching: false,
+                                            stand_in: false,
+                                            cut: false,
+                                        },
+                                    },
+                                    palette,
+                                )),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .absolute()
+                        .bottom(SPACE_XL)
+                        .left_0()
+                        .right_0()
+                        .justify_center()
+                        .gap(SPACE_M)
+                        .text_size(SMALL)
+                        .line_height(LINE)
+                        .when(chosen, |this| this.font_weight(FontWeight::MEDIUM))
+                        .child(radio(chosen, palette))
+                        .child(caption),
+                )
+                .into_any_element()
+        })
+        .collect::<Vec<_>>();
+    let body = h_flex()
+        .id("marks")
+        .role(Role::RadioGroup)
+        .aria_label(MARKS)
+        .gap(SPACE_M)
+        .p(SPACE_M)
+        .rounded(BOX_RADIUS)
+        .bg(palette.raised)
+        .shadow(vec![palette.outline()])
+        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            let step: isize = match event.keystroke.key.as_str() {
+                "left" | "up" => -1,
+                "right" | "down" => 1,
+                _ => return,
+            };
+            if let Some(at) = stepping.iter().position(|focus| focus.is_focused(window)) {
+                let next = at.saturating_add_signed(step).min(stepping.len() - 1);
+                stepping[next].focus(window, cx);
+                cx.stop_propagation();
+            }
+        })
+        .children(cards);
+    group(
+        "Profiles an organisation manages",
+        None,
+        with_refusal(
+            v_flex().child(body),
+            facts.form.refusal_for(Group::Marks),
+            palette,
+        ),
+        palette,
+    )
+}
+
+fn radio(chosen: bool, palette: &Palette) -> Div {
+    div()
+        .size(RADIO)
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border(px_line())
+        .border_color(if chosen {
+            palette.accent
+        } else {
+            palette.secondary
+        })
+        .when(chosen, |this| {
+            this.child(div().size(RADIO_DOT).rounded_full().bg(palette.accent))
+        })
+}
+
+const fn px_line() -> Pixels {
+    gpui_kit::px(1.5)
+}
+
+fn browser_icon(icon: Option<Arc<RenderImage>>, size: Pixels, palette: &Palette) -> AnyElement {
     icon.map_or_else(
         || {
             Icon::new(IconName::Globe)
-                .size(ROW_ICON)
+                .size(size)
                 .text_color(palette.secondary)
                 .into_any_element()
         },
-        |image| img(image).size(ROW_ICON).flex_shrink_0().into_any_element(),
+        |image| img(image).size(size).flex_shrink_0().into_any_element(),
     )
+}
+
+fn icon_box(
+    added: &Added,
+    facts: &Facts<'_>,
+    draw: &Draw<'_>,
+    window: &mut Window,
+    cx: &mut Context<Picker>,
+) -> AnyElement {
+    let palette = draw.palette;
+    let browser = added.id;
+    let id = SharedString::from(browser_icon_button(browser));
+    let focus = tab_stop(&id, window, cx);
+    if draw.claims(&id) {
+        let claimed = focus.clone();
+        window.defer(cx, move |window, cx| claimed.focus(window, cx));
+    }
+    let keyed = keyed(&focus, window);
+    let label = format!("Icon for {}", shown(&added.name));
+    let at = (facts.form.icon_menu == Some(browser)).then(|| Rc::clone(&facts.form.icon_menu_at));
+    let fill = palette.hover_popover;
+    tipped(
+        div()
+            .id(id.clone())
+            .track_focus(&focus)
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .relative()
+            .size(ICON_BUTTON)
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(RADIUS)
+            .border_1()
+            .border_color(palette.edge)
+            .bg(palette.raised)
+            .hover(move |style| style.bg(fill))
+            .when(keyed, |this| this.child(ring(RADIUS, HAIRLINE, palette)))
+            .on_click(cx.listener(move |picker, _: &ClickEvent, window, cx| {
+                picker.toggle_icon_menu(browser, window.last_input_was_keyboard(), cx);
+            }))
+            .child(browser_icon(added.icon.clone(), ICON, palette)),
+        &id,
+        label,
+        None,
+        draw.tip,
+    )
+    .on_prepaint(move |bounds, _, _| {
+        if let Some(at) = at {
+            at.set(bounds);
+        }
+    })
+    .into_any_element()
 }
 
 fn browsers(
     facts: &Facts<'_>,
     draw: &Draw<'_>,
-    window: &Window,
-    cx: &Context<Picker>,
+    window: &mut Window,
+    cx: &mut Context<Picker>,
 ) -> AnyElement {
     let palette = draw.palette;
-    let mut rows: Vec<AnyElement> = facts
-        .added
-        .iter()
-        .map(|added| {
-            let id = added.id;
-            row(false)
-                .child(browser_icon(added.icon.clone(), palette))
+    let mut rows: Vec<AnyElement> = Vec::new();
+    for added in &facts.added {
+        let id = added.id;
+        let opened = facts.form.icon_menu == Some(id);
+        let icon = icon_box(added, facts, draw, window, cx);
+        let details = format!(
+            "{PROGRAM}\n{}\n{DATA_FOLDER}\n{}",
+            added.program, added.data_folder
+        );
+        let text = tipped(
+            v_flex()
+                .id(SharedString::from(format!("browser-paths-{}", id.0)))
+                .flex_1()
+                .min_w_0()
+                .child(div().truncate().child(shown(&added.name)))
                 .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().truncate().child(added.name.clone()))
-                        .child(
-                            div()
-                                .truncate()
-                                .font_family(facts.mono.clone())
-                                .text_size(SMALL)
-                                .text_color(palette.secondary)
-                                .child(added.program.clone()),
-                        ),
-                )
+                    div()
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .font_family(facts.mono.clone())
+                        .text_size(SMALL)
+                        .text_color(palette.secondary)
+                        .child(added.program_shown.clone()),
+                ),
+            &format!("browser-paths-{}", id.0),
+            details,
+            Some(facts.mono.clone()),
+            draw.tip,
+        );
+        rows.push(
+            row(true)
+                .child(icon)
+                .child(text)
                 .child(icon_button(
                     browser_trash(id),
                     IconName::Trash,
-                    format!("Remove {}", added.name),
+                    format!("Remove {}", shown(&added.name)),
                     true,
                     draw,
-                    clicked(cx, move |picker, _, cx| picker.remove_browser(id, cx)),
+                    clicked(cx, move |picker, window, cx| {
+                        picker.remove_browser(id, window, cx);
+                    }),
                 ))
-                .into_any_element()
-        })
-        .collect();
-    if facts.form.adding {
-        rows.extend(adding(facts, draw, window, cx));
-    } else if rows.is_empty() {
+                .when(opened, |this| {
+                    this.child(icon_menu(id, facts, draw, window, cx))
+                })
+                .into_any_element(),
+        );
+    }
+    let adding = facts.form.adding;
+    if rows.is_empty() && !adding {
         rows.push(quiet_line("No browser is added by hand.", palette));
     }
-    let refusal = (!facts.form.adding)
+    let refusal = (!adding)
         .then(|| facts.form.refusal_for(Group::Browsers))
         .flatten();
     let plus = icon_button(
@@ -339,6 +636,20 @@ fn browsers(
         draw,
         clicked(cx, Picker::start_adding),
     );
+    let body = v_flex()
+        .gap(SPACE_2XL)
+        .when(adding, |this| {
+            this.child(
+                v_flex()
+                    .pt(SPACE_S)
+                    .pb(SPACE_XS)
+                    .rounded(BOX_RADIUS)
+                    .bg(palette.raised)
+                    .shadow(vec![palette.outline()])
+                    .children(form(facts, draw, window, cx)),
+            )
+        })
+        .when(!rows.is_empty(), |this| this.child(boxed(rows, palette)));
     group(
         "Browsers added by hand",
         Some(
@@ -350,19 +661,114 @@ fn browsers(
             }
             .into_any_element(),
         ),
-        with_refusal(boxed(rows, palette), refusal, palette),
+        with_refusal(body, refusal, palette),
         palette,
     )
 }
 
-fn adding(
+fn icon_menu(
+    browser: BrowserId,
     facts: &Facts<'_>,
     draw: &Draw<'_>,
-    window: &Window,
-    cx: &Context<Picker>,
+    window: &mut Window,
+    cx: &mut Context<Picker>,
+) -> AnyElement {
+    let palette = draw.palette;
+    let at = facts.form.icon_menu_at.get();
+    let viewport = window.viewport_size();
+    let choices = [
+        (CHOOSE_ICON, IconName::FolderOpen, "Choose an icon…", true),
+        (
+            "default-browser-icon",
+            IconName::Globe,
+            "Use the default icon",
+            false,
+        ),
+    ];
+    let rows = choices.map(|(id, icon, label, choose)| {
+        let id = SharedString::from(id);
+        let focus = tab_stop(&id, window, cx);
+        if draw.claims(&id) {
+            let claimed = focus.clone();
+            window.defer(cx, move |window, cx| claimed.focus(window, cx));
+        }
+        let keyed = keyed(&focus, window);
+        let lit = palette.hover_popover;
+        h_flex()
+            .id(id)
+            .track_focus(&focus)
+            .role(Role::MenuItem)
+            .aria_label(label)
+            .relative()
+            .h(MENU_ROW)
+            .pl(SPACE_L)
+            .pr(SPACE_M)
+            .gap(SPACE_L)
+            .rounded(RADIUS)
+            .text_size(TEXT)
+            .text_color(palette.text)
+            .hover(move |style| style.bg(lit))
+            .when(keyed, |this| this.bg(lit))
+            .on_click(cx.listener(move |picker, _: &ClickEvent, window, cx| {
+                if choose {
+                    picker.close_icon_menu(cx);
+                    Picker::choose_browser_icon(browser, window, cx);
+                } else {
+                    picker.set_browser_icon(browser, None, cx);
+                }
+            }))
+            .child(Icon::new(icon).size(ICON).text_color(palette.secondary))
+            .child(label)
+    });
+    let mut shadow = palette.shadow();
+    shadow.insert(0, palette.outline());
+    let panel = v_flex()
+        .id("browser-icon-menu")
+        .role(Role::Menu)
+        .w(ICON_MENU_WIDTH)
+        .p(SPACE_XS)
+        .rounded(POPOVER_RADIUS)
+        .bg(palette.raised)
+        .shadow(shadow)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .children(rows);
+    let tall = MENU_ROW * 2. + SPACE_XS * 2.;
+    let below = at.bottom() + SPACE_XS;
+    let top = if below + tall + SPACE_M <= viewport.height {
+        below
+    } else {
+        at.top() - SPACE_XS - tall
+    };
+    deferred(
+        anchored().child(
+            div()
+                .id("browser-icon-menu-layer")
+                .w(viewport.width)
+                .h(viewport.height)
+                .block_mouse_except_scroll()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|picker, _, _, cx| picker.close_icon_menu(cx)),
+                )
+                .child(
+                    anchored()
+                        .position(point(at.left() - SPACE_S + HAIRLINE, top))
+                        .child(panel),
+                ),
+        ),
+    )
+    .with_priority(ICON_MENU_LAYER)
+    .into_any_element()
+}
+
+fn form(
+    facts: &Facts<'_>,
+    draw: &Draw<'_>,
+    window: &mut Window,
+    cx: &mut Context<Picker>,
 ) -> Vec<AnyElement> {
     let palette = draw.palette;
-    let path_row = |path: PathField| {
+    let mut path_row = |path: PathField| {
         let (name, placeholder, chooser, id) = match path {
             PathField::Program => (
                 PROGRAM,
@@ -376,22 +782,67 @@ fn adding(
                 "Choose the data folder",
                 "choose-data-folder",
             ),
+            PathField::Icon => (
+                ICON_LABEL,
+                "Optional: a PNG, SVG or ICO file",
+                "Choose an icon",
+                "choose-icon",
+            ),
         };
-        row(false)
+        let state = facts.form.field(path);
+        let filled = !state.read(cx).value().is_empty();
+        let (lead, trail) = if path == PathField::Icon {
+            let clear_id = SharedString::from("clear-icon");
+            let clear_focus = tab_stop(&clear_id, window, cx);
+            let clear_keyed = keyed(&clear_focus, window);
+            let hover = palette.hover_popover;
+            (
+                Some(browser_icon(facts.preview.clone(), FIELD_ICON, palette)),
+                filled.then(|| {
+                    div()
+                        .id(clear_id)
+                        .track_focus(&clear_focus)
+                        .role(Role::Button)
+                        .aria_label("Clear the icon")
+                        .relative()
+                        .size(CLEAR)
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(RADIUS)
+                        .text_color(palette.secondary)
+                        .hover(move |style| style.bg(hover))
+                        .when(clear_keyed, |this| {
+                            this.child(ring(RADIUS, Pixels::ZERO, palette))
+                        })
+                        .on_click(cx.listener(|picker, _: &ClickEvent, window, cx| {
+                            picker.clear_icon_field(window, cx);
+                        }))
+                        .child(Icon::new(IconName::X).size(ICON))
+                        .into_any_element()
+                }),
+            )
+        } else {
+            (None, None)
+        };
+        form_row()
             .child(
                 div()
-                    .w(FIELD_LABEL)
+                    .w(FORM_LABEL)
                     .flex_shrink_0()
-                    .text_color(palette.secondary)
+                    .text_color(palette.text)
                     .child(name),
             )
             .child(field(
                 Field {
-                    state: facts.form.field(path),
+                    state,
                     label: name,
                     placeholder,
                     mono: Some(facts.mono.clone()),
-                    ringed: draw.rings(facts.form.field(path)),
+                    ringed: draw.rings(state),
+                    lead,
+                    trail,
                 },
                 palette,
                 window,
@@ -409,14 +860,36 @@ fn adding(
             ))
             .into_any_element()
     };
-    let refusal = facts.form.refusal_for(Group::Browsers);
-    vec![
+    let rows = vec![
         path_row(PathField::Program),
         path_row(PathField::DataFolder),
-        row(false)
-            .child(div().flex_1().min_w_0().when_some(refusal, |this, line| {
-                this.child(refusal_line(line, palette))
-            }))
+        path_row(PathField::Icon),
+    ];
+    let mut rows = rows;
+    if let Some((line, full)) = facts.refusal.clone() {
+        rows.push(
+            form_row()
+                .child(div().w(FORM_LABEL).flex_shrink_0())
+                .child(tipped(
+                    div()
+                        .id("form-refusal")
+                        .flex_1()
+                        .min_w_0()
+                        .child(refusal_line(line, palette)),
+                    "form-refusal",
+                    full,
+                    None,
+                    draw.tip,
+                ))
+                .child(div().w(ICON_BUTTON).flex_shrink_0())
+                .into_any_element(),
+        );
+    }
+    rows.push(
+        form_row()
+            .justify_end()
+            .gap(SPACE_M)
+            .pr(SPACE_XL + ICON_BUTTON + SPACE_S)
             .child(TextButton {
                 id: "cancel-adding".into(),
                 label: "Cancel".into(),
@@ -440,7 +913,12 @@ fn adding(
                 click: clicked(cx, Picker::add_browser),
             })
             .into_any_element(),
-    ]
+    );
+    rows
+}
+
+fn form_row() -> Div {
+    row(false).min_h(FORM_ROW).py(SPACE_XS)
 }
 
 pub fn mini_face(face: Face) -> AnyElement {
@@ -461,7 +939,13 @@ pub fn mini_face(face: Face) -> AnyElement {
             .text_color(colours.ink)
             .text_size(SMALL)
             .font_weight(FontWeight::MEDIUM)
-            .child(letters)
+            .map(|this| {
+                if letters.is_empty() {
+                    this.child(Icon::new(IconName::User).size(SMALL))
+                } else {
+                    this.child(letters)
+                }
+            })
             .into_any_element(),
     }
 }
@@ -491,23 +975,29 @@ fn sites(facts: &Facts<'_>, draw: &Draw<'_>, cx: &Context<Picker>) -> AnyElement
         .enumerate()
         .map(|(index, rule)| {
             let host = rule.host.clone();
-            let shown = rule.host.as_str().to_owned();
             let (face, name, colour) = match &rule.profile {
-                Some((name, face)) => (mini_face(face.clone()), name.clone(), palette.text),
+                Some((name, face)) => (mini_face(face.clone()), shown(name), palette.text),
                 None => (
                     gone(palette),
                     "A profile no longer found".to_owned(),
                     palette.secondary,
                 ),
             };
+            let owner = format!("rule-domain-{index}");
             row(false)
-                .child(
+                .child(tipped(
                     div()
+                        .id(SharedString::from(owner.clone()))
                         .w(DOMAIN)
                         .flex_shrink_0()
-                        .truncate()
-                        .child(shown.clone()),
-                )
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .child(rule.shown.clone()),
+                    &owner,
+                    rule.full.clone(),
+                    None,
+                    draw.tip,
+                ))
                 .child(
                     Icon::new(IconName::ArrowRight)
                         .size(ICON)
@@ -525,11 +1015,11 @@ fn sites(facts: &Facts<'_>, draw: &Draw<'_>, cx: &Context<Picker>) -> AnyElement
                 .child(icon_button(
                     rule_trash(index),
                     IconName::Trash,
-                    format!("Stop always opening {shown} here"),
+                    format!("Stop always opening {} here", rule.host.unicode()),
                     true,
                     draw,
-                    clicked(cx, move |picker, _, cx| {
-                        picker.remove_rule(host.clone(), cx);
+                    clicked(cx, move |picker, window, cx| {
+                        picker.remove_rule(&host, window, cx);
                     }),
                 ))
                 .into_any_element()

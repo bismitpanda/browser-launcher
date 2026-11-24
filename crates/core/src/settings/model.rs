@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use crate::installed::Command;
+use crate::order::Order;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Theme {
@@ -8,6 +9,14 @@ pub enum Theme {
     System,
     Light,
     Dark,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WorkMark {
+    Badge,
+    #[default]
+    BeforeName,
+    Unmarked,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +75,25 @@ pub struct AddedBrowser {
     pub name: String,
     pub executable: PathBuf,
     pub data_dir: PathBuf,
+    pub icon: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovedBrowser {
+    pub(crate) browser: AddedBrowser,
+    pub(crate) place: Order<PathBuf>,
+}
+
+impl RemovedBrowser {
+    #[must_use]
+    pub const fn browser(&self) -> &AddedBrowser {
+        &self.browser
+    }
+
+    #[must_use]
+    pub const fn order(&self) -> &Order<PathBuf> {
+        &self.place
+    }
 }
 
 impl AddedBrowser {
@@ -84,6 +112,7 @@ pub struct Settings {
     pub close_after_launch: bool,
     pub geometry: Option<Geometry>,
     pub added: Vec<AddedBrowser>,
+    pub work_mark: WorkMark,
 }
 
 impl Default for Settings {
@@ -93,6 +122,7 @@ impl Default for Settings {
             close_after_launch: true,
             geometry: None,
             added: Vec::new(),
+            work_mark: WorkMark::default(),
         }
     }
 }

@@ -2,11 +2,11 @@
 mod tests;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use browser_launcher_core::catalog::{Profile, ProfileId};
-use browser_launcher_core::icon::IconKind;
+use browser_launcher_core::icon::{Icon, IconKind, read_image};
 use gpui_kit::{App, DevicePixels, Pixels, RenderImage, SvgSize, Window, size};
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, Frame, ImageFormat, RgbaImage};
@@ -15,6 +15,7 @@ use image::{DynamicImage, Frame, ImageFormat, RgbaImage};
 pub struct Images {
     pictures: HashMap<(ProfileId, u32), Option<Arc<RenderImage>>>,
     icons: HashMap<(PathBuf, u32), Option<Arc<RenderImage>>>,
+    files: HashMap<(PathBuf, u32), Option<Arc<RenderImage>>>,
     scale: f32,
 }
 
@@ -22,6 +23,7 @@ impl Images {
     pub fn clear(&mut self) {
         self.pictures.clear();
         self.icons.clear();
+        self.files.clear();
     }
 
     pub fn picture(
@@ -34,7 +36,7 @@ impl Images {
         let side = self.side(drawn, window);
         self.pictures
             .entry((profile.id.clone(), side))
-            .or_insert_with(|| raster(bytes, side))
+            .or_insert_with(|| raster(bytes, ImageFormat::Png, side))
             .clone()
     }
 
@@ -49,18 +51,21 @@ impl Images {
         let side = self.side(drawn, window);
         self.icons
             .entry((profile.id.data_dir.clone(), side))
-            .or_insert_with(|| match icon.kind {
-                IconKind::Png => raster(&icon.bytes, side),
-                IconKind::Svg => {
-                    let pixels = DevicePixels(i32::try_from(side).ok()?);
-                    cx.svg_renderer()
-                        .render_parsed(
-                            &cx.svg_renderer().parse_svg(&icon.bytes).ok()?,
-                            SvgSize::Size(size(pixels, pixels)),
-                        )
-                        .ok()
-                }
-            })
+            .or_insert_with(|| rendered(icon, side, cx))
+            .clone()
+    }
+
+    pub fn file(
+        &mut self,
+        path: &Path,
+        drawn: Pixels,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Arc<RenderImage>> {
+        let side = self.side(drawn, window);
+        self.files
+            .entry((path.to_path_buf(), side))
+            .or_insert_with(|| rendered(&read_image(path)?, side, cx))
             .clone()
     }
 
@@ -84,8 +89,31 @@ impl Images {
     }
 }
 
-fn raster(bytes: &[u8], side: u32) -> Option<Arc<RenderImage>> {
-    let decoded = image::load_from_memory_with_format(bytes, ImageFormat::Png).ok()?;
+const PROBE: u32 = 16;
+
+#[must_use]
+pub fn decodes(path: &Path, cx: &App) -> bool {
+    read_image(path).is_some_and(|icon| rendered(&icon, PROBE, cx).is_some())
+}
+
+fn rendered(icon: &Icon, side: u32, cx: &App) -> Option<Arc<RenderImage>> {
+    match icon.kind {
+        IconKind::Png => raster(&icon.bytes, ImageFormat::Png, side),
+        IconKind::Ico => raster(&icon.bytes, ImageFormat::Ico, side),
+        IconKind::Svg => {
+            let pixels = DevicePixels(i32::try_from(side).ok()?);
+            cx.svg_renderer()
+                .render_parsed(
+                    &cx.svg_renderer().parse_svg(&icon.bytes).ok()?,
+                    SvgSize::Size(size(pixels, pixels)),
+                )
+                .ok()
+        }
+    }
+}
+
+fn raster(bytes: &[u8], format: ImageFormat, side: u32) -> Option<Arc<RenderImage>> {
+    let decoded = image::load_from_memory_with_format(bytes, format).ok()?;
     let mut pixels = shrunk(&DynamicImage::into_rgba8(decoded), side);
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);

@@ -64,7 +64,7 @@ fn a_refused_or_surplus_argument_is_refused_and_leaves_no_pending_link() {
 
     for arguments in cases {
         assert!(
-            matches!(arrival(&parsed(arguments)), Arrival::Refused(_)),
+            matches!(arrival(&parsed(arguments)), Arrival::Refused(..)),
             "{arguments:?}"
         );
     }
@@ -76,13 +76,16 @@ fn no_argument_leaves_the_launcher_without_a_link() {
 }
 
 #[test]
-fn several_arguments_tell_the_running_launcher_the_link_was_no_link() {
+fn several_arguments_tell_the_running_launcher_several_links_came() {
     let several = arrival(&[
         "https://larchmere.example/tide".to_owned(),
         "https://larchmere.example/ledger".to_owned(),
     ]);
 
-    assert_eq!(handed_over(&several), Request::Refused(Refusal::NotALink));
+    assert_eq!(
+        handed_over(&several),
+        Request::Refused(Refusal::SeveralLinks)
+    );
 }
 
 #[test]

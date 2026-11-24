@@ -23,7 +23,7 @@ fn a_folder_name_another_folder_has_is_refused_by_naming_it() {
         folder_refusal(&refused(LayoutError::NameTaken {
             name: "Kiln".to_owned(),
         })),
-        "Another folder is already named Kiln. Choose a different name."
+        "There is already a folder named “Kiln”. Choose a different name."
     );
 }
 

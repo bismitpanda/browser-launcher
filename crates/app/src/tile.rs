@@ -9,14 +9,17 @@ use gpui_kit::{
     SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, Window, div, img,
 };
 
+use crate::mark::Mark;
 use crate::measure;
 use crate::metrics::{
-    AVATAR, AVATAR_LEFT, BADGE, BADGE_OFFSET, DIGIT, INITIALS, INITIALS_LINE, LINE, NAME_LINE,
-    NAME_TOP, RADIUS_XS, RING, SMALL, SPACE_M, SPACE_XS, TEXT, TILE_HEIGHT, TILE_RADIUS,
-    TILE_WIDTH,
+    AVATAR, AVATAR_LEFT, BADGE, BADGE_OFFSET, DIGIT, INITIALS, INITIALS_LINE, LINE, MARK,
+    MARK_GLYPH, NAME_LINE, NAME_TOP, RADIUS_XS, RING, SMALL, SPACE_M, SPACE_XS, TEXT, TILE_HEIGHT,
+    TILE_RADIUS, TILE_WIDTH,
 };
 use crate::name::{NameLines, lay_out};
 use crate::palette::{Palette, Swatch};
+
+const PERSON: gpui_kit::Pixels = gpui_kit::px(46.);
 
 const NAME_LINES: usize = 2;
 
@@ -36,6 +39,7 @@ pub struct Look {
     pub digit: Option<usize>,
     pub selected: bool,
     pub pinned: bool,
+    pub mark: Mark,
     pub name: Name,
 }
 
@@ -43,6 +47,8 @@ pub struct Name {
     pub text: String,
     pub emphasis: Vec<Range<usize>>,
     pub matching: bool,
+    pub stand_in: bool,
+    pub cut: bool,
 }
 
 pub struct Handlers<O, M, H, B> {
@@ -71,6 +77,7 @@ where
         digit,
         selected,
         pinned,
+        mark,
         name,
     } = look;
     let ground = if selected {
@@ -97,8 +104,16 @@ where
         .on_mouse_down(MouseButton::Right, handlers.menu)
         .on_hover(handlers.hover)
         .on_prepaint(handlers.bounds)
-        .child(avatar(face, badge, ground, selected, palette))
-        .child(name_element(name, palette))
+        .child(likeness(
+            Likeness {
+                face,
+                badge,
+                ground: Ground { ground, selected },
+                mark,
+                name,
+            },
+            palette,
+        ))
         .when_some(digit, |this, digit| {
             this.child(digit_cap(digit, selected, palette))
         })
@@ -114,13 +129,46 @@ where
         })
 }
 
+pub struct Likeness {
+    pub face: Face,
+    pub badge: Option<Arc<RenderImage>>,
+    pub ground: Ground,
+    pub mark: Mark,
+    pub name: Name,
+}
+
+pub fn likeness(likeness: Likeness, palette: &Palette) -> gpui_kit::Div {
+    let Likeness {
+        face,
+        badge,
+        ground,
+        mark,
+        name,
+    } = likeness;
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .w(TILE_WIDTH)
+        .h(TILE_HEIGHT)
+        .child(avatar(face, badge, ground, mark == Mark::Badge, palette))
+        .child(name_element(name, mark == Mark::BeforeName, palette))
+}
+
+#[derive(Clone, Copy)]
+pub struct Ground {
+    pub ground: gpui_kit::Hsla,
+    pub selected: bool,
+}
+
 fn avatar(
     face: Face,
     badge: Option<Arc<RenderImage>>,
-    ground: gpui_kit::Hsla,
-    selected: bool,
+    ground: Ground,
+    work: bool,
     palette: &Palette,
 ) -> AnyElement {
+    let Ground { ground, selected } = ground;
     let disc = match face {
         Face::Picture(image) => img(image).size(AVATAR).rounded_full().into_any_element(),
         Face::Initials { letters, colours } => div()
@@ -134,7 +182,13 @@ fn avatar(
             .text_size(INITIALS)
             .line_height(INITIALS_LINE)
             .font_weight(FontWeight::MEDIUM)
-            .child(letters)
+            .map(|this| {
+                if letters.is_empty() {
+                    this.child(Icon::new(IconName::User).size(PERSON))
+                } else {
+                    this.child(letters)
+                }
+            })
             .into_any_element(),
     };
     let hover = palette.hover;
@@ -147,39 +201,59 @@ fn avatar(
         },
         |image| img(image).size(BADGE).into_any_element(),
     );
+    let ringed = |top: gpui_kit::Pixels| {
+        div()
+            .absolute()
+            .left(BADGE_OFFSET - RING)
+            .top(top)
+            .size(BADGE + RING * 2.)
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(ground)
+            .when(!selected, |this| {
+                this.group_hover(GROUP, move |style| style.bg(hover))
+            })
+    };
     div()
         .absolute()
         .left(AVATAR_LEFT)
         .top(SPACE_M)
         .size(AVATAR)
         .child(disc)
-        .child(
-            div()
-                .absolute()
-                .left(BADGE_OFFSET - RING)
-                .top(BADGE_OFFSET - RING)
-                .size(BADGE + RING * 2.)
-                .rounded_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(ground)
-                .when(!selected, |this| {
-                    this.group_hover(GROUP, move |style| style.bg(hover))
-                })
-                .child(icon),
-        )
+        .child(ringed(BADGE_OFFSET - RING).child(icon))
+        .when(work, |this| {
+            this.child(
+                ringed(AVATAR - BADGE_OFFSET - BADGE - RING).child(
+                    div()
+                        .size(BADGE)
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(palette.secondary)
+                        .text_color(ground)
+                        .when(!selected, |this| {
+                            this.group_hover(GROUP, move |style| style.text_color(hover))
+                        })
+                        .child(Icon::new(IconName::Building2).size(MARK_GLYPH)),
+                ),
+            )
+        })
         .into_any_element()
 }
 
 // NOTE: the font's line is taller than NAME_LINE, so the clamp skips `line_clamp`'s clip.
-fn name_element(name: Name, palette: &Palette) -> impl IntoElement {
+fn name_element(name: Name, marked: bool, palette: &Palette) -> impl IntoElement {
     let Name {
         text,
         emphasis,
         matching,
+        stand_in,
+        cut,
     } = name;
-    let base = if matching {
+    let base = if matching || stand_in {
         palette.secondary
     } else {
         palette.text
@@ -188,7 +262,21 @@ fn name_element(name: Name, palette: &Palette) -> impl IntoElement {
         color: Some(palette.text),
         ..HighlightStyle::default()
     };
-    div()
+    let styled = |line: &str, from: usize| {
+        let end = from + line.len();
+        StyledText::new(SharedString::from(line.to_owned())).with_highlights(
+            emphasis
+                .iter()
+                .filter(|range| range.start < end && range.end > from)
+                .map(|range| {
+                    (
+                        range.start.max(from) - from..range.end.min(end) - from,
+                        emphasised,
+                    )
+                }),
+        )
+    };
+    let placed = div()
         .absolute()
         .left(SPACE_XS)
         .right(SPACE_XS)
@@ -197,16 +285,56 @@ fn name_element(name: Name, palette: &Palette) -> impl IntoElement {
         .text_size(TEXT)
         .line_height(NAME_LINE)
         .font_weight(FontWeight::MEDIUM)
-        .text_color(base)
+        .text_color(base);
+    if marked {
+        let (first, rest) = text.split_once('\n').unwrap_or((&text, ""));
+        let second = first.len() + 1;
+        return placed
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(SPACE_XS)
+                    .max_w_full()
+                    .child(
+                        Icon::new(IconName::Building2)
+                            .size(MARK)
+                            .flex_shrink_0()
+                            .text_color(palette.secondary),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_x_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(styled(first, 0)),
+                    ),
+            )
+            .when(!rest.is_empty(), |this| {
+                this.child(
+                    div()
+                        .max_w_full()
+                        .overflow_x_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(styled(rest, second)),
+                )
+            })
+            .into_any_element();
+    }
+    let unbroken = cut && !text.contains('\n');
+    placed
         .map(|mut this| {
             this.text_style().line_clamp = Some(NAME_LINES);
             this
         })
-        .text_ellipsis()
-        .child(
-            StyledText::new(SharedString::from(text))
-                .with_highlights(emphasis.into_iter().map(|range| (range, emphasised))),
-        )
+        .when(unbroken, Styled::text_ellipsis)
+        .child(styled(&text, 0))
+        .into_any_element()
 }
 
 fn digit_cap(digit: usize, selected: bool, palette: &Palette) -> impl IntoElement {
@@ -234,7 +362,12 @@ fn digit_cap(digit: usize, selected: bool, palette: &Palette) -> impl IntoElemen
         .child(digit.to_string())
 }
 
-pub fn name_lines(name: &str, window: &Window, family: &SharedString) -> NameLines {
+pub fn name_lines(name: &str, marked: bool, window: &Window, family: &SharedString) -> NameLines {
     let measure = |text: &str| measure::width(text, TEXT, FontWeight::MEDIUM, family, window);
-    lay_out(name, TILE_WIDTH - SPACE_XS * 2., measure)
+    let room = TILE_WIDTH - SPACE_XS * 2.;
+    lay_out(
+        name,
+        if marked { room - MARK - SPACE_XS } else { room },
+        measure,
+    )
 }

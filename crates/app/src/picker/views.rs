@@ -1,25 +1,74 @@
 use std::error::Error;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use browser_launcher_core::launch::{FolderOpener, Host};
-use browser_launcher_core::layout::{Edit, FolderIcon, FolderId};
-use browser_launcher_core::session::Step;
-use browser_launcher_core::settings::{BrowserId, SettingsEdit, Theme};
+use browser_launcher_core::layout::{DeletedFolder, Edit, FolderIcon, FolderId, RemovedRule};
+use browser_launcher_core::session::{SessionError, Step};
+use browser_launcher_core::settings::{
+    BrowserId, RemovedBrowser, SettingsEdit, SettingsError, Theme, WorkMark,
+};
+use browser_launcher_core::store::EditError;
 use browser_launcher_platform::opener;
-use gpui_kit::{Context, PathPromptOptions, Point, Window, point};
+use gpui_kit::{App, Context, PathPromptOptions, Point, Window, point};
 
 use super::{BACK, Page, Picker};
 use crate::controls::Shown;
 use crate::first_run::ADD_BY_HAND;
 use crate::focus::{Span, after_removal, revealing};
-use crate::folders::{filed_count, folder_refusal, icon_index, stepped_icon, undo_line};
-use crate::folders_view::{Chooser, IconFor, NEW_FOLDER_ICON, Offer, delete_button, rename_button};
-use crate::notice::{chooser_line, edit_line, unopened_line};
+use crate::folders::{filed_count, folder_refusal, icon_index, stepped_icon};
+use crate::folders_view::{Chooser, IconFor, NEW_FOLDER_ICON, delete_button, rename_button};
+use crate::images::decodes;
+use crate::notice::{
+    Undone, added_browser, chooser_line, dead_rule, deleted_folder, edit_line, not_undone,
+    removed_browser, removed_rule, unopened_line,
+};
 use crate::preferences::{browser_refusal, browser_to_add};
 use crate::settings_view::{
-    ADD_BROWSER, Group, OPEN_DATA_FOLDER, PathField, browser_trash, rule_trash,
+    ADD_BROWSER, CHOOSE_ICON, Group, OPEN_DATA_FOLDER, PathField, browser_trash, rule_trash,
 };
-use crate::theme;
+use crate::text::clipped;
+use crate::toast::{self, TRY_AGAIN, Toast, Tone, UNDO};
+use crate::{palette, theme};
+
+#[derive(Debug, Clone)]
+pub enum Restore {
+    Folder(DeletedFolder),
+    Rule(RemovedRule),
+    Browser(RemovedBrowser),
+    Added(BrowserId, String),
+}
+
+fn undrawable(edit: &SettingsEdit, cx: &App) -> Option<SessionError> {
+    let (SettingsEdit::AddBrowser {
+        icon: Some(path), ..
+    }
+    | SettingsEdit::SetBrowserIcon {
+        icon: Some(path), ..
+    }) = edit
+    else {
+        return None;
+    };
+    (!decodes(path, cx)).then(|| {
+        SessionError::Edit(EditError::Settings(SettingsError::NotAnImage {
+            path: path.clone(),
+        }))
+    })
+}
+
+fn undoing(restore: &Restore) -> String {
+    match restore {
+        Restore::Folder(deleted) => {
+            format!("bring back the folder “{}”", clipped(deleted.name(), 40))
+        }
+        Restore::Rule(removed) => format!(
+            "bring back the rule for {}",
+            clipped(&removed.rule().host.unicode(), 40)
+        ),
+        Restore::Browser(removed) => format!("bring back {}", clipped(&removed.browser().name, 40)),
+        Restore::Added(_, name) => format!("remove {} again", clipped(name, 40)),
+    }
+}
 
 type Answer<E> = Result<gpui_kit::Result<Option<Vec<PathBuf>>>, E>;
 
@@ -29,15 +78,19 @@ impl Picker {
         self.folders.renaming = None;
         self.folders.refusal = None;
         self.folders.rename_refusal = None;
-        self.folders.undo = None;
         self.settings.adding = false;
+        self.settings.icon_menu = None;
         self.settings.refusal = None;
         self.menu = None;
         self.hide_tip(cx);
     }
 
     fn clear_browser_fields(&self, window: &mut Window, cx: &mut Context<Self>) {
-        for field in [&self.settings.program, &self.settings.data_folder] {
+        for field in [
+            &self.settings.program,
+            &self.settings.data_folder,
+            &self.settings.icon,
+        ] {
             field.update(cx, |state, cx| state.set_value("", window, cx));
         }
     }
@@ -119,7 +172,7 @@ impl Picker {
     }
 
     pub(super) fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.chooser.take().is_some() {
+        if self.settings.icon_menu.take().is_some() || self.chooser.take().is_some() {
             cx.notify();
         } else if self.folders.renaming.is_some() {
             self.stop_renaming(cx);
@@ -136,7 +189,6 @@ impl Picker {
         }) {
             Ok(()) => {
                 self.folders.refusal = None;
-                self.folders.undo = None;
                 self.folders.new_icon = FolderIcon::default();
                 self.folders
                     .name
@@ -181,10 +233,7 @@ impl Picker {
             .session
             .edit_layout(&Edit::RenameFolder { folder, name })
         {
-            Ok(()) => {
-                self.folders.undo = None;
-                self.stop_renaming(cx);
-            }
+            Ok(()) => self.stop_renaming(cx),
             Err(error) => self.folders.rename_refusal = Some(folder_refusal(&error)),
         }
         cx.notify();
@@ -198,7 +247,7 @@ impl Picker {
         cx.notify();
     }
 
-    pub fn delete_folder(&mut self, folder: FolderId, cx: &mut Context<Self>) {
+    pub fn delete_folder(&mut self, folder: FolderId, window: &mut Window, cx: &mut Context<Self>) {
         let layout = self.session.layout();
         let Some(name) = layout.folder(folder).map(|folder| folder.name.clone()) else {
             return;
@@ -212,10 +261,6 @@ impl Picker {
         match self.session.delete_folder(folder) {
             Ok(deleted) => {
                 self.folders.refusal = None;
-                self.folders.undo = Some(Offer {
-                    line: undo_line(&name, count),
-                    folder: deleted,
-                });
                 if self.folders.renaming == Some(folder) {
                     self.folders.renaming = None;
                     self.folders.rename_refusal = None;
@@ -232,39 +277,110 @@ impl Picker {
                         .and_then(|next| folders.get(next))
                         .map_or_else(|| NEW_FOLDER_ICON.to_owned(), |next| delete_button(next.id)),
                 );
+                Self::offer(
+                    Tone::Deleted,
+                    deleted_folder(&name, count),
+                    Some(Restore::Folder(deleted)),
+                    window,
+                    cx,
+                );
             }
             Err(error) => self.folders.refusal = Some(folder_refusal(&error)),
         }
         cx.notify();
     }
 
-    pub fn undo_delete(&mut self, cx: &mut Context<Self>) {
-        let Some(offer) = self.folders.undo.take() else {
-            return;
+    fn offer(
+        tone: Tone,
+        message: String,
+        restore: Option<Restore>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let label = if tone == Tone::Failed {
+            TRY_AGAIN
+        } else {
+            UNDO
         };
-        let before: Vec<FolderId> = self
+        let picker = cx.weak_entity();
+        let action = restore.map(|restore| {
+            let run: toast::Run = Rc::new(move |window, cx| {
+                let restore = restore.clone();
+                picker
+                    .update(cx, |picker, cx| picker.restore(restore, window, cx))
+                    .ok();
+            });
+            (label, run)
+        });
+        toast::show(
+            Toast {
+                tone,
+                message,
+                action,
+            },
+            &palette::current(cx),
+            window,
+            cx,
+        );
+    }
+
+    pub fn restore(&mut self, restore: Restore, window: &mut Window, cx: &mut Context<Self>) {
+        let folders_before: Vec<FolderId> = self
             .session
             .layout()
             .folders
             .iter()
             .map(|folder| folder.id)
             .collect();
-        self.folders.refusal = self
-            .session
-            .edit_layout(&Edit::RestoreFolder(offer.folder))
-            .err()
-            .map(|error| folder_refusal(&error));
-        self.claim = self
-            .session
-            .layout()
-            .folders
-            .iter()
-            .find(|folder| !before.contains(&folder.id))
-            .map_or_else(
-                || NEW_FOLDER_ICON.to_owned(),
-                |restored| delete_button(restored.id),
-            )
-            .into();
+        let done: Result<(), SessionError> = match &restore {
+            Restore::Folder(deleted) => self
+                .session
+                .edit_layout(&Edit::RestoreFolder(deleted.clone())),
+            Restore::Rule(removed) => self
+                .session
+                .edit_layout(&Edit::RestoreRule(removed.clone())),
+            Restore::Browser(removed) => self
+                .session
+                .edit_settings(&SettingsEdit::RestoreBrowser(removed.clone())),
+            Restore::Added(browser, _) => self.session.remove_browser(*browser).map(drop),
+        };
+        match done {
+            Ok(()) => {
+                self.forget_images();
+                self.claim = match &restore {
+                    Restore::Folder(_) => Some(
+                        self.session
+                            .layout()
+                            .folders
+                            .iter()
+                            .find(|folder| !folders_before.contains(&folder.id))
+                            .map_or_else(
+                                || NEW_FOLDER_ICON.to_owned(),
+                                |restored| delete_button(restored.id),
+                            ),
+                    ),
+                    Restore::Rule(removed) => self
+                        .session
+                        .layout()
+                        .rules
+                        .iter()
+                        .position(|rule| rule == removed.rule())
+                        .map(rule_trash),
+                    Restore::Browser(removed) => self
+                        .session
+                        .settings()
+                        .added
+                        .iter()
+                        .find(|added| added.data_dir == removed.browser().data_dir)
+                        .map(|added| browser_trash(added.id)),
+                    Restore::Added(..) => Some(ADD_BROWSER.to_owned()),
+                };
+            }
+            Err(error) => {
+                let Undone { text, retry } = not_undone(&error, &undoing(&restore));
+                Self::offer(Tone::Failed, text, retry.then_some(restore), window, cx);
+            }
+        }
         cx.notify();
     }
 
@@ -320,10 +436,7 @@ impl Picker {
                     .session
                     .edit_layout(&Edit::SetFolderIcon { folder, icon })
                 {
-                    Ok(()) => {
-                        self.folders.undo = None;
-                        self.folders.refusal = None;
-                    }
+                    Ok(()) => self.folders.refusal = None,
                     Err(error) => self.folders.refusal = Some(folder_refusal(&error)),
                 }
             }
@@ -340,6 +453,10 @@ impl Picker {
         );
     }
 
+    pub fn choose_work_mark(&mut self, mark: WorkMark, cx: &mut Context<Self>) {
+        self.edit_settings(&SettingsEdit::ChooseWorkMark(mark), Group::Marks, cx);
+    }
+
     pub fn choose_theme(&mut self, chosen: Theme, window: &mut Window, cx: &mut Context<Self>) {
         if self.edit_settings(&SettingsEdit::ChooseTheme(chosen), Group::General, cx) {
             theme::apply(chosen, super::typeface(&self.setbacks), window, cx);
@@ -350,6 +467,7 @@ impl Picker {
         self.enter(Page::Settings, window, cx);
         self.settings.adding = true;
         self.settings.refusal = None;
+        self.settings.icon_menu = None;
         self.settings
             .program
             .update(cx, |state, cx| state.focus(window, cx));
@@ -367,7 +485,8 @@ impl Picker {
     pub fn add_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let program = self.settings.program.read(cx).value().to_string();
         let data_folder = self.settings.data_folder.read(cx).value().to_string();
-        let edit = match browser_to_add(&program, &data_folder) {
+        let icon = self.settings.icon.read(cx).value().to_string();
+        let edit = match browser_to_add(&program, &data_folder, &icon) {
             Ok(edit) => edit,
             Err(line) => {
                 self.settings.refusal = Some((Group::Browsers, line.to_owned()));
@@ -375,10 +494,25 @@ impl Picker {
                 return;
             }
         };
+        if let Some(refused) = undrawable(&edit, cx) {
+            self.settings.refusal = Some((Group::Browsers, browser_refusal(&refused)));
+            cx.notify();
+            return;
+        }
         match self.session.edit_settings(&edit) {
             Ok(()) => {
                 self.forget_images();
                 self.cancel_adding(window, cx);
+                if let Some(added) = self.session.settings().added.last() {
+                    let (id, name) = (added.id, added.name.clone());
+                    Self::offer(
+                        Tone::Added,
+                        added_browser(&name),
+                        Some(Restore::Added(id, name.clone())),
+                        window,
+                        cx,
+                    );
+                }
             }
             Err(error) => {
                 self.settings.refusal = Some((Group::Browsers, browser_refusal(&error)));
@@ -387,7 +521,12 @@ impl Picker {
         cx.notify();
     }
 
-    pub fn remove_browser(&mut self, browser: BrowserId, cx: &mut Context<Self>) {
+    pub fn remove_browser(
+        &mut self,
+        browser: BrowserId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let position = self
             .session
             .settings()
@@ -395,37 +534,148 @@ impl Picker {
             .iter()
             .position(|added| added.id == browser)
             .unwrap_or_default();
-        if self.edit_settings(&SettingsEdit::RemoveBrowser(browser), Group::Browsers, cx) {
-            self.forget_images();
-            let added = &self.session.settings().added;
-            self.claim = Some(
-                after_removal(position, added.len())
-                    .and_then(|next| added.get(next))
-                    .map_or_else(|| ADD_BROWSER.to_owned(), |next| browser_trash(next.id)),
-            );
+        match self.session.remove_browser(browser) {
+            Ok(removed) => {
+                self.settings.refusal = None;
+                self.settings.icon_menu = None;
+                self.forget_images();
+                let added = &self.session.settings().added;
+                self.claim = Some(
+                    after_removal(position, added.len())
+                        .and_then(|next| added.get(next))
+                        .map_or_else(|| ADD_BROWSER.to_owned(), |next| browser_trash(next.id)),
+                );
+                let message = removed_browser(&removed.browser().name);
+                Self::offer(
+                    Tone::Deleted,
+                    message,
+                    Some(Restore::Browser(removed)),
+                    window,
+                    cx,
+                );
+            }
+            Err(error) => {
+                self.settings.refusal = Some((Group::Browsers, edit_line(&error)));
+            }
         }
+        cx.notify();
     }
 
-    pub fn remove_rule(&mut self, host: Host, cx: &mut Context<Self>) {
+    pub fn remove_rule(&mut self, host: &Host, window: &mut Window, cx: &mut Context<Self>) {
         let rules = &self.session.layout().rules;
         let position = rules
             .iter()
-            .position(|rule| rule.host == host)
+            .position(|rule| rule.host == *host)
             .unwrap_or_default();
-        let refused = self.session.edit_layout(&Edit::RemoveRule(host)).err();
-        self.settings.refusal = refused
-            .as_ref()
-            .map(|error| (Group::Sites, edit_line(error)));
-        if refused.is_none() {
-            self.claim = after_removal(position, self.session.layout().rules.len())
-                .map(rule_trash)
-                .or_else(|| {
-                    self.session
-                        .launcher_dir()
-                        .map(|_| OPEN_DATA_FOLDER.to_owned())
-                });
+        let profile = rules
+            .iter()
+            .find(|rule| rule.host == *host)
+            .and_then(|rule| {
+                self.session
+                    .profiles()
+                    .iter()
+                    .find(|profile| profile.id == rule.profile)
+            })
+            .map(|profile| profile.name.clone());
+        match self.session.remove_rule(host) {
+            Ok(removed) => {
+                self.settings.refusal = None;
+                self.claim = after_removal(position, self.session.layout().rules.len())
+                    .map(rule_trash)
+                    .or_else(|| {
+                        self.session
+                            .launcher_dir()
+                            .map(|_| OPEN_DATA_FOLDER.to_owned())
+                    });
+                match profile {
+                    Some(profile) => {
+                        let message = removed_rule(&host.unicode(), &profile);
+                        let undo = Some(Restore::Rule(removed));
+                        Self::offer(Tone::Deleted, message, undo, window, cx);
+                    }
+                    None => {
+                        Self::offer(Tone::Deleted, dead_rule(&host.unicode()), None, window, cx);
+                    }
+                }
+            }
+            Err(error) => self.settings.refusal = Some((Group::Sites, edit_line(&error))),
         }
         cx.notify();
+    }
+
+    pub fn set_browser_icon(
+        &mut self,
+        browser: BrowserId,
+        icon: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.icon_menu = None;
+        let edit = SettingsEdit::SetBrowserIcon { browser, icon };
+        let refused = match undrawable(&edit, cx) {
+            Some(refused) => Some(refused),
+            None => self.session.edit_settings(&edit).err(),
+        };
+        self.settings.refusal = refused
+            .as_ref()
+            .map(|error| (Group::Browsers, browser_refusal(error)));
+        self.forget_images();
+        cx.notify();
+    }
+
+    pub fn close_icon_menu(&mut self, cx: &mut Context<Self>) {
+        self.settings.icon_menu = None;
+        cx.notify();
+    }
+
+    pub fn clear_icon_field(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings
+            .icon
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        cx.notify();
+    }
+
+    pub fn toggle_icon_menu(&mut self, browser: BrowserId, keyboard: bool, cx: &mut Context<Self>) {
+        self.settings.icon_menu = if self.settings.icon_menu == Some(browser) {
+            None
+        } else {
+            if keyboard {
+                self.claim = Some(CHOOSE_ICON.to_owned());
+            }
+            Some(browser)
+        };
+        self.hide_tip(cx);
+        cx.notify();
+    }
+
+    pub fn choose_browser_icon(browser: BrowserId, window: &Window, cx: &Context<Self>) {
+        let answer = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |picker, cx| {
+            let answer = answer.await;
+            picker
+                .update(cx, |picker, cx| match answer {
+                    Ok(Ok(chosen)) => {
+                        if let Some(path) = chosen.into_iter().flatten().next() {
+                            picker.set_browser_icon(browser, Some(path), cx);
+                        }
+                    }
+                    Ok(Err(error)) => {
+                        picker.settings.refusal =
+                            Some((Group::Browsers, chooser_line(error.as_ref())));
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        picker.settings.refusal = Some((Group::Browsers, chooser_line(&error)));
+                        cx.notify();
+                    }
+                })
+                .ok();
+        })
+        .detach();
     }
 
     pub fn open_data_folder(&mut self, cx: &mut Context<Self>) {
@@ -441,7 +691,7 @@ impl Picker {
 
     pub fn choose_path(field: PathField, window: &Window, cx: &Context<Self>) {
         let answer = cx.prompt_for_paths(PathPromptOptions {
-            files: field == PathField::Program,
+            files: field != PathField::DataFolder,
             directories: field == PathField::DataFolder,
             multiple: false,
             prompt: None,

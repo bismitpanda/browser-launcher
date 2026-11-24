@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use browser_launcher_core::layout::{DeletedFolder, FolderIcon, FolderId};
+use browser_launcher_core::layout::{FolderIcon, FolderId};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{ElementExt, Icon, h_flex, v_flex};
@@ -9,22 +9,23 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, AppContext, Bounds, ClickEvent, Context, Div, Entity, FontWeight,
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
-    Role, Size, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
+    Role, SharedString, Size, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
 };
 
 use crate::action::Hint;
 use crate::assets::folder_icon;
 use crate::caps::{CapFace, boxed as cap, face};
-use crate::controls::{Field, IconButton, Look, OnClick, TextButton, Tone, field};
+use crate::controls::{Field, IconButton, Look, OnClick, field};
 use crate::folders::profile_count;
 use crate::metrics::{
-    BOX_RADIUS, CHOOSER_CELL, CHOOSER_COLUMNS, CHOOSER_WIDTH, GROUP_LABEL, HAIRLINE, ICON,
-    ICON_BUTTON, LINE, POPOVER_RADIUS, RADIUS, RING, SMALL, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS,
+    CHOOSER_CELL, CHOOSER_COLUMNS, CHOOSER_WIDTH, GROUP_LABEL, HAIRLINE, ICON, ICON_BUTTON, LINE,
+    POPOVER_RADIUS, RADIUS, RING, SMALL, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS,
 };
 use crate::palette::Palette;
 use crate::picker::{Picker, clicked};
 use crate::sections::{boxed, group, refusal_line, row};
 use crate::settings_view::Draw;
+use crate::tip::{Tip, TipOwner};
 
 pub const TITLE: &str = "Folders";
 const NEW_FOLDER: &str = "New folder name";
@@ -53,11 +54,6 @@ pub struct Chooser {
     pub cursor: usize,
 }
 
-pub struct Offer {
-    pub line: String,
-    pub folder: DeletedFolder,
-}
-
 pub struct FolderForm {
     pub name: Entity<InputState>,
     pub new_name: Entity<InputState>,
@@ -65,7 +61,6 @@ pub struct FolderForm {
     pub renaming: Option<FolderId>,
     pub refusal: Option<String>,
     pub rename_refusal: Option<String>,
-    pub undo: Option<Offer>,
     pub rows: Rows,
     pub list: Rc<Cell<Bounds<Pixels>>>,
 }
@@ -79,7 +74,6 @@ impl FolderForm {
             renaming: None,
             refusal: None,
             rename_refusal: None,
-            undo: None,
             rows: Rc::default(),
             list: Rc::default(),
         }
@@ -91,6 +85,30 @@ pub struct Shelf {
     pub name: String,
     pub icon: FolderIcon,
     pub count: usize,
+    pub cut: bool,
+}
+
+fn name_cell(shelf: &Shelf, draw: &Draw<'_>) -> AnyElement {
+    let id = SharedString::from(format!("folder-name-{}", shelf.id.0));
+    let cell = div()
+        .id(id.clone())
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .child(shelf.name.clone());
+    if !shelf.cut {
+        return cell.into_any_element();
+    }
+    let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+    let measured = Rc::clone(&bounds);
+    let tip = Rc::clone(draw.tip);
+    let text = shelf.name.clone();
+    cell.on_prepaint(move |over, _, _| measured.set(over))
+        .on_hover(move |hovered, window, cx| {
+            let shown = Tip::above(TipOwner::Button(id.clone()), text.clone(), bounds.get());
+            tip(*hovered, shown, window, cx);
+        })
+        .into_any_element()
 }
 
 fn button(
@@ -186,6 +204,8 @@ pub fn folders_view(
                             placeholder: "Folder name",
                             mono: None,
                             ringed: draw.rings(&form.new_name),
+                            lead: None,
+                            trail: None,
                         },
                         palette,
                         window,
@@ -220,48 +240,44 @@ pub fn folders_view(
                     );
                 beneath(main, form.rename_refusal.clone(), palette)
             } else {
-                main.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(shelf.name.clone()),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .whitespace_nowrap()
-                        .text_size(SMALL)
-                        .text_color(palette.secondary)
-                        .child(profile_count(shelf.count)),
-                )
-                .child(
-                    h_flex()
-                        .flex_shrink_0()
-                        .gap(SPACE_XS)
-                        .child(button(
-                            rename_button(id),
-                            IconName::Pencil,
-                            format!("Rename {}", shelf.name),
-                            Look::Plain { fill: hover },
-                            draw,
-                            clicked(cx, move |picker, window, cx| {
-                                picker.start_renaming(id, window, cx);
-                            }),
-                        ))
-                        .child(IconButton {
-                            danger: true,
-                            ..button(
-                                delete_button(id),
-                                IconName::Trash,
-                                format!("Delete {}", shelf.name),
+                main.child(name_cell(shelf, draw))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
+                            .text_size(SMALL)
+                            .text_color(palette.secondary)
+                            .child(profile_count(shelf.count)),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .gap(SPACE_XS)
+                            .child(button(
+                                rename_button(id),
+                                IconName::Pencil,
+                                format!("Rename {}", shelf.name),
                                 Look::Plain { fill: hover },
                                 draw,
-                                clicked(cx, move |picker, _, cx| picker.delete_folder(id, cx)),
-                            )
-                        }),
-                )
-                .into_any_element()
+                                clicked(cx, move |picker, window, cx| {
+                                    picker.start_renaming(id, window, cx);
+                                }),
+                            ))
+                            .child(IconButton {
+                                danger: true,
+                                ..button(
+                                    delete_button(id),
+                                    IconName::Trash,
+                                    format!("Delete {}", shelf.name),
+                                    Look::Plain { fill: hover },
+                                    draw,
+                                    clicked(cx, move |picker, window, cx| {
+                                        picker.delete_folder(id, window, cx);
+                                    }),
+                                )
+                            }),
+                    )
+                    .into_any_element()
             }
         })
         .collect();
@@ -282,6 +298,8 @@ pub fn folders_view(
                 placeholder: NEW_FOLDER,
                 mono: None,
                 ringed: draw.rings(&form.name),
+                lead: None,
+                trail: None,
             },
             palette,
             window,
@@ -306,40 +324,6 @@ pub fn folders_view(
         boxed(rows, palette).on_prepaint(move |bounds, _, _| list.set(bounds)),
         palette,
     )];
-    if let Some(offer) = &form.undo {
-        column.push(
-            h_flex()
-                .id("undo")
-                .gap(SPACE_XL)
-                .py(SPACE_S)
-                .pr(SPACE_S)
-                .pl(SPACE_XL)
-                .rounded(BOX_RADIUS)
-                .bg(palette.track)
-                .text_size(SMALL)
-                .line_height(LINE)
-                .role(Role::Status)
-                .aria_label(offer.line.clone())
-                .child(
-                    Icon::new(IconName::Check)
-                        .size(ICON)
-                        .text_color(palette.secondary),
-                )
-                .child(div().flex_1().min_w_0().child(offer.line.clone()))
-                .child(TextButton {
-                    id: "undo-delete".into(),
-                    label: "Undo".into(),
-                    icon: None,
-                    cap: None,
-                    tone: Tone::Edge,
-                    scrolls: true,
-                    claim: false,
-                    palette: *palette,
-                    click: clicked(cx, |picker, _, cx| picker.undo_delete(cx)),
-                })
-                .into_any_element(),
-        );
-    }
     column.push(
         div()
             .px(SPACE_XL)
@@ -433,6 +417,7 @@ pub fn chooser_layer(
                 .h(GROUP_LABEL)
                 .px(SPACE_XS)
                 .pb(SPACE_XS)
+                .truncate()
                 .text_size(SMALL)
                 .line_height(LINE)
                 .font_weight(FontWeight::MEDIUM)

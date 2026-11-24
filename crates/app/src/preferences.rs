@@ -10,6 +10,7 @@ use browser_launcher_core::settings::{SettingsEdit, SettingsError};
 use browser_launcher_core::store::EditError;
 
 use crate::notice::edit_line;
+use crate::text::shown;
 
 const GIVE_PROGRAM: &str = "Give the full path to the browser’s program.";
 const GIVE_DATA_FOLDER: &str = "Give the folder the browser keeps its profiles in.";
@@ -22,7 +23,11 @@ pub fn data_folder_line(launcher_dir: Option<&Path>) -> String {
     )
 }
 
-pub fn browser_to_add(program: &str, data_folder: &str) -> Result<SettingsEdit, &'static str> {
+pub fn browser_to_add(
+    program: &str,
+    data_folder: &str,
+    icon: &str,
+) -> Result<SettingsEdit, &'static str> {
     if program.trim().is_empty() {
         return Err(GIVE_PROGRAM);
     }
@@ -32,6 +37,7 @@ pub fn browser_to_add(program: &str, data_folder: &str) -> Result<SettingsEdit, 
     Ok(SettingsEdit::AddBrowser {
         executable: PathBuf::from(program),
         data_dir: PathBuf::from(data_folder),
+        icon: (!icon.trim().is_empty()).then(|| PathBuf::from(icon)),
     })
 }
 
@@ -41,6 +47,9 @@ pub fn browser_refusal(error: &SessionError) -> String {
         return edit_line(error);
     };
     match refused {
+        SettingsError::NotAnExecutable { executable } if executable.is_absolute() => {
+            format!("No program at {}.", executable.display())
+        }
         SettingsError::NotAnExecutable { executable } => format!(
             "{} is not a full path to a program file. {GIVE_PROGRAM}",
             executable.display()
@@ -65,9 +74,18 @@ pub fn browser_refusal(error: &SessionError) -> String {
             "{} holds no browser profiles. {GIVE_DATA_FOLDER}",
             data_dir.display()
         ),
-        SettingsError::AlreadyAdded { .. } => {
-            "That program with that data folder is already added.".to_owned()
-        }
+        SettingsError::DataDirTaken { name, .. } => format!(
+            "That data folder is already added for {}. Each browser added by hand needs a data \
+             folder of its own.",
+            shown(name)
+        ),
+        SettingsError::NotAnImage { path } => format!(
+            "“{}” is not an image. Choose a PNG, SVG or ICO file, or leave the icon empty.",
+            path.file_name().map_or_else(
+                || path.display().to_string(),
+                |name| name.to_string_lossy().into_owned()
+            )
+        ),
         _ => edit_line(error),
     }
 }

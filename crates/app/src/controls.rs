@@ -5,15 +5,15 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ElementExt, Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    App, Bounds, ClickEvent, Div, Entity, FocusHandle, Focusable, FontWeight, Global, Hsla,
-    InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, Role, SharedString,
+    AnyElement, App, Bounds, ClickEvent, Div, Entity, FocusHandle, Focusable, FontWeight, Global,
+    Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, Role, SharedString,
     StatefulInteractiveElement, Styled, Toggled, ViewElement, Window, div,
 };
 
 use crate::caps::{CapFace, boxed};
 use crate::metrics::{
-    FIELD, FOCUS_RING, HAIRLINE, ICON, ICON_BUTTON, PRIMARY, RADIUS, RADIUS_M, SMALL, SPACE_L,
-    SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, TEXT,
+    FIELD, FOCUS_RING, HAIRLINE, ICON, ICON_BUTTON, PRIMARY, RADIUS, RADIUS_M, SMALL, SPACE_2XS,
+    SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, TEXT,
 };
 use crate::palette::Palette;
 use crate::tip::{Tip, TipOwner, tip_layer};
@@ -201,7 +201,9 @@ impl RenderOnce for IconButton {
                 shown_when(keyed)(bounds, window, cx);
             })
             .child(Icon::new(icon).size(ICON))
-            .when(keyed, |this| this.child(tip_layer(&shown, &palette)))
+            .when(keyed, |this| {
+                this.child(tip_layer(&shown, &palette, window, cx))
+            })
     }
 }
 
@@ -295,7 +297,7 @@ impl RenderOnce for TextButton {
                     .text_color(palette.on_accent),
                 Tone::PrimarySmall => this
                     .h(ICON_BUTTON)
-                    .px(SPACE_XL)
+                    .px(SPACE_XL + SPACE_2XS)
                     .gap(SPACE_M)
                     .bg(palette.accent)
                     .text_color(palette.on_accent),
@@ -324,6 +326,8 @@ pub struct Field<'a> {
     pub placeholder: &'static str,
     pub mono: Option<SharedString>,
     pub ringed: bool,
+    pub lead: Option<AnyElement>,
+    pub trail: Option<AnyElement>,
 }
 
 pub fn field(field: Field<'_>, palette: &Palette, window: &Window, cx: &App) -> Div {
@@ -333,6 +337,8 @@ pub fn field(field: Field<'_>, palette: &Palette, window: &Window, cx: &App) -> 
         placeholder,
         mono,
         ringed,
+        lead,
+        trail,
     } = field;
     let input = state.read(cx);
     let focused = input.focus_handle(cx).is_focused(window);
@@ -351,6 +357,7 @@ pub fn field(field: Field<'_>, palette: &Palette, window: &Window, cx: &App) -> 
         .border_color(palette.edge)
         .when(keyed, |this| this.child(ring(RADIUS, HAIRLINE, palette)))
         .on_prepaint(shown_when(keyed))
+        .when_some(lead, |this, lead| this.gap(SPACE_M).child(lead))
         .child(
             div()
                 .relative()
@@ -379,4 +386,5 @@ pub fn field(field: Field<'_>, palette: &Palette, window: &Window, cx: &App) -> 
                     )
                 }),
         )
+        .when_some(trail, |this, trail| this.pr(SPACE_XS).child(trail))
 }

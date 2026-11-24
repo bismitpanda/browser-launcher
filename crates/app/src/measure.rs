@@ -1,5 +1,7 @@
 use gpui_kit::{FontWeight, Pixels, SharedString, TextRun, Window, font};
 
+use crate::text::shown;
+
 pub fn width(
     text: &str,
     size: Pixels,
@@ -7,6 +9,7 @@ pub fn width(
     family: &SharedString,
     window: &Window,
 ) -> Pixels {
+    let text = shown(text);
     let run = TextRun {
         len: text.len(),
         font: gpui_kit::Font {
@@ -20,6 +23,6 @@ pub fn width(
     };
     window
         .text_system()
-        .shape_line(SharedString::from(text.to_owned()), size, &[run], None)
+        .shape_line(SharedString::from(text), size, &[run], None)
         .width()
 }
