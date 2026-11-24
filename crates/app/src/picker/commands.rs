@@ -1,0 +1,338 @@
+use std::time::SystemTime;
+
+use browser_launcher_core::catalog::ProfileId;
+use browser_launcher_core::launch::LaunchRequest;
+use browser_launcher_core::layout::Edit;
+use browser_launcher_core::session::{Step, View, by_digit, kept, moved};
+use gpui_kit::{Context, Keystroke, Pixels, Point, Window, point};
+
+use super::{Chosen, Picker, shown};
+use crate::action::{
+    Choice, Cursor, Spot, TileAction, action_at, hovered, menu, opened, pin_toggle, stepped,
+};
+use crate::keys::{Command, Routing, State, press, route};
+use crate::link::closes_after_start;
+use crate::metrics::{MENU_WIDTH, SPACE_M, SPACE_XS};
+use crate::notice::{edit_line, start_line, unrecorded_line};
+use crate::tile_menu::{MenuEvent, TileMenu};
+use crate::tip::{DELAY, Tip, TipOwner};
+
+impl Picker {
+    pub(super) fn key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut filter = self.filter;
+        let state = match shown(&self.session, &self.query, &mut filter) {
+            View::Zones { quick, .. } => State {
+                blank: true,
+                menu: self.menu.is_some(),
+                quick: quick.len(),
+            },
+            View::Matches(_) => State {
+                blank: false,
+                menu: self.menu.is_some(),
+                quick: 0,
+            },
+        };
+        match route(press(keystroke, cx), state) {
+            Routing::Field => {}
+            Routing::Drop => cx.stop_propagation(),
+            Routing::Run(command) => {
+                cx.stop_propagation();
+                self.hide_tip(cx);
+                self.run(command, window, cx);
+            }
+        }
+    }
+
+    fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            Command::Step(step) => self.step(step, cx),
+            Command::Open { private } => {
+                if let Some(id) = self.current() {
+                    self.open_profile(&id, private, window, cx);
+                }
+            }
+            Command::Quick(digit) => {
+                let shown = shown(&self.session, &self.query, &mut self.filter);
+                if let Some(id) = by_digit(&shown, digit).map(|profile| profile.id.clone()) {
+                    self.selected = Some(id.clone());
+                    self.open_profile(&id, false, window, cx);
+                }
+            }
+            Command::Menu => {
+                if self.menu.take().is_none() {
+                    self.open_menu_by_key(window, cx);
+                }
+                cx.notify();
+            }
+            Command::Move => {
+                if self.menu.is_none() {
+                    self.open_menu_by_key(window, cx);
+                }
+                if let Some(menu) = self.menu.as_mut() {
+                    menu.cursor = opened(&menu.lines, menu.cursor);
+                }
+                cx.notify();
+            }
+            Command::Pin => {
+                self.menu = None;
+                if let Some(id) = self.current() {
+                    let action = pin_toggle(self.session.layout().is_pinned(&id));
+                    self.act(&id, action, window, cx);
+                }
+            }
+            Command::Clear => self.clear_query(window, cx),
+            Command::Close => {
+                if self.may_close(cx) {
+                    window.remove_window();
+                }
+            }
+            Command::Settings => {
+                self.menu = None;
+                self.open_settings(window, cx);
+            }
+            Command::Folders => {
+                self.menu = None;
+                self.open_folders(window, cx);
+            }
+            Command::MenuStep(step) => {
+                if let Some(menu) = self.menu.as_mut() {
+                    menu.cursor = stepped(&menu.lines, menu.cursor, step);
+                }
+                cx.notify();
+            }
+            Command::MenuChoose => {
+                if let Some(spot) = self.menu.as_ref().map(|menu| menu.cursor.spot()) {
+                    self.choose_spot(spot, window, cx);
+                }
+            }
+            Command::MenuBack => {
+                if let Some(menu) = self.menu.as_mut()
+                    && menu.cursor.sub.take().is_none()
+                {
+                    self.menu = None;
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    fn current(&self) -> Option<ProfileId> {
+        let mut filter = self.filter;
+        let shown = shown(&self.session, &self.query, &mut filter);
+        kept(
+            self.selected.as_ref(),
+            &shown,
+            self.session.layout(),
+            self.link.as_ref(),
+        )
+        .map(|profile| profile.id.clone())
+    }
+
+    fn step(&mut self, step: Step, cx: &mut Context<Self>) {
+        let Some(from) = self.current() else {
+            return;
+        };
+        let shown = shown(&self.session, &self.query, &mut self.filter);
+        if let Some(to) = moved(&shown, self.columns, &from, step) {
+            self.selected = Some(to.id.clone());
+            self.reveal = true;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn open_profile(
+        &mut self,
+        id: &ProfileId,
+        private: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = None;
+        self.hide_tip(cx);
+        self.selected = Some(id.clone());
+        let action = if private {
+            TileAction::OpenPrivate
+        } else {
+            TileAction::Open
+        };
+        self.act(id, action, window, cx);
+    }
+
+    fn act(
+        &mut self,
+        id: &ProfileId,
+        action: TileAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action.choice(id, self.link.as_ref()) {
+            Choice::Launch(request) => self.start(id, &request, window, cx),
+            Choice::Edit(edit) => self.edit(&edit, cx),
+            Choice::Folders => self.open_folders(window, cx),
+        }
+    }
+
+    fn start(
+        &mut self,
+        id: &ProfileId,
+        request: &LaunchRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(chosen) = self
+            .session
+            .profiles()
+            .iter()
+            .find(|profile| profile.id == *id)
+            .map(Chosen::from)
+        else {
+            return;
+        };
+        match self
+            .session
+            .launch(&chosen.id, request, SystemTime::now(), false)
+        {
+            Ok(launched) => {
+                self.message = launched.unrecorded.as_ref().map(unrecorded_line);
+                self.link = None;
+                if closes_after_start(request, self.session.settings().close_after_launch)
+                    && self.may_close(cx)
+                {
+                    window.remove_window();
+                }
+            }
+            Err(error) => {
+                self.message = Some(start_line(&chosen.name, &chosen.browser, &error));
+            }
+        }
+        cx.notify();
+    }
+
+    fn edit(&mut self, edit: &Edit, cx: &mut Context<Self>) {
+        self.message = self
+            .session
+            .edit_layout(edit)
+            .err()
+            .map(|error| edit_line(&error));
+        cx.notify();
+    }
+
+    pub(super) fn clear_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.query.clear();
+        self.selected = None;
+        cx.notify();
+    }
+
+    fn menu_for(&self, id: ProfileId, at: Point<Pixels>, leftward: bool) -> TileMenu {
+        let layout = self.session.layout();
+        let lines = menu(
+            layout.is_pinned(&id),
+            layout.folder_of(&id).map(|folder| folder.id),
+            &layout.folders,
+        );
+        TileMenu {
+            profile: id,
+            at,
+            lines,
+            cursor: Cursor::default(),
+            leftward,
+        }
+    }
+
+    fn open_menu_by_key(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let (Some(id), Some(bounds)) = (self.current(), self.selected_bounds.get()) else {
+            return;
+        };
+        let right = bounds.right() + SPACE_XS;
+        let fits_right = right + MENU_WIDTH + SPACE_M <= window.viewport_size().width;
+        let left = if fits_right {
+            right
+        } else {
+            bounds.left() - SPACE_XS - MENU_WIDTH
+        };
+        let at = point(left, bounds.top());
+        self.menu = Some(self.menu_for(id, at, !fits_right));
+        self.hide_tip(cx);
+    }
+
+    pub(super) fn open_menu(&mut self, id: ProfileId, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.selected = Some(id.clone());
+        self.menu = Some(self.menu_for(id, at, false));
+        self.hide_tip(cx);
+        cx.notify();
+    }
+
+    pub(super) fn menu_event(
+        &mut self,
+        event: &MenuEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            MenuEvent::Hover(spot) => {
+                if let Some(menu) = self.menu.as_mut() {
+                    menu.cursor = hovered(&menu.lines, menu.cursor, *spot);
+                }
+            }
+            MenuEvent::Choose(spot) => self.choose_spot(*spot, window, cx),
+            MenuEvent::Dismiss => self.menu = None,
+        }
+        cx.notify();
+    }
+
+    fn choose_spot(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.menu.as_mut() else {
+            return;
+        };
+        match action_at(&menu.lines, menu.cursor, spot) {
+            Some(action) => {
+                let id = menu.profile.clone();
+                self.menu = None;
+                self.act(&id, action, window, cx);
+            }
+            None => menu.cursor = opened(&menu.lines, menu.cursor),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn hover_tip(&mut self, hovered: bool, tip: Tip, cx: &mut Context<Self>) {
+        if hovered {
+            let owner = tip.owner.clone();
+            let wait = cx.background_executor().timer(DELAY);
+            let showing = cx.spawn(async move |picker, cx| {
+                wait.await;
+                picker
+                    .update(cx, |picker, cx| {
+                        picker.tip_wait = None;
+                        picker.tip = Some(tip);
+                        cx.notify();
+                    })
+                    .ok();
+            });
+            self.tip_wait = Some((owner, showing));
+        } else {
+            let owns = |owner: &TipOwner| *owner == tip.owner;
+            if self.tip_wait.as_ref().is_some_and(|(owner, _)| owns(owner)) {
+                self.tip_wait = None;
+            }
+            if self.tip.as_ref().is_some_and(|shown| owns(&shown.owner)) {
+                self.tip = None;
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn hide_tip(&mut self, cx: &mut Context<Self>) {
+        self.tip_wait = None;
+        if self.tip.take().is_some() {
+            cx.notify();
+        }
+    }
+}

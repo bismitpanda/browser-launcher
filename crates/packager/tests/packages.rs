@@ -7,7 +7,7 @@ use std::process::Command;
 use browser_launcher_packager::app::{AppError, ICON_SIZES, desktop_entry};
 use browser_launcher_packager::{AppFiles, Format, PackagerError, Tools, package};
 
-const FILES: [&str; 12] = [
+const FILES: [&str; 13] = [
     "-rwxr-xr-x usr/bin/browser-launcher",
     "-rw-r--r-- usr/share/applications/browser-launcher.desktop",
     "-rw-r--r-- usr/share/icons/hicolor/16x16/apps/browser-launcher.png",
@@ -19,6 +19,7 @@ const FILES: [&str; 12] = [
     "-rw-r--r-- usr/share/icons/hicolor/256x256/apps/browser-launcher.png",
     "-rw-r--r-- usr/share/icons/hicolor/512x512/apps/browser-launcher.png",
     "-rw-r--r-- usr/share/icons/hicolor/scalable/apps/browser-launcher.svg",
+    "-rw-r--r-- usr/share/licenses/browser-launcher/FONT-LICENSE-OFL.txt",
     "-rw-r--r-- usr/share/licenses/browser-launcher/LICENSE",
 ];
 
@@ -38,6 +39,8 @@ fn copied(from: &Path, to: &Path) {
 fn fixture(dir: &Path) -> AppFiles {
     let root = dir.join("root");
     copied(&repo().join("LICENSE"), &root.join("LICENSE"));
+    let font_licence = "brand/fonts/noto-sans/OFL.txt";
+    copied(&repo().join(font_licence), &root.join(font_licence));
     copied(&repo().join("brand/logo.svg"), &root.join("brand/logo.svg"));
     for size in ICON_SIZES {
         let name = format!("brand/icons/{size}.png");

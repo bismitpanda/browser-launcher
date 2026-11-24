@@ -1,0 +1,93 @@
+use browser_launcher_core::session::Step;
+
+use super::{Command, Press, Routing, State, route};
+
+const fn key(key: &'static str) -> Press<'static> {
+    Press {
+        key,
+        primary: false,
+        shift: false,
+        other: false,
+    }
+}
+
+const fn primary(key: &'static str) -> Press<'static> {
+    Press {
+        primary: true,
+        ..self::key(key)
+    }
+}
+
+const fn shift(key: &'static str) -> Press<'static> {
+    Press {
+        shift: true,
+        ..self::key(key)
+    }
+}
+
+#[test]
+fn each_key_does_one_thing_for_the_state_it_meets() {
+    let blank = State {
+        blank: true,
+        menu: false,
+        quick: 7,
+    };
+    let short = State { quick: 1, ..blank };
+    let typed = State {
+        blank: false,
+        menu: false,
+        quick: 0,
+    };
+    let menu = State {
+        menu: true,
+        ..blank
+    };
+    let cases = [
+        (key("down"), typed, Routing::Run(Command::Step(Step::Down))),
+        (key("left"), typed, Routing::Run(Command::Step(Step::Left))),
+        (
+            key("enter"),
+            typed,
+            Routing::Run(Command::Open { private: false }),
+        ),
+        (
+            shift("enter"),
+            blank,
+            Routing::Run(Command::Open { private: true }),
+        ),
+        (key("3"), blank, Routing::Run(Command::Quick(3))),
+        (key("3"), typed, Routing::Field),
+        (key("8"), blank, Routing::Field),
+        (key("1"), short, Routing::Run(Command::Quick(1))),
+        (key("2"), short, Routing::Field),
+        (key("a"), blank, Routing::Field),
+        (key("escape"), typed, Routing::Run(Command::Clear)),
+        (key("escape"), blank, Routing::Run(Command::Close)),
+        (primary("k"), typed, Routing::Run(Command::Menu)),
+        (key("menu"), blank, Routing::Run(Command::Menu)),
+        (shift("f10"), blank, Routing::Run(Command::Menu)),
+        (primary("p"), blank, Routing::Run(Command::Pin)),
+        (primary("m"), typed, Routing::Run(Command::Move)),
+        (primary(","), blank, Routing::Run(Command::Settings)),
+        (
+            Press {
+                shift: true,
+                ..primary("f")
+            },
+            typed,
+            Routing::Run(Command::Folders),
+        ),
+        (primary("f"), typed, Routing::Field),
+        (primary("a"), typed, Routing::Field),
+        (key("up"), menu, Routing::Run(Command::MenuStep(Step::Up))),
+        (key("enter"), menu, Routing::Run(Command::MenuChoose)),
+        (key("escape"), menu, Routing::Run(Command::MenuBack)),
+        (primary("p"), menu, Routing::Run(Command::Pin)),
+        (primary("k"), menu, Routing::Run(Command::Menu)),
+        (key("3"), menu, Routing::Drop),
+        (shift("enter"), menu, Routing::Drop),
+    ];
+    for (press, state, expected) in cases {
+        assert_eq!(route(press, state), expected, "{press:?} in {state:?}");
+    }
+}

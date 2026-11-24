@@ -2,9 +2,10 @@ use std::path::PathBuf;
 
 use browser_launcher_core::catalog::ProfileId;
 use browser_launcher_core::launch::{LaunchRequest, Link};
-use browser_launcher_core::layout::{Edit, Folder, FolderIcon, FolderId};
+use browser_launcher_core::layout::{Folder, FolderIcon, FolderId};
+use browser_launcher_core::session::Step;
 
-use super::{CardAction, Choice, Item, MenuEntry, menu, pin_toggle};
+use super::{Choice, Cursor, Line, TileAction, menu, opened, stepped};
 
 fn harbour() -> ProfileId {
     ProfileId {
@@ -13,8 +14,15 @@ fn harbour() -> ProfileId {
     }
 }
 
-fn tide() -> Link {
-    "https://larchmere.example/tide".parse().unwrap()
+fn actions(lines: &[Line]) -> Vec<(TileAction, bool)> {
+    lines
+        .iter()
+        .flat_map(|line| match line {
+            Line::Item(item) => vec![(item.action, item.checked)],
+            Line::Submenu { lines, .. } => actions(lines),
+            Line::Separator => Vec::new(),
+        })
+        .collect()
 }
 
 fn folders() -> [Folder; 2] {
@@ -27,189 +35,60 @@ fn folders() -> [Folder; 2] {
         Folder {
             id: FolderId(4),
             name: "Kiln".to_owned(),
-            icon: FolderIcon::Leaf,
+            icon: FolderIcon::Wallet,
         },
     ]
 }
 
-fn item(label: &str, action: CardAction) -> MenuEntry {
-    MenuEntry::Item(Item {
-        label: label.to_owned(),
-        action,
-        checked: false,
-    })
-}
-
 #[test]
-fn the_menu_of_an_unpinned_card_with_no_folder_to_move_to_offers_open_a_private_window_and_pin() {
+fn a_pinned_filed_profile_is_offered_unpin_its_folder_checked_and_removal() {
     assert_eq!(
-        menu(false, None, &[]),
+        actions(&menu(true, Some(FolderId(4)), &folders())),
         [
-            item("Open", CardAction::Open),
-            item("Open in a private window", CardAction::OpenPrivate),
-            item("Pin", CardAction::Pin),
+            (TileAction::Open, false),
+            (TileAction::OpenPrivate, false),
+            (TileAction::Unpin, false),
+            (TileAction::File(FolderId(9)), false),
+            (TileAction::File(FolderId(4)), true),
+            (TileAction::NewFolder, false),
+            (TileAction::Unfile, false),
         ]
     );
 }
 
 #[test]
-fn the_menu_of_a_pinned_card_offers_unpin_in_place_of_pin() {
+fn opening_while_a_link_is_pending_carries_that_link_in_both_kinds_of_window() {
+    let tide: Link = "https://larchmere.example/tide".parse().unwrap();
+
     assert_eq!(
-        menu(true, None, &[]),
-        [
-            item("Open", CardAction::Open),
-            item("Open in a private window", CardAction::OpenPrivate),
-            item("Unpin", CardAction::Unpin),
-        ]
+        [TileAction::Open, TileAction::OpenPrivate]
+            .map(|action| action.choice(&harbour(), Some(&tide))),
+        [false, true].map(|private_window| Choice::Launch(LaunchRequest {
+            private_window,
+            link: Some(tide.clone()),
+        }))
     );
 }
 
-#[test]
-fn the_menu_of_an_unfiled_card_offers_each_folder_in_order_under_move_to_folder() {
-    assert_eq!(
-        menu(false, None, &folders())[3..],
-        [MenuEntry::Submenu {
-            label: "Move to folder".to_owned(),
-            items: vec![
-                Item {
-                    label: "Tidewater".to_owned(),
-                    action: CardAction::File(FolderId(9)),
-                    checked: false,
-                },
-                Item {
-                    label: "Kiln".to_owned(),
-                    action: CardAction::File(FolderId(4)),
-                    checked: false,
-                },
-            ],
-        }]
-    );
+const fn at(row: usize, sub: Option<usize>) -> Cursor {
+    Cursor { row, sub }
 }
 
 #[test]
-fn the_menu_of_a_filed_card_checks_its_folder_and_offers_remove_from_folder() {
-    assert_eq!(
-        menu(true, Some(FolderId(4)), &folders())[3..],
-        [
-            MenuEntry::Submenu {
-                label: "Move to folder".to_owned(),
-                items: vec![
-                    Item {
-                        label: "Tidewater".to_owned(),
-                        action: CardAction::File(FolderId(9)),
-                        checked: false,
-                    },
-                    Item {
-                        label: "Kiln".to_owned(),
-                        action: CardAction::File(FolderId(4)),
-                        checked: true,
-                    },
-                ],
-            },
-            item("Remove from folder", CardAction::Unfile),
-        ]
-    );
-}
-
-#[test]
-fn the_pin_control_of_an_unpinned_card_pins() {
-    assert_eq!(
-        pin_toggle(false),
-        Item {
-            label: "Pin".to_owned(),
-            action: CardAction::Pin,
-            checked: false,
-        }
-    );
-}
-
-#[test]
-fn the_pin_control_of_a_pinned_card_unpins() {
-    assert_eq!(
-        pin_toggle(true),
-        Item {
-            label: "Unpin".to_owned(),
-            action: CardAction::Unpin,
-            checked: false,
-        }
-    );
-}
-
-#[test]
-fn opening_without_a_pending_link_asks_for_an_ordinary_launch() {
-    assert_eq!(
-        CardAction::Open.choice(&harbour(), None),
-        Choice::Launch(LaunchRequest {
-            private_window: false,
-            link: None,
-        })
-    );
-}
-
-#[test]
-fn opening_in_a_private_window_without_a_pending_link_asks_for_a_private_window_and_no_link() {
-    assert_eq!(
-        CardAction::OpenPrivate.choice(&harbour(), None),
-        Choice::Launch(LaunchRequest {
-            private_window: true,
-            link: None,
-        })
-    );
-}
-
-#[test]
-fn opening_while_a_link_is_pending_carries_that_link() {
-    assert_eq!(
-        CardAction::Open.choice(&harbour(), Some(&tide())),
-        Choice::Launch(LaunchRequest {
-            private_window: false,
-            link: Some(tide()),
-        })
-    );
-}
-
-#[test]
-fn opening_in_a_private_window_while_a_link_is_pending_carries_that_link() {
-    assert_eq!(
-        CardAction::OpenPrivate.choice(&harbour(), Some(&tide())),
-        Choice::Launch(LaunchRequest {
-            private_window: true,
-            link: Some(tide()),
-        })
-    );
-}
-
-#[test]
-fn pinning_edits_the_layout_to_pin_that_profile() {
-    assert_eq!(
-        CardAction::Pin.choice(&harbour(), None),
-        Choice::Edit(Edit::Pin(harbour()))
-    );
-}
-
-#[test]
-fn unpinning_edits_the_layout_to_unpin_that_profile() {
-    assert_eq!(
-        CardAction::Unpin.choice(&harbour(), None),
-        Choice::Edit(Edit::Unpin(harbour()))
-    );
-}
-
-#[test]
-fn moving_to_a_folder_files_that_profile_in_that_folder() {
-    assert_eq!(
-        CardAction::File(FolderId(4)).choice(&harbour(), None),
-        Choice::Edit(Edit::File {
-            profile: harbour(),
-            folder: FolderId(4),
-        })
-    );
-}
-
-#[test]
-fn removing_from_its_folder_unfiles_that_profile() {
-    assert_eq!(
-        CardAction::Unfile.choice(&harbour(), None),
-        Choice::Edit(Edit::Unfile(harbour()))
-    );
+fn the_menu_keys_skip_separators_wrap_and_open_moving_at_the_current_folder() {
+    let lines = menu(true, Some(FolderId(4)), &folders());
+    for (from, step, expected) in [
+        (at(0, None), Some(Step::Down), at(1, None)),
+        (at(1, None), Some(Step::Down), at(3, None)),
+        (at(0, None), Some(Step::Up), at(5, None)),
+        (at(3, None), Some(Step::Right), at(3, None)),
+        (at(4, None), Some(Step::Right), at(4, Some(1))),
+        (at(4, Some(1)), Some(Step::Down), at(4, Some(3))),
+        (at(4, Some(0)), Some(Step::Up), at(4, Some(3))),
+        (at(4, Some(1)), Some(Step::Left), at(4, None)),
+        (at(0, None), None, at(4, Some(1))),
+    ] {
+        let moved = step.map_or_else(|| opened(&lines, from), |step| stepped(&lines, from, step));
+        assert_eq!(moved, expected, "{step:?} from {from:?}");
+    }
 }

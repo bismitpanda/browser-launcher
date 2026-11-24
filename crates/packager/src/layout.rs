@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use browser_launcher_core::identity::{APP_ID, PROGRAM};
 
-use crate::app::{AppFiles, ICON_SIZES, LICENSE_FILE, desktop_entry};
+use crate::app::{AppFiles, FONT_LICENSE_FILE, ICON_SIZES, LICENSE_FILE, desktop_entry};
 use crate::tools::{ToolError, copy, io_error, set_mode, write};
 
 pub const PROGRAM_MODE: u32 = 0o755;
@@ -51,11 +51,16 @@ pub fn stage_linux(app: &AppFiles, root: &Path) -> Result<Vec<String>, ToolError
     write(&place(root, &desktop), desktop_entry())?;
     set_mode(&place(root, &desktop), FILE_MODE)?;
     owned.push(desktop);
-    copy(
-        &app.license(),
-        &place(root, &format!("{}/{LICENSE_FILE}", licence_dir())),
-        FILE_MODE,
-    )?;
+    for (source, name) in [
+        (app.license(), LICENSE_FILE),
+        (app.font_license(), FONT_LICENSE_FILE),
+    ] {
+        copy(
+            &source,
+            &place(root, &format!("{}/{name}", licence_dir())),
+            FILE_MODE,
+        )?;
+    }
     owned.push(licence_dir());
     set_dir_modes(root)?;
     Ok(owned)

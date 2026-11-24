@@ -47,4 +47,4 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 
 ## How it works
 
-- **A refresh happens at start, on the refresh button, on each activation of the window after the first, and when a browser is added or removed by hand** ([window.md](window.md)).
+- **A refresh happens at start, on each activation of the window after the first, and when a browser is added or removed by hand** ([window.md](window.md)).

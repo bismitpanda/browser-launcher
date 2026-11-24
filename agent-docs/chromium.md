@@ -1,7 +1,7 @@
 # Chromium profiles
 
 How a Chromium-family browser's profiles are read from `Local State` in its user data folder, and the picture or mark each one shows. Paths are relative to the repository root.
-Which folders are read is in [browsers.md](browsers.md), how the profiles join the catalog in [catalog.md](catalog.md), how a card draws the result in [window.md](window.md); see also [AGENTS.md](../AGENTS.md).
+Which folders are read is in [browsers.md](browsers.md), how the profiles join the catalog in [catalog.md](catalog.md), how a tile draws the result in [window.md](window.md); see also [AGENTS.md](../AGENTS.md).
 
 ## Code map
 
@@ -30,4 +30,5 @@ Which folders are read is in [browsers.md](browsers.md), how the profiles join t
 ## Deliberate limits
 
 - **Only `Local State` and the two picture files are read**; nothing else under a profile's folder is opened.
+- **A mark's fill and stroke are read and drawn nowhere**: a tile without a picture draws the profile's initials on the window's own fills ([window.md](window.md)).
 - **`is_managed`, the document's `last_used` and each profile's `active_time` are read and drawn nowhere**; `active_time` becomes the profile's `last_used` ([catalog.md](catalog.md)).

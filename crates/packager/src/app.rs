@@ -15,11 +15,14 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const SUMMARY: &str = "Choose the browser profile a link opens in";
 pub const DESCRIPTION: &str = "Browser Launcher shows the profiles of every browser on the computer in one grid, with search, folders and pins, and starts the chosen browser in the chosen profile. Chosen as the default browser, it asks which profile each link opens in.";
 pub const LICENSE_FILE: &str = "LICENSE";
+pub const FONT_LICENSE: &str = "OFL-1.1";
+pub const FONT_LICENSE_FILE: &str = "FONT-LICENSE-OFL.txt";
 pub const ICON_SIZES: [u32; 8] = [16, 24, 32, 48, 64, 128, 256, 512];
 
 const BRAND: &str = "brand";
 const LOGO: &str = "logo.svg";
 const ICONS: &str = "icons";
+const FONT_LICENSE_SOURCE: [&str; 3] = ["fonts", "noto-sans", "OFL.txt"];
 
 #[derive(Debug, Clone)]
 pub struct AppFiles {
@@ -32,6 +35,13 @@ impl AppFiles {
     #[must_use]
     pub fn license(&self) -> PathBuf {
         self.root.join(LICENSE_FILE)
+    }
+
+    #[must_use]
+    pub fn font_license(&self) -> PathBuf {
+        FONT_LICENSE_SOURCE
+            .iter()
+            .fold(self.root.join(BRAND), |path, part| path.join(part))
     }
 
     #[must_use]
@@ -48,9 +58,14 @@ impl AppFiles {
     }
 
     pub fn check(&self) -> Result<(), AppError> {
-        let needed = [self.program.clone(), self.license(), self.logo()]
-            .into_iter()
-            .chain(ICON_SIZES.map(|size| self.icon(size)));
+        let needed = [
+            self.program.clone(),
+            self.license(),
+            self.font_license(),
+            self.logo(),
+        ]
+        .into_iter()
+        .chain(ICON_SIZES.map(|size| self.icon(size)));
         for path in needed {
             if !path.is_file() {
                 return Err(AppError::Missing(path));
@@ -126,7 +141,12 @@ mod tests {
     #[test]
     fn a_missing_icon_is_named() {
         let root = tempfile::tempdir().unwrap();
-        for file in ["program", "LICENSE", "brand/logo.svg"] {
+        for file in [
+            "program",
+            "LICENSE",
+            "brand/fonts/noto-sans/OFL.txt",
+            "brand/logo.svg",
+        ] {
             let path = root.path().join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, "").unwrap();

@@ -4,38 +4,49 @@
 )]
 
 mod action;
-mod card;
+mod assets;
+mod avatar;
+mod caps;
 mod empty;
-mod face;
 mod filter_row;
 #[cfg(test)]
 mod fixture;
 mod folders;
 mod folders_view;
+mod fonts;
+mod footer;
 mod icon;
+mod images;
+mod keys;
 mod link;
+mod metrics;
+mod name;
 mod notice;
+mod palette;
 mod picker;
 mod placement;
 mod preferences;
 mod settings_view;
 mod theme;
-mod toolbar;
+mod tile;
+mod tile_menu;
+mod tip;
+mod top_row;
 
 use std::rc::Rc;
 use std::sync::Arc;
 use std::{future, process};
 
 use browser_launcher_core::identity::{APP_ID, PRODUCT};
-use browser_launcher_core::instance::{Claim, ClaimError, Holder, Request, Requests, claim};
+use browser_launcher_core::instance::{Claim, Holder, Request, Requests, claim};
 use browser_launcher_core::session::Session;
 use browser_launcher_platform::{directories, installed_browsers, starter};
 use clap::Parser as _;
-use gpui_kit::assets::Assets;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, TitlebarOptions, WindowOptions};
 
+use crate::assets::AppAssets;
 use crate::link::{Arguments, Arrival, arrival, handed_over};
-use crate::picker::{Picker, SystemSession, release};
+use crate::picker::{Picker, Setbacks, SystemSession, release};
 
 fn main() {
     let arrival = arrival(&Arguments::parse().links);
@@ -52,7 +63,7 @@ fn main() {
     };
     let session = Session::start(directories, installed_browsers(), starter());
     let holder = Rc::new(holder);
-    let application = gpui_kit::application().with_assets(Assets);
+    let application = gpui_kit::application().with_assets(AppAssets);
     let delivering = Arc::clone(&requests);
     application.on_open_urls(move |urls| {
         urls.iter()
@@ -74,7 +85,11 @@ fn main() {
         })
         .detach();
         let role = (Rc::clone(&holder), Arc::clone(&requests));
-        match open(session, unclaimed, arrival, role, cx) {
+        let setbacks = Setbacks {
+            unclaimed,
+            font: fonts::install(cx).err(),
+        };
+        match open(session, setbacks, arrival, role, cx) {
             Ok((window, picker)) => answer(window, &picker, requests, cx),
             Err(error) => {
                 release(holder.as_ref().as_ref());
@@ -87,7 +102,7 @@ fn main() {
 
 fn open(
     session: SystemSession,
-    unclaimed: Option<ClaimError>,
+    setbacks: Setbacks,
     arrival: Arrival,
     (holder, requests): (Rc<Option<Holder>>, Arc<Requests>),
     cx: &mut App,
@@ -96,7 +111,7 @@ fn open(
     let options = WindowOptions {
         window_bounds: Some(window_bounds),
         display_id,
-        window_min_size: Some(placement::MIN_SIZE),
+        window_min_size: Some(placement::min_size()),
         titlebar: Some(TitlebarOptions {
             title: Some(PRODUCT.into()),
             ..TitlebarOptions::default()
@@ -106,7 +121,7 @@ fn open(
         ..WindowOptions::default()
     };
     gpui_kit::open_window(options, cx, |window, cx| {
-        cx.new(|cx| Picker::new(session, unclaimed, arrival, holder, requests, window, cx))
+        cx.new(|cx| Picker::new(session, setbacks, arrival, holder, requests, window, cx))
     })
 }
 

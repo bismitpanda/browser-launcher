@@ -1,0 +1,15 @@
+use browser_launcher_core::layout::FolderIcon;
+use gpui_kit::AssetSource as _;
+
+use super::{AppAssets, folder_icon};
+
+#[test]
+fn every_folder_icon_is_a_file_the_window_can_draw() {
+    for icon in FolderIcon::ALL {
+        let path = folder_icon(icon).path();
+        assert!(
+            matches!(AppAssets.load(&path), Ok(Some(bytes)) if !bytes.is_empty()),
+            "{icon:?} names {path}, which the window's icons do not hold"
+        );
+    }
+}

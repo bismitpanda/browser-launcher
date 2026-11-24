@@ -1,0 +1,196 @@
+use std::rc::Rc;
+
+use browser_launcher_core::catalog::ProfileId;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, Div, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Pixels, Point, Size, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred,
+    div, point,
+};
+
+use crate::action::{Cursor, Line, Spot, sublines};
+use crate::caps::{bare, face};
+use crate::metrics::{
+    HAIRLINE, ICON, MENU_ROW, MENU_WIDTH, POPOVER_RADIUS, RADIUS, SMALL, SPACE_L, SPACE_M,
+    SPACE_XS, SUBMENU_WIDTH, TEXT,
+};
+use crate::palette::Palette;
+
+const LAYER: usize = 2;
+
+pub enum MenuEvent {
+    Hover(Spot),
+    Choose(Spot),
+    Dismiss,
+}
+
+pub type OnMenu = Rc<dyn Fn(&MenuEvent, &mut Window, &mut App)>;
+
+pub struct TileMenu {
+    pub profile: ProfileId,
+    pub at: Point<Pixels>,
+    pub lines: Vec<Line>,
+    pub cursor: Cursor,
+    pub leftward: bool,
+}
+
+pub fn menu_layer(
+    menu: &TileMenu,
+    viewport: Size<Pixels>,
+    palette: &Palette,
+    on: &OnMenu,
+    cx: &App,
+) -> AnyElement {
+    let inside =
+        |at: Pixels, length: Pixels, room: Pixels| at.min(room - SPACE_M - length).max(SPACE_M);
+    let main_left = inside(menu.at.x, MENU_WIDTH, viewport.width);
+    let main_top = inside(menu.at.y, height_of(&menu.lines), viewport.height);
+    let opens_left = menu.leftward
+        || main_left + MENU_WIDTH + SPACE_XS + SUBMENU_WIDTH > viewport.width - SPACE_M;
+    let submenu = menu.cursor.sub.map(|highlighted| {
+        let lines = sublines(&menu.lines, menu.cursor.row);
+        let wanted = main_top + offset_of(&menu.lines, menu.cursor.row) - SPACE_XS;
+        let top = inside(wanted, height_of(lines), viewport.height) - main_top;
+        let beside = if opens_left {
+            main_left - SPACE_XS - SUBMENU_WIDTH
+        } else {
+            main_left + MENU_WIDTH + SPACE_XS
+        };
+        panel(SUBMENU_WIDTH, palette)
+            .absolute()
+            .top(top)
+            .left(inside(beside, SUBMENU_WIDTH, viewport.width) - main_left)
+            .children(rows(lines, Some(highlighted), Spot::Sub, palette, on, cx))
+            .into_any_element()
+    });
+    let main = panel(MENU_WIDTH, palette)
+        .relative()
+        .children(rows(
+            &menu.lines,
+            Some(menu.cursor.row),
+            Spot::Main,
+            palette,
+            on,
+            cx,
+        ))
+        .children(submenu);
+    let dismiss = Rc::clone(on);
+    let dismiss_right = Rc::clone(on);
+    deferred(
+        anchored().child(
+            div()
+                .id("tile-menu-layer")
+                .w(viewport.width)
+                .h(viewport.height)
+                .block_mouse_except_scroll()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    dismiss(&MenuEvent::Dismiss, window, cx);
+                })
+                .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+                    dismiss_right(&MenuEvent::Dismiss, window, cx);
+                })
+                .child(anchored().position(point(main_left, main_top)).child(main)),
+        ),
+    )
+    .with_priority(LAYER)
+    .into_any_element()
+}
+
+fn panel(width: Pixels, palette: &Palette) -> Div {
+    let mut shadow = palette.shadow();
+    shadow.insert(0, palette.outline());
+    v_flex()
+        .w(width)
+        .p(SPACE_XS)
+        .rounded(POPOVER_RADIUS)
+        .bg(palette.raised)
+        .shadow(shadow)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+}
+
+fn offset_of(lines: &[Line], row: usize) -> Pixels {
+    lines.iter().take(row).fold(SPACE_XS, |offset, line| {
+        offset
+            + if line.is_separator() {
+                SPACE_XS * 2. + HAIRLINE
+            } else {
+                MENU_ROW
+            }
+    })
+}
+
+fn height_of(lines: &[Line]) -> Pixels {
+    offset_of(lines, lines.len()) + SPACE_XS
+}
+
+fn rows(
+    lines: &[Line],
+    highlighted: Option<usize>,
+    spot: fn(usize) -> Spot,
+    palette: &Palette,
+    on: &OnMenu,
+    cx: &App,
+) -> Vec<AnyElement> {
+    lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| {
+            let (label, icon, hint, checked, opens) = match line {
+                Line::Separator => {
+                    return div()
+                        .h(HAIRLINE)
+                        .my(SPACE_XS)
+                        .mx(SPACE_M)
+                        .bg(palette.line_popover)
+                        .into_any_element();
+                }
+                Line::Item(item) => (&item.label, item.icon, item.hint, item.checked, false),
+                Line::Submenu {
+                    label, icon, hint, ..
+                } => (label, *icon, *hint, false, true),
+            };
+            let lit = highlighted == Some(index);
+            let (hovered, chosen) = (Rc::clone(on), Rc::clone(on));
+            let at = spot(index);
+            let icon_colour = if lit { palette.text } else { palette.secondary };
+            h_flex()
+                .id(match at {
+                    Spot::Main(row) => ("tile-menu-main", row),
+                    Spot::Sub(row) => ("tile-menu-sub", row),
+                })
+                .h(MENU_ROW)
+                .pl(SPACE_L)
+                .pr(SPACE_M)
+                .gap(SPACE_L)
+                .rounded(RADIUS)
+                .text_size(TEXT)
+                .text_color(palette.text)
+                .when(lit, |this| this.bg(palette.hover_popover))
+                .on_hover(move |entered, window, cx| {
+                    if *entered {
+                        hovered(&MenuEvent::Hover(at), window, cx);
+                    }
+                })
+                .on_click(move |_, window, cx| chosen(&MenuEvent::Choose(at), window, cx))
+                .child(Icon::new(icon).size(ICON).text_color(icon_colour))
+                .child(div().flex_1().whitespace_nowrap().child(label.clone()))
+                .child(
+                    h_flex()
+                        .gap(SPACE_XS)
+                        .text_size(SMALL)
+                        .text_color(palette.secondary)
+                        .when_some(hint, |this, hint| this.child(bare(face(hint, cx))))
+                        .when(checked, |this| {
+                            this.child(Icon::new(IconName::Check).size(ICON))
+                        })
+                        .when(opens, |this| {
+                            this.child(Icon::new(IconName::ChevronRight).size(ICON))
+                        }),
+                )
+                .into_any_element()
+        })
+        .collect()
+}

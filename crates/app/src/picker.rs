@@ -1,64 +1,66 @@
+mod commands;
+mod dialogs;
+
 use std::cell::Cell;
-use std::collections::HashMap;
-use std::error::Error;
-use std::path::PathBuf;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::SystemTime;
 use std::{iter, mem};
 
 use browser_launcher_core::catalog::{Profile, ProfileId};
 use browser_launcher_core::instance::{ClaimError, Holder, Request, Requests};
-use browser_launcher_core::launch::{LaunchRequest, Link};
-use browser_launcher_core::layout::{Edit, FolderIcon, FolderId, Layout};
-use browser_launcher_core::session::{Filter, Session, Shown, View, default_selection, view};
-use browser_launcher_core::settings::{BrowserId, SettingsEdit, Theme};
+use browser_launcher_core::launch::Link;
+use browser_launcher_core::session::{Filter, Session, Shown, View, kept, view};
+use browser_launcher_core::settings::{SettingsEdit, Theme};
 use browser_launcher_core::window::{Activations, Frame, SETTLING, Settle, settle};
 use browser_launcher_platform::{SystemBrowsers, SystemDirectories, SystemStarter};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::Dialog;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, Hsla, Image, ImageFormat,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Point, Render,
-    ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, Pixels, Point,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, Window, div,
 };
 
-use crate::action::{CardAction, Choice, menu};
-use crate::card::{Choose, Portrait, Standing, card};
+use crate::action::{Hint, OPEN};
+use crate::avatar::{Avatar, avatar};
 use crate::empty::{Remedy, empty_state};
-use crate::face::{Face, face};
 use crate::filter_row::{entries, surviving};
-use crate::folders::folder_refusal;
-use crate::folders_view::{FolderForm, folders_dialog};
-use crate::link::{
-    Arrival, Closing, banner_line, closes_after_start, closing, handed_refusal_line,
+use crate::folders_view::{self, FolderForm};
+use crate::fonts::{FAMILY, FontError};
+use crate::footer::{Detail, IconButton, MORE, PRIVATE, footer, icon_button};
+use crate::images::Images;
+use crate::keys::{FOLDERS, MENU, SETTINGS, cap};
+use crate::link::{Arrival, Closing, banner_line, closing, handed_refusal_line};
+use crate::metrics::{
+    GUTTER, HAIRLINE, LINE, NAME_TILE_LIFT, SMALL, SPACE_2XL, SPACE_3XL, SPACE_M,
+    columns as columns_for,
 };
-use crate::notice::{
-    chooser_line, edit_line, explained, start_line, store_line, unclaimed_line, unrecorded_line,
-};
+use crate::name::NameLines;
+use crate::notice::{edit_line, explained, font_line, store_line, unclaimed_line};
+use crate::palette::{self, Palette};
 use crate::placement::{frame, framing};
-use crate::preferences::{browser_refusal, browser_to_add};
-use crate::settings_view::{Facts, Group, PathField, SettingsForm, settings_dialog};
+use crate::settings_view::{self, SettingsForm};
 use crate::theme;
-use crate::toolbar::{Actions, filter_row, search_field, top_row};
+use crate::tile::{Face, Handlers, Look, Name, name_lines, tile};
+use crate::tile_menu::{MenuEvent, OnMenu, TileMenu, menu_layer};
+use crate::tip::{Tip, TipOwner, tip_layer};
+use crate::top_row::{Select, search_field, top_row};
 
 pub type SystemSession = Session<SystemDirectories, SystemBrowsers, SystemStarter>;
 
-type Answer<E> = Result<gpui_kit::Result<Option<Vec<PathBuf>>>, E>;
-
+const KEY_CONTEXT: &str = "Picker";
 const QUICK_ROW_TITLE: &str = "Pinned and recent";
-
 const DISMISS_LINK: &str = "Dismiss the link";
 
 pub struct Picker {
     session: SystemSession,
-    images: HashMap<ProfileId, Arc<Image>>,
+    images: Images,
     message: Option<String>,
     link: Option<Link>,
     holder: Rc<Option<Holder>>,
@@ -70,18 +72,34 @@ pub struct Picker {
     drawn: Option<Criteria>,
     folders: FolderForm,
     settings: SettingsForm,
-    unclaimed: Option<ClaimError>,
+    setbacks: Setbacks,
     seen: Frame,
     pending: Option<SettingsEdit>,
     settling: Option<Task<()>>,
     activations: Activations,
-    _subscriptions: [Subscription; 7],
+    selected: Option<ProfileId>,
+    columns: usize,
+    reveal: bool,
+    menu: Option<TileMenu>,
+    tip: Option<Tip>,
+    tip_wait: Option<(TipOwner, Task<()>)>,
+    selected_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    _subscriptions: [Subscription; 9],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Criteria {
     query: String,
     filter: Filter,
+}
+
+pub struct Setbacks {
+    pub unclaimed: Option<ClaimError>,
+    pub font: Option<FontError>,
+}
+
+fn typeface(setbacks: &Setbacks) -> Option<&'static str> {
+    setbacks.font.is_none().then_some(FAMILY)
 }
 
 struct Chosen {
@@ -93,7 +111,7 @@ struct Chosen {
 impl Picker {
     pub fn new(
         session: SystemSession,
-        unclaimed: Option<ClaimError>,
+        setbacks: Setbacks,
         arrival: Arrival,
         holder: Rc<Option<Holder>>,
         requests: Arc<Requests>,
@@ -109,28 +127,37 @@ impl Picker {
             Arrival::Pending(link) => (Some(link), None),
             Arrival::Refused(line) => (None, Some(line)),
         };
-        theme::apply(session.settings().theme, window, cx);
+        theme::apply(session.settings().theme, typeface(&setbacks), window, cx);
         let appearance = cx.observe_window_appearance(window, |picker, window, cx| {
             let chosen = picker.session.settings().theme;
             if chosen == Theme::System {
-                theme::apply(chosen, window, cx);
+                theme::apply(chosen, typeface(&picker.setbacks), window, cx);
             }
         });
         let search = cx.new(|cx| search_field(window, cx));
         search.update(cx, |state, cx| state.focus(window, cx));
-        let searching =
-            cx.subscribe_in(
-                &search,
-                window,
-                |picker, state, event, window, cx| match event {
-                    InputEvent::Change => {
-                        picker.query = state.read(cx).value().to_string();
-                        cx.notify();
-                    }
-                    InputEvent::PressEnter { .. } => picker.start_selected(window, cx),
-                    InputEvent::Focus | InputEvent::Blur => {}
-                },
-            );
+        let searching = cx.subscribe_in(&search, window, |picker, state, event, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                picker.query = state.read(cx).value().to_string();
+                picker.selected = None;
+                picker.menu = None;
+                picker.hide_tip(cx);
+                cx.notify();
+            }
+        });
+        let composing = cx.observe(&search, |_, _, cx| cx.notify());
+        let routing = cx.weak_entity();
+        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+            let ours = event
+                .context_stack
+                .iter()
+                .any(|context| context.contains(KEY_CONTEXT));
+            if ours && !window.has_active_dialog(cx) {
+                routing
+                    .update(cx, |picker, cx| picker.key(&event.keystroke, window, cx))
+                    .ok();
+            }
+        });
         let folders = FolderForm::new(window, cx);
         let adding = cx.subscribe_in(&folders.name, window, |picker, _, event, window, cx| {
             if let InputEvent::PressEnter { .. } = event {
@@ -154,7 +181,7 @@ impl Picker {
         });
         Self {
             session,
-            images: HashMap::new(),
+            images: Images::default(),
             message,
             link,
             holder,
@@ -166,63 +193,21 @@ impl Picker {
             drawn: None,
             folders,
             settings: SettingsForm::new(window, cx),
-            unclaimed,
+            setbacks,
             seen: frame(window),
             pending: None,
             settling: None,
             activations: Activations::opened(window.is_window_active()),
+            selected: None,
+            columns: columns_for(window.viewport_size().width),
+            reveal: false,
+            menu: None,
+            tip: None,
+            tip_wait: None,
+            selected_bounds: Rc::new(Cell::new(None)),
             _subscriptions: [
-                appearance, searching, adding, renaming, moved, activated, closed,
+                appearance, searching, composing, keys, adding, renaming, moved, activated, closed,
             ],
-        }
-    }
-
-    fn choose(
-        &mut self,
-        chosen: &Chosen,
-        action: CardAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match action.choice(&chosen.id, self.link.as_ref()) {
-            Choice::Launch(request) => self.start(chosen, &request, window, cx),
-            Choice::Edit(edit) => self.edit(&edit, cx),
-        }
-    }
-
-    fn start(
-        &mut self,
-        chosen: &Chosen,
-        request: &LaunchRequest,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match self
-            .session
-            .launch(&chosen.id, request, SystemTime::now(), false)
-        {
-            Ok(launched) => {
-                self.message = launched.unrecorded.as_ref().map(unrecorded_line);
-                self.link = None;
-                if closes_after_start(request, self.session.settings().close_after_launch)
-                    && self.may_close(cx)
-                {
-                    window.remove_window();
-                }
-            }
-            Err(error) => {
-                self.message = Some(start_line(&chosen.name, &chosen.browser, &error));
-            }
-        }
-        cx.notify();
-    }
-
-    fn start_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = shown(&self.session, &self.query, &mut self.filter);
-        if let Some(chosen) =
-            default_selection(&shown, self.session.layout(), self.link.as_ref()).map(Chosen::from)
-        {
-            self.choose(&chosen, CardAction::Open, window, cx);
         }
     }
 
@@ -265,18 +250,13 @@ impl Picker {
         cx.notify();
     }
 
-    fn edit(&mut self, edit: &Edit, cx: &mut Context<Self>) {
-        self.message = self
-            .session
-            .edit_layout(edit)
-            .err()
-            .map(|error| edit_line(&error));
-        cx.notify();
+    fn forget_images(&mut self) {
+        self.images.clear();
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.session.refresh() == Shown::Changed {
-            self.images.clear();
+            self.forget_images();
             cx.notify();
         }
     }
@@ -318,247 +298,20 @@ impl Picker {
             .map(|error| edit_line(&error))
     }
 
-    fn select(&mut self, filter: Filter, cx: &mut Context<Self>) {
+    fn select_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
         self.filter = filter;
+        self.menu = None;
+        self.hide_tip(cx);
         cx.notify();
     }
 
     fn remedy(&mut self, remedy: Remedy, window: &mut Window, cx: &mut Context<Self>) {
         match remedy {
             Remedy::OpenSettings => self.open_settings(window, cx),
-            Remedy::ClearSearch => {
-                self.search
-                    .update(cx, |state, cx| state.set_value("", window, cx));
-                self.query.clear();
-            }
+            Remedy::ClearSearch => self.clear_query(window, cx),
             Remedy::ShowEvery => self.filter = Filter::Every,
         }
         cx.notify();
-    }
-
-    fn open_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.folders.renaming = None;
-        self.folders.refusal = None;
-        self.folders.rename_refusal = None;
-        let picker = cx.weak_entity();
-        let unfocused = Cell::new(true);
-        window.open_dialog(cx, move |dialog, window, cx| {
-            let Some(picker) = picker.upgrade() else {
-                return dialog;
-            };
-            if unfocused.replace(false) {
-                let name = picker.read(cx).folders.name.clone();
-                name.update(cx, |state, cx| state.focus(window, cx));
-            }
-            let cancelling = picker.downgrade();
-            let dialog = staying_open(dialog).on_cancel(move |_, window, cx| {
-                cancelling
-                    .update(cx, |picker, cx| picker.cancel_or_close(window, cx))
-                    .unwrap_or(true)
-            });
-            let Self {
-                session, folders, ..
-            } = picker.read(cx);
-            folders_dialog(dialog, session.layout(), folders, &picker, window, cx)
-        });
-    }
-
-    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings.refusal = None;
-        let picker = cx.weak_entity();
-        window.open_dialog(cx, move |dialog, window, cx| {
-            let Some(picker) = picker.upgrade() else {
-                return dialog;
-            };
-            let Self {
-                session, settings, ..
-            } = picker.read(cx);
-            let facts = Facts {
-                settings: session.settings(),
-                launcher_dir: session.launcher_dir(),
-                store_failure: session.store_failure().map(AsRef::as_ref),
-            };
-            settings_dialog(staying_open(dialog), &facts, settings, &picker, window, cx)
-        });
-    }
-
-    pub fn add_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.folders.name.read(cx).value().to_string();
-        match self.session.edit_layout(&Edit::CreateFolder {
-            name,
-            icon: FolderIcon::default(),
-        }) {
-            Ok(()) => {
-                self.folders.refusal = None;
-                self.folders
-                    .name
-                    .update(cx, |state, cx| state.set_value("", window, cx));
-            }
-            Err(error) => self.folders.refusal = Some(folder_refusal(&error)),
-        }
-        cx.notify();
-    }
-
-    pub fn start_renaming(
-        &mut self,
-        folder: FolderId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(name) = self
-            .session
-            .layout()
-            .folder(folder)
-            .map(|folder| folder.name.clone())
-        else {
-            return;
-        };
-        self.folders.renaming = Some(folder);
-        self.folders.rename_refusal = None;
-        self.folders.new_name.update(cx, |state, cx| {
-            state.set_value(name, window, cx);
-            state.focus(window, cx);
-        });
-        cx.notify();
-    }
-
-    pub fn save_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(folder) = self.folders.renaming else {
-            return;
-        };
-        let name = self.folders.new_name.read(cx).value().to_string();
-        match self
-            .session
-            .edit_layout(&Edit::RenameFolder { folder, name })
-        {
-            Ok(()) => self.stop_renaming(window, cx),
-            Err(error) => self.folders.rename_refusal = Some(folder_refusal(&error)),
-        }
-        cx.notify();
-    }
-
-    pub fn stop_renaming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.folders.renaming = None;
-        self.folders.rename_refusal = None;
-        self.folders
-            .name
-            .update(cx, |state, cx| state.focus(window, cx));
-        cx.notify();
-    }
-
-    fn cancel_or_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.folders.renaming.is_none() {
-            return true;
-        }
-        self.stop_renaming(window, cx);
-        false
-    }
-
-    pub fn delete_folder(&mut self, folder: FolderId, window: &mut Window, cx: &mut Context<Self>) {
-        match self.session.edit_layout(&Edit::DeleteFolder(folder)) {
-            Ok(()) => {
-                self.folders.refusal = None;
-                if self.folders.renaming == Some(folder) {
-                    self.stop_renaming(window, cx);
-                }
-            }
-            Err(error) => self.folders.refusal = Some(folder_refusal(&error)),
-        }
-        cx.notify();
-    }
-
-    pub fn set_close_after_launch(&mut self, close: bool, cx: &mut Context<Self>) {
-        self.edit_settings(
-            &SettingsEdit::SetCloseAfterLaunch(close),
-            Group::Behaviour,
-            cx,
-        );
-    }
-
-    pub fn choose_theme(&mut self, chosen: Theme, window: &mut Window, cx: &mut Context<Self>) {
-        if self.edit_settings(&SettingsEdit::ChooseTheme(chosen), Group::Appearance, cx) {
-            theme::apply(chosen, window, cx);
-        }
-    }
-
-    pub fn add_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let program = self.settings.program.read(cx).value().to_string();
-        let data_folder = self.settings.data_folder.read(cx).value().to_string();
-        let edit = match browser_to_add(&program, &data_folder) {
-            Ok(edit) => edit,
-            Err(line) => {
-                self.settings.refusal = Some((Group::Browsers, line.to_owned()));
-                cx.notify();
-                return;
-            }
-        };
-        match self.session.edit_settings(&edit) {
-            Ok(()) => {
-                self.settings.refusal = None;
-                self.images.clear();
-                for field in [&self.settings.program, &self.settings.data_folder] {
-                    field.update(cx, |state, cx| state.set_value("", window, cx));
-                }
-            }
-            Err(error) => {
-                self.settings.refusal = Some((Group::Browsers, browser_refusal(&error)));
-            }
-        }
-        cx.notify();
-    }
-
-    pub fn remove_browser(&mut self, browser: BrowserId, cx: &mut Context<Self>) {
-        if self.edit_settings(&SettingsEdit::RemoveBrowser(browser), Group::Browsers, cx) {
-            self.images.clear();
-        }
-    }
-
-    pub fn choose_path(field: PathField, window: &Window, cx: &Context<Self>) {
-        let answer = cx.prompt_for_paths(PathPromptOptions {
-            files: field == PathField::Program,
-            directories: field == PathField::DataFolder,
-            multiple: false,
-            prompt: None,
-        });
-        cx.spawn_in(window, async move |picker, cx| {
-            let answer = answer.await;
-            picker
-                .update_in(cx, |picker, window, cx| {
-                    picker.take_path(field, answer, window, cx);
-                })
-                .ok();
-        })
-        .detach();
-    }
-
-    fn take_path<E: Error + 'static>(
-        &mut self,
-        field: PathField,
-        answer: Answer<E>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match answer {
-            Ok(Ok(chosen)) => {
-                if let Some(path) = chosen.into_iter().flatten().next() {
-                    self.settings.field(field).update(cx, |state, cx| {
-                        state.set_value(path.to_string_lossy().into_owned(), window, cx);
-                    });
-                }
-            }
-            Ok(Err(error)) => {
-                self.settings.refusal = Some((Group::Browsers, chooser_line(error.as_ref())));
-            }
-            Err(error) => self.settings.refusal = Some((Group::Browsers, chooser_line(&error))),
-        }
-        cx.notify();
-    }
-
-    fn edit_settings(&mut self, edit: &SettingsEdit, group: Group, cx: &mut Context<Self>) -> bool {
-        let refused = self.session.edit_settings(edit).err();
-        self.settings.refusal = refused.as_ref().map(|error| (group, edit_line(error)));
-        cx.notify();
-        refused.is_none()
     }
 }
 
@@ -584,19 +337,99 @@ impl From<&Profile> for Chosen {
     }
 }
 
+struct Placed<'a> {
+    profile: &'a Profile,
+    digit: Option<usize>,
+    emphasis: &'a [Range<usize>],
+}
+
+enum Block<'a> {
+    Label(String),
+    Row(Vec<Placed<'a>>),
+    Separator,
+}
+
+fn blocks<'a>(shown: &'a View<'a>, columns: usize) -> Vec<Block<'a>> {
+    let placed = |profile, digit| Placed {
+        profile,
+        digit,
+        emphasis: &[],
+    };
+    match shown {
+        View::Zones { quick, rest } => {
+            let mut blocks = Vec::new();
+            if !quick.is_empty() {
+                blocks.push(Block::Label(QUICK_ROW_TITLE.to_owned()));
+                blocks.push(Block::Row(
+                    quick
+                        .iter()
+                        .enumerate()
+                        .map(|(index, profile)| placed(*profile, Some(index + 1)))
+                        .collect(),
+                ));
+                if !rest.is_empty() {
+                    blocks.push(Block::Separator);
+                }
+            }
+            blocks.extend(
+                rest.chunks(columns).map(|row| {
+                    Block::Row(row.iter().map(|profile| placed(*profile, None)).collect())
+                }),
+            );
+            blocks
+        }
+        View::Matches(found) => {
+            let mut blocks: Vec<Block> = (!found.is_empty())
+                .then(|| Block::Label(matches_label(found.len())))
+                .into_iter()
+                .collect();
+            blocks.extend(found.chunks(columns).map(|row| {
+                Block::Row(
+                    row.iter()
+                        .map(|found| Placed {
+                            profile: found.profile,
+                            digit: None,
+                            emphasis: &found.emphasis,
+                        })
+                        .collect(),
+                )
+            }));
+            blocks
+        }
+    }
+}
+
+fn matches_label(count: usize) -> String {
+    if count == 1 {
+        "1 profile matches".to_owned()
+    } else {
+        format!("{count} profiles match")
+    }
+}
+
+struct Drawing<'a> {
+    images: &'a mut Images,
+    selected: Option<&'a ProfileId>,
+    shared: &'a Rc<Cell<Option<Bounds<Pixels>>>>,
+    family: &'a SharedString,
+    palette: &'a Palette,
+    matching: bool,
+}
+
 impl Render for Picker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let actions = Actions {
-            refresh: cx.listener(|picker, _: &ClickEvent, _, cx| picker.refresh(cx)),
-            folders: cx.listener(|picker, _: &ClickEvent, window, cx| {
-                picker.open_folders(window, cx);
-            }),
-            settings: cx.listener(|picker, _: &ClickEvent, window, cx| {
-                picker.open_settings(window, cx);
-            }),
-        };
-        let select = cx.listener(|picker, filter: &Filter, _, cx| picker.select(*filter, cx));
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = palette::current(cx);
+        let columns = columns_for(window.viewport_size().width);
+        self.columns = columns;
+        let select: Select = Rc::new(cx.listener(|picker, filter: &Filter, _, cx| {
+            picker.select_filter(*filter, cx);
+        }));
         let dismiss = cx.listener(|picker, _: &ClickEvent, _, cx| picker.dismiss_link(cx));
+        let on_menu: OnMenu = Rc::new(cx.listener(|picker, event: &MenuEvent, window, cx| {
+            picker.menu_event(event, window, cx);
+        }));
+        let family = cx.theme().font_family.clone();
+        let mut children: Vec<AnyElement> = self.failure_lines(&palette);
         let Self {
             session,
             images,
@@ -607,7 +440,11 @@ impl Render for Picker {
             filter,
             scroll,
             drawn,
-            unclaimed,
+            selected,
+            reveal,
+            menu,
+            tip,
+            selected_bounds,
             ..
         } = self;
         let layout = session.layout();
@@ -620,12 +457,20 @@ impl Render for Picker {
                 filter: *filter,
             },
         );
-        let (quick, rest) = match &shown {
-            View::Zones { quick, rest } => (quick.clone(), rest.clone()),
-            View::Matches(_) => (Vec::new(), shown.profiles()),
-        };
-        let pinned = cards("pinned", &quick, layout, images, cx);
-        let grid = cards("grid", &rest, layout, images, cx);
+        *selected = kept(selected.as_ref(), &shown, layout, link.as_ref())
+            .map(|profile| profile.id.clone());
+        let current = selected.as_ref().and_then(|id| {
+            shown
+                .profiles()
+                .into_iter()
+                .find(|profile| profile.id == *id)
+        });
+        if menu
+            .as_ref()
+            .is_some_and(|menu| current.is_none_or(|profile| profile.id != menu.profile))
+        {
+            *menu = None;
+        }
         let empty = empty_state(
             session.browsers(),
             session.profiles(),
@@ -634,6 +479,49 @@ impl Render for Picker {
             *filter,
             layout,
         );
+        let mut drawing = Drawing {
+            images,
+            selected: selected.as_ref(),
+            shared: selected_bounds,
+            family: &family,
+            palette: &palette,
+            matching: matches!(shown, View::Matches(_)),
+        };
+        let (mut first_row, mut revealed) = (None, None);
+        for block in blocks(&shown, columns) {
+            let element = match block {
+                Block::Label(text) => zone_label(text, &palette).into_any_element(),
+                Block::Separator => div()
+                    .mt(SPACE_2XL)
+                    .mb(SPACE_2XL - HAIRLINE)
+                    .mx(SPACE_M)
+                    .h(HAIRLINE)
+                    .bg(palette.line)
+                    .into_any_element(),
+                Block::Row(placed) => {
+                    first_row.get_or_insert(children.len());
+                    if placed
+                        .iter()
+                        .any(|placed| Some(&placed.profile.id) == drawing.selected)
+                    {
+                        revealed = Some(children.len());
+                    }
+                    let tiles: Vec<AnyElement> = placed
+                        .iter()
+                        .map(|placed| tile_element(placed, &mut drawing, window, cx))
+                        .collect();
+                    h_flex().items_start().children(tiles).into_any_element()
+                }
+            };
+            children.push(element);
+        }
+        if let Some(index) = revealed.filter(|_| mem::take(reveal)) {
+            if Some(index) == first_row {
+                scroll.set_offset(Point::default());
+            } else {
+                scroll.scroll_to_item(index);
+            }
+        }
         let remedy = empty.as_ref().and_then(|empty| empty.remedy).map(|remedy| {
             Button::new("remedy")
                 .outline()
@@ -642,37 +530,49 @@ impl Render for Picker {
                     picker.remedy(remedy, window, cx);
                 }))
         });
-        let folders = entries(layout);
-        let theme = cx.theme();
-        let danger = theme.danger;
-        let muted = theme.muted_foreground;
-        let failures = session
-            .store_failure()
-            .map(|failure| store_line(failure))
-            .into_iter()
-            .chain(session.failures().iter().map(|failure| explained(failure)))
-            .chain(unclaimed.as_ref().map(unclaimed_line))
-            .map(|line| text_line(line, danger));
-
+        let detail = current.map(|profile| Detail {
+            icon: drawing.images.icon(profile),
+            browser: profile.browser.clone(),
+            account: profile.account.clone(),
+        });
+        let buttons = vec![
+            Self::footer_button(FOLDERS_BUTTON, cap(FOLDERS, cx), &palette, cx),
+            Self::footer_button(SETTINGS_BUTTON, cap(SETTINGS, cx), &palette, cx),
+        ];
+        let hints = vec![
+            (Hint::Enter, OPEN),
+            (Hint::ShiftEnter, PRIVATE),
+            (Hint::Shortcut(MENU), MORE),
+        ];
+        let menu = menu
+            .as_ref()
+            .map(|menu| menu_layer(menu, window.viewport_size(), &palette, &on_menu, cx));
+        let tip = tip.as_ref().map(|tip| tip_layer(tip, &palette));
+        let muted = palette.secondary;
+        let top = top_row(
+            search,
+            search.read(cx).value().is_empty(),
+            &entries(layout),
+            *filter,
+            &select,
+            &palette,
+        );
         v_flex()
+            .key_context(KEY_CONTEXT)
             .size_full()
-            .bg(theme.background)
-            .text_color(theme.foreground)
+            .bg(palette.window)
+            .text_color(palette.text)
+            .child(top)
             .child(
                 v_flex()
-                    .px_4()
-                    .pt_4()
-                    .pb_2()
+                    .flex_shrink_0()
+                    .px(GUTTER)
                     .gap_3()
-                    .child(top_row(search, actions))
-                    .when(!folders.is_empty(), |this| {
-                        this.child(filter_row(&folders, *filter, select))
-                    })
                     .when_some(link.as_ref().map(banner_line), |this, line| {
-                        this.child(link_banner(line, dismiss, cx))
+                        this.pt_3().child(link_banner(line, dismiss, cx))
                     })
                     .when_some(message.clone(), |this, line| {
-                        this.child(text_line(line, danger))
+                        this.pt_3().child(text_line(line, palette.error))
                     }),
             )
             .child(
@@ -686,96 +586,200 @@ impl Render for Picker {
                             .size_full()
                             .track_scroll(scroll)
                             .overflow_y_scroll()
-                            .child(
-                                v_flex()
-                                    .px_4()
-                                    .pt_2()
-                                    .pb_4()
-                                    .gap_4()
-                                    .children(failures)
-                                    .when(!pinned.is_empty(), |this| {
-                                        this.child(
-                                            v_flex()
-                                                .gap_2()
-                                                .child(
-                                                    div()
-                                                        .text_sm()
-                                                        .text_color(muted)
-                                                        .child(QUICK_ROW_TITLE),
-                                                )
-                                                .child(row(pinned)),
-                                        )
-                                    })
-                                    .when(!grid.is_empty(), |this| this.child(row(grid)))
-                                    .when_some(empty, |this, empty| {
-                                        this.child(
-                                            v_flex()
-                                                .pt_16()
-                                                .items_center()
-                                                .gap_3()
-                                                .child(
-                                                    div().text_color(muted).child(empty.sentence),
-                                                )
-                                                .children(remedy),
-                                        )
-                                    }),
-                            ),
+                            .px(GUTTER)
+                            .pt(SPACE_3XL)
+                            .pb(SPACE_2XL)
+                            .children(children)
+                            .when_some(empty, |this, empty| {
+                                this.child(
+                                    v_flex()
+                                        .pt_16()
+                                        .items_center()
+                                        .gap_3()
+                                        .child(div().text_color(muted).child(empty.sentence))
+                                        .children(remedy),
+                                )
+                            }),
                     )
                     .vertical_scrollbar(scroll),
             )
+            .child(footer(detail, hints, buttons, &palette, cx))
+            .children(menu)
+            .children(tip)
     }
 }
 
-fn cards(
-    section: &'static str,
-    profiles: &[&Profile],
-    layout: &Layout,
-    images: &mut HashMap<ProfileId, Arc<Image>>,
+fn tile_element(
+    placed: &Placed<'_>,
+    drawing: &mut Drawing<'_>,
+    window: &Window,
     cx: &Context<Picker>,
-) -> Vec<AnyElement> {
-    profiles
+) -> AnyElement {
+    let Placed {
+        profile,
+        digit,
+        emphasis,
+    } = *placed;
+    let palette = drawing.palette;
+    let selected = drawing.selected == Some(&profile.id);
+    let face = match avatar(profile) {
+        Avatar::Picture(bytes) => Face::Picture(drawing.images.picture(profile, bytes)),
+        Avatar::Initials { letters, swatch } => Face::Initials {
+            letters,
+            colours: palette.swatches[swatch],
+        },
+    };
+    let NameLines { text, kept, cut } = name_lines(&profile.name, window, drawing.family);
+    let emphasis = emphasis
         .iter()
-        .enumerate()
-        .map(|(index, profile)| {
-            let chosen = Chosen::from(*profile);
-            let choose: Choose =
-                Rc::new(cx.listener(move |picker, action: &CardAction, window, cx| {
-                    picker.choose(&chosen, *action, window, cx);
-                }));
-            let folder = layout.folder_of(&profile.id);
-            let pinned = layout.is_pinned(&profile.id);
-            let standing = Standing {
-                pinned,
-                folder: folder.map(|folder| folder.name.clone()),
-                menu: menu(pinned, folder.map(|folder| folder.id), &layout.folders),
-            };
-            card(
-                (section, index).into(),
-                profile,
-                portrait(profile, images),
-                standing,
-                &choose,
-                cx,
-            )
-            .into_any_element()
-        })
-        .collect()
+        .filter(|range| range.start < kept)
+        .map(|range| range.start..range.end.min(kept))
+        .collect();
+    let bounds = Rc::new(Cell::new(Bounds::default()));
+    let owner = TipOwner::Tile(profile.id.clone());
+    let (id, menu_id) = (profile.id.clone(), profile.id.clone());
+    let full_name = SharedString::from(profile.name.clone());
+    let hovered_bounds = Rc::clone(&bounds);
+    let shared = Rc::clone(drawing.shared);
+    let look = Look {
+        label: format!("{} in {}", profile.name, profile.browser),
+        face,
+        badge: drawing.images.icon(profile),
+        digit,
+        selected,
+        name: Name {
+            text,
+            emphasis,
+            matching: drawing.matching,
+        },
+    };
+    let handlers = Handlers {
+        open: cx.listener(move |picker, _: &ClickEvent, window, cx| {
+            picker.open_profile(&id, false, window, cx);
+        }),
+        menu: cx.listener(move |picker, event: &MouseDownEvent, _, cx| {
+            picker.open_menu(menu_id.clone(), event.position, cx);
+        }),
+        hover: cx.listener(move |picker, hovered: &bool, _, cx| {
+            if cut {
+                let mut tip = Tip::above(owner.clone(), full_name.clone(), hovered_bounds.get());
+                tip.lift = NAME_TILE_LIFT;
+                picker.hover_tip(*hovered, tip, cx);
+            }
+        }),
+        bounds: move |tile: Bounds<Pixels>, _: &mut Window, _: &mut App| {
+            bounds.set(tile);
+            if selected {
+                shared.set(Some(tile));
+            }
+        },
+    };
+    tile(
+        SharedString::from(format!(
+            "tile-{}-{}",
+            profile.id.data_dir.display(),
+            profile.id.selector.display()
+        )),
+        look,
+        palette,
+        handlers,
+    )
+    .into_any_element()
 }
 
-fn portrait(profile: &Profile, images: &mut HashMap<ProfileId, Arc<Image>>) -> Portrait {
-    match face(profile) {
-        Face::Picture(bytes) => {
-            Portrait::Image(Arc::clone(images.entry(profile.id.clone()).or_insert_with(
-                || Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec())),
-            )))
-        }
-        Face::Mark(mark) => Portrait::Mark(mark),
+impl Picker {
+    fn failure_lines(&self, palette: &Palette) -> Vec<AnyElement> {
+        self.session
+            .store_failure()
+            .map(|failure| store_line(failure))
+            .into_iter()
+            .chain(
+                self.session
+                    .failures()
+                    .iter()
+                    .map(|failure| explained(failure)),
+            )
+            .chain(self.setbacks.unclaimed.as_ref().map(unclaimed_line))
+            .chain(
+                self.setbacks
+                    .font
+                    .as_ref()
+                    .map(|font| font_line(font).to_owned()),
+            )
+            .map(|line| text_line(line, palette.error).pb_2().into_any_element())
+            .collect()
+    }
+
+    fn footer_button(
+        place: FooterPlace,
+        key: String,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let FooterPlace {
+            id,
+            icon,
+            label,
+            open,
+        } = place;
+        let bounds = Rc::new(Cell::new(Bounds::default()));
+        let hovered_bounds = Rc::clone(&bounds);
+        icon_button(
+            IconButton {
+                id,
+                icon,
+                label,
+                click: cx.listener(move |picker, _: &ClickEvent, window, cx| {
+                    picker.hide_tip(cx);
+                    open(picker, window, cx);
+                }),
+                hover: cx.listener(move |picker, hovered: &bool, _, cx| {
+                    let mut tip = Tip::above(TipOwner::Button(id), label, hovered_bounds.get());
+                    tip.key = Some(key.clone());
+                    picker.hide_tip(cx);
+                    picker.hover_tip(*hovered, tip, cx);
+                }),
+                bounds: move |button: Bounds<Pixels>, _: &mut Window, _: &mut App| {
+                    bounds.set(button);
+                },
+            },
+            palette,
+        )
     }
 }
 
-// NOTE: Enter in a single-line field also confirms the dialog around it, which would close it.
-fn staying_open(dialog: Dialog) -> Dialog {
-    dialog.on_ok(|_, _, _| false)
+#[derive(Clone, Copy)]
+struct FooterPlace {
+    id: &'static str,
+    icon: IconName,
+    label: &'static str,
+    open: fn(&mut Picker, &mut Window, &mut Context<Picker>),
+}
+
+const FOLDERS_BUTTON: FooterPlace = FooterPlace {
+    id: "folders",
+    icon: IconName::Folder,
+    label: folders_view::TITLE,
+    open: Picker::open_folders,
+};
+
+const SETTINGS_BUTTON: FooterPlace = FooterPlace {
+    id: "settings",
+    icon: IconName::Settings,
+    label: settings_view::TITLE,
+    open: Picker::open_settings,
+};
+
+fn zone_label(text: String, palette: &Palette) -> Div {
+    div()
+        .flex_shrink_0()
+        .pl(SPACE_M)
+        .mb(SPACE_M)
+        .text_size(SMALL)
+        .line_height(LINE)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette.secondary)
+        .child(text)
 }
 
 pub fn release(holder: Option<&Holder>) {
@@ -802,19 +806,15 @@ fn link_banner(
         .border_1()
         .border_color(theme.border)
         .bg(theme.secondary)
-        .child(Icon::new(IconName::Globe))
+        .child(Icon::new(gpui_kit::component::IconName::Globe))
         .child(div().flex_1().min_w_0().truncate().text_sm().child(line))
         .child(
             Button::new("dismiss-link")
                 .ghost()
                 .xsmall()
-                .icon(IconName::Close)
+                .icon(gpui_kit::component::IconName::Close)
                 .tooltip(DISMISS_LINK)
                 .accessibility_label(DISMISS_LINK)
                 .on_click(dismiss),
         )
-}
-
-fn row(cards: Vec<AnyElement>) -> Div {
-    h_flex().flex_wrap().items_start().gap_3().children(cards)
 }

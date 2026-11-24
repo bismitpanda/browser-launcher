@@ -1,0 +1,77 @@
+#[cfg(test)]
+mod tests;
+
+use browser_launcher_core::session::QUICK_ROW;
+use gpui_kit::{Pixels, px};
+
+pub const SPACE_2XS: Pixels = px(2.);
+pub const SPACE_XS: Pixels = px(4.);
+pub const SPACE_S: Pixels = px(6.);
+pub const SPACE_M: Pixels = px(8.);
+pub const SPACE_L: Pixels = px(10.);
+pub const SPACE_XL: Pixels = px(12.);
+pub const SPACE_2XL: Pixels = px(16.);
+pub const SPACE_3XL: Pixels = px(20.);
+pub const HAIRLINE: Pixels = px(1.);
+
+pub const RADIUS_XS: Pixels = px(4.);
+pub const RADIUS_S: Pixels = px(5.);
+pub const RADIUS_M: Pixels = px(6.);
+pub const RADIUS: Pixels = px(8.);
+pub const TILE_RADIUS: Pixels = px(10.);
+pub const POPOVER_RADIUS: Pixels = px(12.);
+
+pub const OPENING_HEIGHT: Pixels = px(580.);
+pub const LOWEST_HEIGHT: Pixels = px(400.);
+pub const GUTTER: Pixels = SPACE_3XL;
+
+pub const TILE_WIDTH: Pixels = px(108.);
+pub const TILE_HEIGHT: Pixels = px(96.);
+pub const RING: Pixels = SPACE_2XS;
+pub const AVATAR: Pixels = px(48.);
+pub const AVATAR_LEFT: Pixels = px(30.);
+pub const BADGE: Pixels = px(18.);
+pub const BADGE_OFFSET: Pixels = px(34.);
+pub const NAME_TOP: Pixels = px(64.);
+pub const NAME_LINE: Pixels = px(15.);
+pub const DIGIT: Pixels = px(16.);
+
+pub const TEXT: Pixels = px(13.);
+pub const SMALL: Pixels = px(12.);
+pub const SEARCH_TEXT: Pixels = px(14.);
+pub const INITIALS: Pixels = px(16.);
+pub const LINE: Pixels = px(16.);
+pub const INITIALS_LINE: Pixels = px(20.);
+
+pub const CONTROL: Pixels = px(36.);
+pub const SEGMENT: Pixels = px(28.);
+pub const ICON: Pixels = px(16.);
+pub const ICON_BUTTON: Pixels = px(28.);
+pub const CAP: Pixels = px(20.);
+pub const CAP_ICON: Pixels = px(12.);
+pub const FOOTER: Pixels = px(44.);
+
+pub const MENU_WIDTH: Pixels = px(280.);
+pub const SUBMENU_WIDTH: Pixels = px(200.);
+pub const MENU_ROW: Pixels = px(32.);
+pub const TIP_GAP: Pixels = SPACE_S;
+pub const TIP_MARGIN: Pixels = SPACE_XL;
+pub const NAME_TILE_LIFT: Pixels = px(-4.);
+pub const SHADOW_FAR: (Pixels, Pixels) = (px(8.), px(24.));
+pub const SHADOW_NEAR: (Pixels, Pixels) = (px(1.), px(3.));
+
+#[must_use]
+pub fn width_for(columns: usize) -> Pixels {
+    (0..columns).fold(GUTTER * 2., |width, _| width + TILE_WIDTH)
+}
+
+#[must_use]
+pub fn columns(width: Pixels) -> usize {
+    let mut columns = QUICK_ROW;
+    let mut used = width_for(columns);
+    while used + TILE_WIDTH <= width {
+        columns += 1;
+        used += TILE_WIDTH;
+    }
+    columns
+}

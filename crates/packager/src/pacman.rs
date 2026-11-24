@@ -3,7 +3,7 @@ use std::process::Command;
 
 use browser_launcher_core::identity::PROGRAM;
 
-use crate::app::{AppFiles, LICENSE, SUMMARY, VERSION};
+use crate::app::{AppFiles, FONT_LICENSE, LICENSE, SUMMARY, VERSION};
 use crate::layout::stage_linux;
 use crate::linux_deps::{glibc_needed, pacman_depends};
 use crate::target::Target;
@@ -29,7 +29,11 @@ pub fn pkgbuild(depends: &[String], arch: &str, root: &Path) -> String {
         format!("pkgrel={RELEASE}"),
         format!("pkgdesc={}", shell_quoted(SUMMARY)),
         format!("arch=({})", shell_quoted(arch)),
-        format!("license=({})", shell_quoted(LICENSE)),
+        format!(
+            "license=({} {})",
+            shell_quoted(LICENSE),
+            shell_quoted(FONT_LICENSE)
+        ),
         format!("depends=({depends})"),
         "options=('!strip' '!debug' '!lto' '!emptydirs')".to_owned(),
         "package() {".to_owned(),
@@ -103,7 +107,7 @@ mod tests {
                  pkgrel=1\n\
                  pkgdesc='Choose the browser profile a link opens in'\n\
                  arch=('x86_64')\n\
-                 license=('GPL-3.0-or-later')\n\
+                 license=('GPL-3.0-or-later' 'OFL-1.1')\n\
                  depends=('glibc' 'wayland')\n\
                  options=('!strip' '!debug' '!lto' '!emptydirs')\n\
                  package() {{\n  \

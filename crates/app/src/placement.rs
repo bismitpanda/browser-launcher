@@ -1,20 +1,23 @@
+use browser_launcher_core::session::QUICK_ROW;
 use browser_launcher_core::settings::{Geometry, Position, Size};
 use browser_launcher_core::window::{Frame, Framing, fit};
-use gpui_kit::{App, Bounds, DisplayId, Pixels, Window, WindowBounds, point, px, size};
+use gpui_kit::{App, Bounds, DisplayId, Pixels, Window, WindowBounds, point, size};
 
-pub const DEFAULT_SIZE: gpui_kit::Size<Pixels> = gpui_kit::Size {
-    width: px(960.),
-    height: px(640.),
-};
+use crate::metrics::{LOWEST_HEIGHT, OPENING_HEIGHT, width_for};
 
-pub const MIN_SIZE: gpui_kit::Size<Pixels> = gpui_kit::Size {
-    width: px(420.),
-    height: px(320.),
-};
+#[must_use]
+pub fn default_size() -> gpui_kit::Size<Pixels> {
+    size(width_for(QUICK_ROW), OPENING_HEIGHT)
+}
+
+#[must_use]
+pub fn min_size() -> gpui_kit::Size<Pixels> {
+    size(width_for(QUICK_ROW), LOWEST_HEIGHT)
+}
 
 pub fn opening(recorded: Option<Geometry>, cx: &App) -> (WindowBounds, Option<DisplayId>) {
     recorded.map_or_else(
-        || (WindowBounds::centered(DEFAULT_SIZE, cx), None),
+        || (WindowBounds::centered(default_size(), cx), None),
         |recorded| {
             let (ids, displays): (Vec<DisplayId>, Vec<Geometry>) = cx
                 .displays()

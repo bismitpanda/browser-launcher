@@ -2,7 +2,7 @@
 
 A picker for browser profiles, for Linux, macOS and Windows.
 
-> **Status: early.** What it is built to do is written, except that a Firefox-family profile shows its initial instead of its avatar, and Zen, LibreWolf and Floorp profiles are not read on Windows. On Linux it is built and tested, and the deb, the rpm and the pacman package are built and read back.
+> **Status: early.** What it is built to do is written, except that a Firefox-family profile shows its initials instead of its avatar, and Zen, LibreWolf and Floorp profiles are not read on Windows. On Linux it is built and tested, and the deb, the rpm and the pacman package are built and read back.
 > The macOS and Windows code is checked only by CI, and the AppImage, the macOS app and disk image and the Windows installer are built only by the release workflow; neither workflow has run, and no package has been installed on a machine.
 
 Each browser shows its own profiles in its own picker, in a fixed order, with no search and no grouping, and no picker knows about another browser's profiles. browser-launcher reads the profiles of every browser on the machine and shows them as one grid.
@@ -93,6 +93,8 @@ done
 
 The Windows icon file is put together from those images by `crates/packager/src/ico.rs`, never rendered by hand: a Windows build embeds it in the program, which shows it on the window and the taskbar, and the installer places it beside the program for the shortcut and the uninstall entry.
 
+The window's font, Noto Sans, is two TrueType files in `brand/fonts/noto-sans/` that the program embeds; `scripts/fetch-fonts.sh` fetches them again, each pinned to a commit of its source and checked against its SHA-256.
+
 ## Layout
 
 | Path              | Holds                                                         |
@@ -107,3 +109,5 @@ The Windows icon file is put together from those images by `crates/packager/src/
 ## License
 
 GPL-3.0-or-later, in `LICENSE`.
+
+The Noto Sans font built into the program is under the SIL Open Font License 1.1, in `brand/fonts/noto-sans/OFL.txt`.

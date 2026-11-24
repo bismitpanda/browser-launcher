@@ -12,7 +12,7 @@ use gpui_kit::{
 use crate::folders::delete_label;
 use crate::picker::{Picker, text_line};
 
-const TITLE: &str = "Folders";
+pub const TITLE: &str = "Folders";
 const NEW_FOLDER: &str = "New folder";
 const NO_FOLDER: &str = "There is no folder yet.";
 

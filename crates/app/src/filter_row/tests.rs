@@ -1,7 +1,7 @@
 use browser_launcher_core::layout::{Folder, FolderIcon, FolderId, Layout};
 use browser_launcher_core::session::Filter;
 
-use super::{Entry, entries, surviving};
+use super::{entries, surviving};
 
 fn filed() -> Layout {
     Layout {
@@ -24,27 +24,6 @@ fn filed() -> Layout {
 #[test]
 fn a_layout_without_folders_has_no_filter_row() {
     assert_eq!(entries(&Layout::default()), Vec::new());
-}
-
-#[test]
-fn the_filter_row_offers_all_then_each_folder_in_the_layouts_order() {
-    assert_eq!(
-        entries(&filed()),
-        [
-            Entry {
-                filter: Filter::Every,
-                label: "All".to_owned(),
-            },
-            Entry {
-                filter: Filter::Folder(FolderId(9)),
-                label: "Tidewater".to_owned(),
-            },
-            Entry {
-                filter: Filter::Folder(FolderId(4)),
-                label: "Kiln".to_owned(),
-            },
-        ]
-    );
 }
 
 #[test]

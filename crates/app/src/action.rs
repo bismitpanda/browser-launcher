@@ -4,55 +4,78 @@ mod tests;
 use browser_launcher_core::catalog::ProfileId;
 use browser_launcher_core::launch::{LaunchRequest, Link};
 use browser_launcher_core::layout::{Edit, Folder, FolderId};
+use browser_launcher_core::session::Step;
+use gpui_kit::assets::IconName;
 
-const OPEN: &str = "Open";
+use crate::assets::folder_icon;
+use crate::keys::{MOVE, PIN, Shortcut};
+
+pub const OPEN: &str = "Open";
 const OPEN_PRIVATE: &str = "Open in a private window";
-const PIN: &str = "Pin";
-const UNPIN: &str = "Unpin";
+const PIN_LABEL: &str = "Pin";
+const UNPIN_LABEL: &str = "Unpin";
 const MOVE_TO_FOLDER: &str = "Move to folder";
+const NEW_FOLDER: &str = "New folder…";
 const REMOVE_FROM_FOLDER: &str = "Remove from folder";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CardAction {
+pub enum TileAction {
     Open,
     OpenPrivate,
     Pin,
     Unpin,
     File(FolderId),
     Unfile,
+    NewFolder,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
     Launch(LaunchRequest),
     Edit(Edit),
+    Folders,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hint {
+    Enter,
+    ShiftEnter,
+    Shortcut(Shortcut),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     pub label: String,
-    pub action: CardAction,
+    pub icon: IconName,
+    pub hint: Option<Hint>,
+    pub action: TileAction,
     pub checked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MenuEntry {
+pub enum Line {
     Item(Item),
-    Submenu { label: String, items: Vec<Item> },
+    Submenu {
+        label: String,
+        icon: IconName,
+        hint: Option<Hint>,
+        lines: Vec<Self>,
+    },
+    Separator,
 }
 
-impl CardAction {
+impl TileAction {
     #[must_use]
     pub fn choice(self, profile: &ProfileId, pending: Option<&Link>) -> Choice {
+        let launch = |private_window| {
+            Choice::Launch(LaunchRequest {
+                private_window,
+                link: pending.cloned(),
+            })
+        };
         match self {
-            Self::Open => Choice::Launch(LaunchRequest {
-                private_window: false,
-                link: pending.cloned(),
-            }),
-            Self::OpenPrivate => Choice::Launch(LaunchRequest {
-                private_window: true,
-                link: pending.cloned(),
-            }),
+            Self::Open => launch(false),
+            Self::OpenPrivate => launch(true),
             Self::Pin => Choice::Edit(Edit::Pin(profile.clone())),
             Self::Unpin => Choice::Edit(Edit::Unpin(profile.clone())),
             Self::File(folder) => Choice::Edit(Edit::File {
@@ -60,54 +83,212 @@ impl CardAction {
                 folder,
             }),
             Self::Unfile => Choice::Edit(Edit::Unfile(profile.clone())),
+            Self::NewFolder => Choice::Folders,
         }
     }
 }
 
-impl Item {
-    fn new(label: &str, action: CardAction) -> Self {
-        Self {
+impl Line {
+    fn item(label: &str, icon: IconName, hint: Option<Hint>, action: TileAction) -> Self {
+        Self::Item(Item {
             label: label.to_owned(),
+            icon,
+            hint,
             action,
             checked: false,
+        })
+    }
+
+    #[must_use]
+    pub const fn is_separator(&self) -> bool {
+        matches!(self, Self::Separator)
+    }
+}
+
+#[must_use]
+pub const fn pin_toggle(pinned: bool) -> TileAction {
+    if pinned {
+        TileAction::Unpin
+    } else {
+        TileAction::Pin
+    }
+}
+
+#[must_use]
+pub fn menu(pinned: bool, filed: Option<FolderId>, folders: &[Folder]) -> Vec<Line> {
+    let (pin_label, pin_icon) = if pinned {
+        (UNPIN_LABEL, IconName::PinOff)
+    } else {
+        (PIN_LABEL, IconName::Pin)
+    };
+    let mut moves: Vec<Line> = folders
+        .iter()
+        .map(|folder| {
+            Line::Item(Item {
+                label: folder.name.clone(),
+                icon: folder_icon(folder.icon),
+                hint: None,
+                action: TileAction::File(folder.id),
+                checked: filed == Some(folder.id),
+            })
+        })
+        .collect();
+    if !moves.is_empty() {
+        moves.push(Line::Separator);
+    }
+    moves.push(Line::item(
+        NEW_FOLDER,
+        IconName::Plus,
+        None,
+        TileAction::NewFolder,
+    ));
+    let mut lines = vec![
+        Line::item(
+            OPEN,
+            IconName::ExternalLink,
+            Some(Hint::Enter),
+            TileAction::Open,
+        ),
+        Line::item(
+            OPEN_PRIVATE,
+            IconName::HatGlasses,
+            Some(Hint::ShiftEnter),
+            TileAction::OpenPrivate,
+        ),
+        Line::Separator,
+        Line::item(
+            pin_label,
+            pin_icon,
+            Some(Hint::Shortcut(PIN)),
+            pin_toggle(pinned),
+        ),
+        Line::Submenu {
+            label: MOVE_TO_FOLDER.to_owned(),
+            icon: IconName::FolderInput,
+            hint: Some(Hint::Shortcut(MOVE)),
+            lines: moves,
+        },
+    ];
+    if filed.is_some() {
+        lines.push(Line::item(
+            REMOVE_FROM_FOLDER,
+            IconName::FolderMinus,
+            None,
+            TileAction::Unfile,
+        ));
+    }
+    lines
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spot {
+    Main(usize),
+    Sub(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Cursor {
+    pub row: usize,
+    pub sub: Option<usize>,
+}
+
+impl Cursor {
+    #[must_use]
+    pub const fn spot(self) -> Spot {
+        match self.sub {
+            Some(sub) => Spot::Sub(sub),
+            None => Spot::Main(self.row),
         }
     }
 }
 
 #[must_use]
-pub fn pin_toggle(pinned: bool) -> Item {
-    if pinned {
-        Item::new(UNPIN, CardAction::Unpin)
-    } else {
-        Item::new(PIN, CardAction::Pin)
+pub fn sublines(lines: &[Line], row: usize) -> &[Line] {
+    match lines.get(row) {
+        Some(Line::Submenu { lines, .. }) => lines,
+        _ => &[],
     }
 }
 
 #[must_use]
-pub fn menu(pinned: bool, filed: Option<FolderId>, folders: &[Folder]) -> Vec<MenuEntry> {
-    let mut entries = vec![
-        MenuEntry::Item(Item::new(OPEN, CardAction::Open)),
-        MenuEntry::Item(Item::new(OPEN_PRIVATE, CardAction::OpenPrivate)),
-        MenuEntry::Item(pin_toggle(pinned)),
-    ];
-    if !folders.is_empty() {
-        entries.push(MenuEntry::Submenu {
-            label: MOVE_TO_FOLDER.to_owned(),
-            items: folders
-                .iter()
-                .map(|folder| Item {
-                    label: folder.name.clone(),
-                    action: CardAction::File(folder.id),
-                    checked: filed == Some(folder.id),
-                })
-                .collect(),
-        });
+pub fn opened(lines: &[Line], cursor: Cursor) -> Cursor {
+    let Some(row) = lines
+        .iter()
+        .position(|line| matches!(line, Line::Submenu { .. }))
+    else {
+        return cursor;
+    };
+    let entries = sublines(lines, row);
+    let current = entries
+        .iter()
+        .position(|line| matches!(line, Line::Item(item) if item.checked));
+    let first = entries.iter().position(|line| !line.is_separator());
+    Cursor {
+        row,
+        sub: current.or(first),
     }
-    if filed.is_some() {
-        entries.push(MenuEntry::Item(Item::new(
-            REMOVE_FROM_FOLDER,
-            CardAction::Unfile,
-        )));
+}
+
+#[must_use]
+pub fn stepped(lines: &[Line], cursor: Cursor, step: Step) -> Cursor {
+    match (cursor.sub, step) {
+        (Some(_), Step::Left) => Cursor {
+            sub: None,
+            ..cursor
+        },
+        (Some(sub), Step::Up | Step::Down) => Cursor {
+            sub: Some(next(sublines(lines, cursor.row), sub, step)),
+            ..cursor
+        },
+        (None, Step::Right) if matches!(lines.get(cursor.row), Some(Line::Submenu { .. })) => {
+            opened(lines, cursor)
+        }
+        (None, Step::Up | Step::Down) => Cursor {
+            row: next(lines, cursor.row, step),
+            sub: None,
+        },
+        (Some(_), Step::Right) | (None, Step::Left | Step::Right) => cursor,
     }
-    entries
+}
+
+#[must_use]
+pub fn hovered(lines: &[Line], cursor: Cursor, spot: Spot) -> Cursor {
+    match spot {
+        Spot::Sub(sub) => Cursor {
+            sub: Some(sub),
+            ..cursor
+        },
+        Spot::Main(row) if row == cursor.row && cursor.sub.is_some() => cursor,
+        Spot::Main(row) if matches!(lines.get(row), Some(Line::Submenu { .. })) => {
+            opened(lines, cursor)
+        }
+        Spot::Main(row) => Cursor { row, sub: None },
+    }
+}
+
+#[must_use]
+pub fn action_at(lines: &[Line], cursor: Cursor, spot: Spot) -> Option<TileAction> {
+    let line = match spot {
+        Spot::Main(row) => lines.get(row),
+        Spot::Sub(sub) => sublines(lines, cursor.row).get(sub),
+    };
+    match line {
+        Some(Line::Item(item)) => Some(item.action),
+        _ => None,
+    }
+}
+
+fn next(lines: &[Line], from: usize, step: Step) -> usize {
+    let count = lines.len();
+    let forward = matches!(step, Step::Down | Step::Right);
+    (1..=count)
+        .map(|distance| {
+            if forward {
+                (from + distance) % count
+            } else {
+                (from + count - distance) % count
+            }
+        })
+        .find(|index| !lines[*index].is_separator())
+        .unwrap_or(from)
 }

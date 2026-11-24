@@ -20,7 +20,7 @@ use crate::picker::{Picker, text_line};
 use crate::preferences::data_folder_line;
 use crate::theme::{THEMES, label};
 
-const TITLE: &str = "Settings";
+pub const TITLE: &str = "Settings";
 const PROGRAM: &str = "Program";
 const DATA_FOLDER: &str = "Data folder";
 const CHOOSE: &str = "Choose…";

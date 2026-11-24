@@ -19,7 +19,7 @@ How a person installs, chooses the launcher as the default browser and renders t
 | Windows installer | `crates/packager/src/windows.rs` → `build_nsis`, `defines`; `crates/packager/windows/installer.nsi` → `Browser registration`                                         |
 | Windows icons     | `crates/packager/src/ico.rs` → `ico`, `ICO_SIZES`; `crates/app/build.rs` → `embed`                                                                                   |
 | Tool runner       | `crates/packager/src/tools.rs` → `run`, `ToolError`                                                                                                                  |
-| Icon sources      | `brand/logo.svg`, `brand/icons`                                                                                                                                      |
+| Icon sources      | `brand/logo.svg`, `brand/icons`; the font's licence, `brand/fonts/noto-sans/OFL.txt`                                                                                 |
 | Release           | `.github/workflows/release.yml` → `package`, `draft`; `Cargo.toml` → `[profile.release]`                                                                             |
 | Tests             | `crates/packager/tests/packages.rs`, `crates/packager/src/windows/tests.rs`                                                                                          |
 
@@ -29,7 +29,7 @@ How a person installs, chooses the launcher as the default browser and renders t
   - The tools each format needs, and the command that runs the packager, are in `README.md` → `Building the packages`.
   - A format builds only on its own system (`builds_on`), and naming another fails before anything is built; the disk image holds the app bundle, so naming both builds the bundle once (`plan`).
   - Every path is made absolute first, so a relative `--program`, `--root` or `--out` works with tools that change folder.
-  - The program, the licence, the logo and every icon size are checked before anything is built (`AppFiles::check`).
+  - The program, both licences, the logo and every icon size are checked before anything is built (`AppFiles::check`).
 - **The identifiers in `crates/core/src/identity.rs` are what an installed copy is registered under.** The desktop entry's file name, the bundle identifier, the Windows client and the Windows class each format writes come from there, and each system's list of installed browsers leaves the launcher out by the same identifier.
   - Changing one leaves every copy installed under the old one registered, and listed as a browser by a newer launcher.
 - **Each package registers the launcher as a web browser for `http` and `https`; none makes it the default or claims a file type**, so the person chooses it.
@@ -40,7 +40,7 @@ How a person installs, chooses the launcher as the default browser and renders t
   - The list names every library the launcher links or opens, with its package in each format, established from `/proc/<pid>/maps` of a running launcher and the kit's Linux crates; a kit move that opens another library adds it there.
   - The deb and the pacman package name the packages; the rpm requires the libraries by their 64-bit sonames.
 - **The glibc version each package requires is the newest the program names, read with `objdump -T` when it is packaged** (`glibc_needed`), so a package built on a newer system than the release runner requires that newer glibc.
-- **Every Linux package installs the same tree** (`stage_linux`): the program in `/usr/bin`, the desktop entry, the hicolor icons at each rendered size with the scalable logo, and the licence. The AppImage's AppDir holds the same tree.
+- **Every Linux package installs the same tree** (`stage_linux`): the program in `/usr/bin`, the desktop entry, the hicolor icons at each rendered size with the scalable logo, and both licences. The AppImage's AppDir holds the same tree.
   - `crates/packager/tests/packages.rs` holds that tree once and checks the deb's, the rpm's and the pacman package's files and modes against it.
 - **The rpm sets its package format to 4 (`_rpmformat`)**, with a zstd payload and no automatic requirements (`spec`), so the package is the same whichever `rpmbuild` builds it.
 - **The AppImage bundles each library `ldd` finds for the program except the base system's and those left to the system with all they load** (`LEFT_TO_THE_SYSTEM`), with runpaths set by `patchelf`.
@@ -51,6 +51,8 @@ How a person installs, chooses the launcher as the default browser and renders t
   - `crates/packager/src/windows/tests.rs` keeps the uninstaller's removals in step with every file and registry value the installer writes, and every name the script uses defined.
 - **The icon's one source is `brand/logo.svg`, and `brand/icons` holds it rendered through librsvg at each size `ICON_SIZES` lists**, because ImageMagick draws its arc in facets; `README.md` holds the command that renders them again.
   - The Windows icon file is assembled from those PNGs by `ico.rs` (`ICO_SIZES`, none above 256, since an icon entry stores its side in one byte), never rendered by hand; tests check that every `.ico` and iconset size is a rendered one.
+- **The font the program embeds travels with its licence**: every package places `brand/fonts/noto-sans/OFL.txt` beside the project's `LICENSE` as `FONT-LICENSE-OFL.txt` (`FONT_LICENSE_FILE`, `AppFiles::font_license`) ([window.md](window.md)).
+  - It goes in the Linux licence folder, the app bundle's `Resources` and the Windows install folder, whose uninstaller removes it; the pacman package's `license` names `OFL-1.1` beside the project's.
 - **`app` names an operating system in two places, both for the Windows program, and nowhere else.**
   - `crates/app/build.rs` embeds the icon in a Windows program, which shows it on the window and the taskbar, and does nothing for another target; the installer places the same file beside the program for the shortcut and the uninstall entry.
   - The build script compiles `crates/packager/src/ico.rs` through `#[path]`, so `ico.rs` uses nothing but `std`; it writes the icon and a resource script into `OUT_DIR`, and `embed-resource` compiles them with the Windows SDK's resource compiler.

@@ -4,7 +4,7 @@ use std::process::Command;
 use browser_launcher_core::identity::{BUNDLE_ID, PRODUCT, PROGRAM};
 use plist::{Dictionary, Value};
 
-use crate::app::{AppFiles, COPYRIGHT, LICENSE_FILE, VERSION};
+use crate::app::{AppFiles, COPYRIGHT, FONT_LICENSE_FILE, LICENSE_FILE, VERSION};
 use crate::layout::{FILE_MODE, PROGRAM_MODE};
 use crate::target::Target;
 use crate::tools::{ToolError, copy, fresh_dir, io_error, remove_dir, run, symlink, write};
@@ -103,6 +103,11 @@ pub fn build_app(app: &AppFiles, out: &Path) -> Result<PathBuf, MacosError> {
         PROGRAM_MODE,
     )?;
     copy(&app.license(), &resources.join(LICENSE_FILE), FILE_MODE)?;
+    copy(
+        &app.font_license(),
+        &resources.join(FONT_LICENSE_FILE),
+        FILE_MODE,
+    )?;
     icns(app, &work, &resources.join(format!("{PROGRAM}.icns")))?;
     let info = contents.join("Info.plist");
     info_plist()

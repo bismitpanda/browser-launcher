@@ -9,6 +9,8 @@ use browser_launcher_core::launch::LinkError;
 use browser_launcher_core::session::SessionError;
 use browser_launcher_core::store::{EditError, StoreError};
 
+use crate::fonts::FontError;
+
 #[must_use]
 pub fn explained(error: &(dyn Error + 'static)) -> String {
     iter::successors(Some(error), |error| (*error).source())
@@ -39,6 +41,11 @@ pub fn unclaimed_line(error: &ClaimError) -> String {
         "Starting the launcher again opens a second window instead of bringing back this one. {}",
         explained(error)
     )
+}
+
+#[must_use]
+pub const fn font_line(_: &FontError) -> &'static str {
+    "The launcher's own font could not be loaded, so the system's font is used."
 }
 
 #[must_use]
