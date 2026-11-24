@@ -4,9 +4,9 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{ElementExt as _, Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Div, FontWeight, Image, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Role, StatefulInteractiveElement as _, Styled as _,
-    Window, div, img,
+    AnyElement, App, Bounds, ClickEvent, Div, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, RenderImage, Role, StatefulInteractiveElement as _,
+    Styled as _, Window, div, img,
 };
 
 use crate::action::Hint;
@@ -18,10 +18,11 @@ use crate::palette::Palette;
 
 const NO_ACCOUNT: &str = "No account";
 pub const PRIVATE: &str = "Private";
+pub const ALWAYS: &str = "Always";
 pub const MORE: &str = "More";
 
 pub struct Detail {
-    pub icon: Option<Arc<Image>>,
+    pub icon: Option<Arc<RenderImage>>,
     pub browser: String,
     pub account: Option<String>,
 }
@@ -30,6 +31,7 @@ pub struct IconButton<C, H, B> {
     pub id: &'static str,
     pub icon: IconName,
     pub label: &'static str,
+    pub fill: Hsla,
     pub click: C,
     pub hover: H,
     pub bounds: B,
@@ -112,7 +114,7 @@ where
     H: Fn(&bool, &mut Window, &mut App) + 'static,
     B: FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static,
 {
-    let (hover, text) = (palette.hover, palette.text);
+    let (hover, text) = (button.fill, palette.text);
     div()
         .id(button.id)
         .size(ICON_BUTTON)

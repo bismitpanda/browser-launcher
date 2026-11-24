@@ -4,10 +4,10 @@ use std::sync::Arc;
 use gpui_kit::component::{ElementExt as _, Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, ElementId, FontWeight, HighlightStyle, Image,
+    AnyElement, App, Bounds, ClickEvent, ElementId, FontWeight, HighlightStyle,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels,
-    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, StyledText,
-    TextRun, Window, div, font, img,
+    RenderImage, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    StyledText, TextRun, Window, div, font, img,
 };
 
 use crate::metrics::{
@@ -18,17 +18,19 @@ use crate::metrics::{
 use crate::name::{NameLines, lay_out};
 use crate::palette::{Palette, Swatch};
 
+const NAME_LINES: usize = 2;
+
 const GROUP: &str = "tile";
 
 pub enum Face {
-    Picture(Arc<Image>),
+    Picture(Arc<RenderImage>),
     Initials { letters: String, colours: Swatch },
 }
 
 pub struct Look {
     pub label: String,
     pub face: Face,
-    pub badge: Option<Arc<Image>>,
+    pub badge: Option<Arc<RenderImage>>,
     pub digit: Option<usize>,
     pub selected: bool,
     pub name: Name,
@@ -108,7 +110,7 @@ where
 
 fn avatar(
     face: Face,
-    badge: Option<Arc<Image>>,
+    badge: Option<Arc<RenderImage>>,
     ground: gpui_kit::Hsla,
     selected: bool,
     palette: &Palette,
@@ -164,6 +166,7 @@ fn avatar(
         .into_any_element()
 }
 
+// NOTE: the font's line is taller than NAME_LINE, so the clamp skips `line_clamp`'s clip.
 fn name_element(name: Name, palette: &Palette) -> impl IntoElement {
     let Name {
         text,
@@ -189,7 +192,10 @@ fn name_element(name: Name, palette: &Palette) -> impl IntoElement {
         .line_height(NAME_LINE)
         .font_weight(FontWeight::MEDIUM)
         .text_color(base)
-        .line_clamp(2)
+        .map(|mut this| {
+            this.text_style().line_clamp = Some(NAME_LINES);
+            this
+        })
         .text_ellipsis()
         .child(
             StyledText::new(SharedString::from(text))

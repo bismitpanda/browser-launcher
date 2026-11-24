@@ -12,6 +12,8 @@ use browser_launcher_core::table::{BrowserEntry, LinuxBase};
 
 pub use self::browsers::LinuxBrowsers;
 
+pub const LINKS_BY_CALLBACK: bool = false;
+
 #[derive(Debug, thiserror::Error)]
 pub enum LauncherDirError {
     #[error("Neither XDG_DATA_HOME nor HOME is set to an absolute path")]

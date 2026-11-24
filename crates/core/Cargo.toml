@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 frizbee = { version = "0.13.0", features = ["safe_read"] }
+getrandom = "0.4.3"
 png = { version = "0.18.1", default-features = false }
 redb = "5.0.0"
 rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"] }

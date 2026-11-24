@@ -11,7 +11,7 @@ use browser_launcher_core::store::EditError;
 
 use crate::notice::edit_line;
 
-const GIVE_PROGRAM: &str = "Give the full path to the browser's program.";
+const GIVE_PROGRAM: &str = "Give the full path to the browser’s program.";
 const GIVE_DATA_FOLDER: &str = "Give the folder the browser keeps its profiles in.";
 
 #[must_use]

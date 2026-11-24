@@ -14,11 +14,11 @@ pub struct LocalState {
 
 #[derive(Debug, thiserror::Error)]
 pub enum LocalStateError {
-    #[error("The browser's profile file is damaged and cannot be read")]
+    #[error("The browser’s profile file is damaged and cannot be read")]
     NotJson(#[source] serde_json::Error),
-    #[error("The browser's profile file holds no profile section")]
+    #[error("The browser’s profile file holds no profile section")]
     NoProfileObject,
-    #[error("The browser's profile file holds no list of profiles")]
+    #[error("The browser’s profile file holds no list of profiles")]
     NoInfoCache,
 }
 

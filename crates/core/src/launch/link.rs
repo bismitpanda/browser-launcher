@@ -20,7 +20,7 @@ pub enum LinkError {
         #[source]
         source: url::ParseError,
     },
-    #[error("{} is a {} address, not a web address", quoted(.text), shortened(.scheme))]
+    #[error("{} is a {} address", quoted(.text), shortened(.scheme))]
     NotWeb { text: String, scheme: String },
 }
 
@@ -34,6 +34,24 @@ impl Link {
     pub fn host(&self) -> Host {
         Host::new(&self.0[Position::BeforeHost..Position::AfterHost])
     }
+
+    #[must_use]
+    pub fn parts(&self) -> LinkParts<'_> {
+        LinkParts {
+            scheme: &self.0[..Position::BeforeUsername],
+            host: &self.0[Position::BeforeHost..Position::AfterHost],
+            port: &self.0[Position::AfterHost..Position::AfterPort],
+            path: &self.0[Position::AfterPort..],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkParts<'a> {
+    pub scheme: &'a str,
+    pub host: &'a str,
+    pub port: &'a str,
+    pub path: &'a str,
 }
 
 impl FromStr for Link {
@@ -60,9 +78,14 @@ pub fn shortened(text: &str) -> String {
     shown(&pieces)
 }
 
+#[must_use]
+pub fn printable(text: &str) -> String {
+    text.graphemes(true).map(escaped).collect()
+}
+
 fn quoted(text: &str) -> String {
     let pieces: Vec<String> = text.graphemes(true).map(escaped).collect();
-    format!("\"{}\"", shown(&pieces))
+    format!("“{}”", shown(&pieces))
 }
 
 fn escaped(grapheme: &str) -> String {

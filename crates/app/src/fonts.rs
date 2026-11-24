@@ -14,7 +14,7 @@ const FILES: [&[u8]; 2] = [
 ];
 
 #[derive(Debug, thiserror::Error)]
-#[error("The launcher's own font could not be loaded")]
+#[error("The launcher’s own font could not be loaded")]
 pub struct FontError {
     #[source]
     source: Box<dyn Error + Send + Sync>,

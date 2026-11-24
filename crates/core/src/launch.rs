@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use self::link::{Link, LinkError, shortened};
+pub use self::link::{Link, LinkError, LinkParts, printable, shortened};
 use crate::catalog::Profile;
 use crate::table::ProfileSelector;
 

@@ -6,7 +6,7 @@ use crate::catalog::{Found, Profile, ProfileId};
 use crate::fixture::{listed, profile, site};
 use crate::launch::Link;
 use crate::layout::Layout;
-use crate::session::{Step, View, by_digit, default_selection, kept, moved};
+use crate::session::{Arriving, Step, View, arriving, by_digit, default_selection, kept, moved};
 
 fn pool(count: usize) -> Vec<Profile> {
     (0..count)
@@ -353,6 +353,34 @@ fn while_a_query_is_typed_a_digit_names_nothing() {
     let pool = pool(9);
 
     assert_eq!(selector(by_digit(&found(&pool, 5), 1)), "nothing");
+}
+
+#[test]
+fn an_arriving_link_starts_its_sites_rule_only_while_the_rules_profile_is_in_the_catalog() {
+    let pool = pool(4);
+    let ruling = |selector: &str| Layout {
+        rules: vec![
+            site("harbor.example", profile("p00")),
+            site("tessel.example", profile(selector)),
+        ],
+        last_opened: vec![site("tessel.example", profile("p01"))],
+        ..Layout::default()
+    };
+    let dropped = [site("tessel.example", profile("p09"))];
+    let cases = [
+        (ruling("p02"), &[][..], Arriving::ByRule(profile("p02"))),
+        (ruling("p09"), &[][..], Arriving::RuleUnread),
+        (remembering("p03"), &dropped[..], Arriving::RuleGone),
+        (remembering("p03"), &dropped[..0], Arriving::Ask),
+    ];
+
+    for (layout, dropped, expected) in cases {
+        assert_eq!(
+            arriving(&link(), &layout, &pool, dropped),
+            expected,
+            "{layout:?} {dropped:?}"
+        );
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

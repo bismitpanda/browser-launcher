@@ -10,6 +10,7 @@ use gpui_kit::{
 
 use crate::metrics::{
     LINE, RADIUS, RADIUS_XS, SMALL, SPACE_L, SPACE_M, SPACE_S, SPACE_XS, TIP_GAP, TIP_MARGIN,
+    TIP_WIDE,
 };
 use crate::palette::Palette;
 
@@ -20,6 +21,7 @@ const LAYER: usize = 3;
 pub enum TipOwner {
     Tile(ProfileId),
     Button(&'static str),
+    Card(usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +31,7 @@ pub struct Tip {
     pub key: Option<String>,
     pub over: Bounds<Pixels>,
     pub lift: Pixels,
+    pub wide: bool,
 }
 
 impl Tip {
@@ -40,6 +43,7 @@ impl Tip {
             key: None,
             over,
             lift: TIP_GAP,
+            wide: false,
         }
     }
 }
@@ -53,7 +57,13 @@ pub fn tip_layer(tip: &Tip, palette: &Palette) -> AnyElement {
             .snap_to_window_with_margin(TIP_MARGIN)
             .child(
                 h_flex()
-                    .whitespace_nowrap()
+                    .map(|this| {
+                        if tip.wide {
+                            this.w(TIP_WIDE)
+                        } else {
+                            this.whitespace_nowrap()
+                        }
+                    })
                     .px(SPACE_L)
                     .py(SPACE_S)
                     .rounded(RADIUS)
@@ -62,7 +72,7 @@ pub fn tip_layer(tip: &Tip, palette: &Palette) -> AnyElement {
                     .text_size(SMALL)
                     .line_height(LINE)
                     .shadow(palette.shadow())
-                    .child(tip.text.clone())
+                    .child(div().flex_1().min_w_0().child(tip.text.clone()))
                     .when_some(tip.key.clone(), |this, key| {
                         this.child(
                             div()

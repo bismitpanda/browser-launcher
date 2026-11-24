@@ -1,8 +1,12 @@
 use std::ffi::OsString;
+use std::fs::{self, Permissions};
+use std::io;
+use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 
 use browser_launcher_core::launch::{StartError, Starter};
+use browser_launcher_core::locate::Privacy;
 
 use crate::start::start_detached;
 
@@ -15,6 +19,23 @@ impl Starter for UnixStarter {
     }
 }
 
+const OWNER_ONLY_DIR: u32 = 0o700;
+
+const OWNER_ONLY_FILE: u32 = 0o600;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UnixPrivacy;
+
+impl Privacy for UnixPrivacy {
+    fn keep_dir_private(&self, dir: &Path) -> io::Result<()> {
+        fs::set_permissions(dir, Permissions::from_mode(OWNER_ONLY_DIR))
+    }
+
+    fn keep_file_private(&self, file: &Path) -> io::Result<()> {
+        fs::set_permissions(file, Permissions::from_mode(OWNER_ONLY_FILE))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
@@ -24,8 +45,9 @@ mod tests {
     use std::path::Path;
 
     use browser_launcher_core::launch::{StartError, Starter};
+    use browser_launcher_core::locate::Privacy as _;
 
-    use super::UnixStarter;
+    use super::{UnixPrivacy, UnixStarter};
     use crate::fixture::{
         ARGUMENTS_TO_RECORD, arguments_to_record, file, folders, recorded, recorded_arguments,
         returns_while_running,
@@ -148,5 +170,33 @@ mv part record"#;
             ),
             "{refused:?}"
         );
+    }
+
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn the_launchers_folder_is_narrowed_to_its_owner_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("browser-launcher");
+        fs::create_dir(&folder).unwrap();
+        fs::set_permissions(&folder, Permissions::from_mode(0o755)).unwrap();
+
+        UnixPrivacy.keep_dir_private(&folder).unwrap();
+
+        assert_eq!(mode(&folder), 0o700);
+    }
+
+    #[test]
+    fn the_claim_file_is_narrowed_to_its_owner_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let claim = root.path().join("instance.port");
+        fs::write(&claim, "").unwrap();
+        fs::set_permissions(&claim, Permissions::from_mode(0o644)).unwrap();
+
+        UnixPrivacy.keep_file_private(&claim).unwrap();
+
+        assert_eq!(mode(&claim), 0o600);
     }
 }

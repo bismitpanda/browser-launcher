@@ -9,12 +9,13 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
-use std::{env, fs, io};
+use std::{fs, io};
 
 use redb::{
     Builder, Database, DatabaseError, Key, ReadOnlyTable, ReadTransaction, ReadableDatabase,
     ReadableTable, StorageError, TableDefinition, TableError, Value, WriteTransaction,
 };
+use tempfile::TempDir;
 
 use crate::catalog::ProfileId;
 use crate::layout::{DeletedFolder, Edit, FolderId, Layout, LayoutError, reconcile};
@@ -24,6 +25,8 @@ use crate::store::layout_tables::Unknown;
 use crate::store::settings_tables::UnknownTheme;
 
 const DATABASE_FILE: &str = "launcher.redb";
+
+const SCRATCH_PREFIX: &str = ".checking";
 
 const SCHEMA_VERSION: u64 = 2;
 
@@ -36,8 +39,14 @@ pub enum StoreError {
         #[source]
         source: Box<dyn Error + Send + Sync>,
     },
-    #[error("The folder {} cannot be created for the launcher's files", path.display())]
+    #[error("The folder {} cannot be created for the launcher’s files", path.display())]
     LauncherDirUncreatable {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("{} cannot hold the copy of the database checked before it is opened", path.display())]
+    Uncheckable {
         path: PathBuf,
         #[source]
         source: io::Error,
@@ -92,7 +101,7 @@ pub enum StoreError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum EditError {
-    #[error("The launcher's database is unavailable")]
+    #[error("The launcher’s database is unavailable")]
     Unavailable(#[source] Arc<StoreError>),
     #[error(transparent)]
     Layout(#[from] LayoutError),
@@ -272,10 +281,7 @@ fn open_database(launcher_dir: &Path) -> Result<(Database, PathBuf, Kept), Store
         source,
     })?;
     let path = launcher_dir.join(DATABASE_FILE);
-    let scratch = tempfile::tempdir().map_err(|source| StoreError::FileSystem {
-        path: env::temp_dir(),
-        source,
-    })?;
+    let scratch = scratch_in(launcher_dir)?;
     let copy = scratch.path().join(DATABASE_FILE);
     // NOTE: An open writes to the file and can panic on damaged pages, so a checked copy goes first.
     match fs::copy(&path, &copy) {
@@ -287,6 +293,16 @@ fn open_database(launcher_dir: &Path) -> Result<(Database, PathBuf, Kept), Store
     upgrade(&database, &path)?;
     let kept = load(&database, &path)?;
     Ok((database, path, kept))
+}
+
+fn scratch_in(launcher_dir: &Path) -> Result<TempDir, StoreError> {
+    tempfile::Builder::new()
+        .prefix(SCRATCH_PREFIX)
+        .tempdir_in(launcher_dir)
+        .map_err(|source| StoreError::Uncheckable {
+            path: launcher_dir.to_path_buf(),
+            source,
+        })
 }
 
 fn check(copy: &Path, path: &Path) -> Result<Kept, StoreError> {

@@ -12,9 +12,9 @@ type Section<'a> = HashMap<&'a str, &'a str>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProfilesIniError {
-    #[error("The browser's profile file is not text")]
+    #[error("The browser’s profile file is not text")]
     NotText(#[source] Utf8Error),
-    #[error("The browser's profile file holds no sections")]
+    #[error("The browser’s profile file holds no sections")]
     NoSection,
 }
 

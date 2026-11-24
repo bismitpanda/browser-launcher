@@ -1,0 +1,53 @@
+use super::{Events, Held, Message, Slot, stacked};
+use crate::link::Pending;
+
+fn note(text: &str) -> Message {
+    Message {
+        lead: "Wren:",
+        quote: None,
+        text: text.to_owned(),
+        cause: None,
+    }
+}
+
+#[test]
+fn messages_stack_by_importance_and_only_those_naming_a_moment_can_be_dismissed() {
+    let pending = Pending {
+        link: "https://tessel.example/ledger".parse().unwrap(),
+        always: true,
+    };
+    let held = Held {
+        unreadable: Some(note("the ledger is sealed.")),
+        unread: vec![
+            note("the kestrel shelf is shut."),
+            note("the heron shelf is shut."),
+        ],
+        unclaimed: Some(note("the second key is lost.")),
+        font: Some(note("the quill is blunt.")),
+    };
+    let events = Events {
+        start: Some(note("the tide did not turn.")),
+        refused: Some(note("the gate stayed shut.")),
+        change: Some(note("the map was not redrawn.")),
+    };
+
+    let stack: Vec<(Slot, bool)> = stacked(held, &events, Some(&pending))
+        .iter()
+        .map(|card| (card.slot, card.slot.dismissible()))
+        .collect();
+
+    assert_eq!(
+        stack,
+        [
+            (Slot::Unreadable, false),
+            (Slot::Start, true),
+            (Slot::Refused, true),
+            (Slot::Change, true),
+            (Slot::Unread, false),
+            (Slot::Unread, false),
+            (Slot::Unclaimed, false),
+            (Slot::Font, false),
+            (Slot::Link, true),
+        ]
+    );
+}

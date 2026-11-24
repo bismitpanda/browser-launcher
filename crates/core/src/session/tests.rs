@@ -18,9 +18,13 @@ use crate::installed::{
     Command, Identifier, Installation, InstalledBrowsers, Listing, Match, Registration,
     installations,
 };
+use crate::instance::{Refusal, Request};
 use crate::launch::{LaunchRequest, Link, StartError, Starter};
 use crate::layout::{Edit, Folder, FolderIcon, FolderId, Layout, LayoutError, Site, Use};
-use crate::session::{Browser, RefreshFailure, Session, SessionError, Shown};
+use crate::session::{
+    Arriving, Asking, Browser, Delivered, Opening, RefreshFailure, Session, SessionError, Shown,
+    Unruled,
+};
 use crate::settings::{BrowserId, SettingsEdit, SettingsError, Theme};
 use crate::store::{EditError, Store, StoreError};
 use crate::table::Family;
@@ -604,6 +608,29 @@ fn a_profile_removed_from_a_folder_disappears_and_its_pin_leaves_the_layout() {
 }
 
 #[test]
+fn a_link_whose_rule_named_a_profile_since_removed_is_asked_for_with_its_rule_gone() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let link: Link = "https://tessel.example/ledger".parse().unwrap();
+    let mut session = start(&desk, &listed, &recording);
+    let _ = session
+        .launch(
+            &kestrel(&desk, "Profile 4"),
+            &opening(link.as_str()),
+            at(1_716_942_211, 0),
+            true,
+        )
+        .unwrap();
+    write_local_state(&desk.kestrel, &[("Profile 9", "Saltmarsh")]);
+
+    session.refresh();
+
+    assert_eq!(
+        (session.layout().rules.clone(), session.arriving(&link)),
+        (Vec::new(), Arriving::RuleGone)
+    );
+}
+
+#[test]
 fn a_refresh_writes_nothing_to_the_database() {
     let (desk, listed, recording) = (desk(), installed(), Recording::default());
     let mut session = start(&desk, &listed, &recording);
@@ -1161,6 +1188,156 @@ fn a_launch_at_a_time_before_1970_starts_the_browser_and_reports_the_use_not_kep
     );
     assert_eq!(recording.0.borrow().len(), 1);
     assert_eq!(recorded(session.layout()), nothing_recorded());
+}
+
+fn rule_for_tessel<I: InstalledBrowsers, S: Starter>(
+    desk: &Desk,
+    session: &mut Session<Folders, I, S>,
+) {
+    session
+        .edit_layout(&Edit::SetRule(kestrel_site(desk, "tessel.example")))
+        .unwrap();
+}
+
+#[test]
+fn a_link_whose_site_has_a_rule_starts_that_profile_with_the_link_and_records_it() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+    rule_for_tessel(&desk, &mut session);
+
+    let delivered = session.deliver(
+        "https://tessel.example/ledger".parse().unwrap(),
+        at(1_716_942_211, 0),
+    );
+
+    assert!(
+        matches!(&delivered, Delivered::Started(launched) if launched.unrecorded.is_none()),
+        "{delivered:?}"
+    );
+    assert_eq!(
+        (recording.0.borrow().clone(), recorded(session.layout())),
+        (
+            vec![(
+                PathBuf::from("/opt/kestrel/run"),
+                [
+                    "--class=Kestrel",
+                    "--profile-directory=Profile 4",
+                    "https://tessel.example/ledger"
+                ]
+                .map(OsString::from)
+                .to_vec()
+            )],
+            (
+                BTreeMap::from([(
+                    kestrel(&desk, "Profile 4"),
+                    Use {
+                        last: at(1_716_942_211, 0),
+                        count: 1,
+                    },
+                )]),
+                vec![kestrel_site(&desk, "tessel.example")],
+                vec![kestrel_site(&desk, "tessel.example")],
+            )
+        )
+    );
+}
+
+#[test]
+fn a_link_whose_rules_profile_fails_to_start_is_asked_for_with_the_reason_and_keeps_its_rule() {
+    let (desk, listed) = (desk(), installed());
+    let mut session = Session::start(desk.folders(), &listed, NoProgram);
+    rule_for_tessel(&desk, &mut session);
+
+    let delivered = session.deliver(
+        "https://tessel.example/ledger".parse().unwrap(),
+        at(1_716_942_211, 0),
+    );
+
+    assert!(
+        matches!(
+            &delivered,
+            Delivered::Asking(Asking {
+                link,
+                unruled: Some(Unruled::NotStarted {
+                    profile,
+                    error: SessionError::Start(StartError::NoProgram { .. }),
+                }),
+            }) if link.as_str() == "https://tessel.example/ledger"
+                && *profile == kestrel(&desk, "Profile 4")
+        ),
+        "{delivered:?}"
+    );
+    drop(session);
+    assert_eq!(
+        desk.reopened().layout().rules,
+        vec![kestrel_site(&desk, "tessel.example")]
+    );
+}
+
+type Case = (
+    Option<bool>,
+    Vec<Request>,
+    bool,
+    Option<&'static str>,
+    Option<Refusal>,
+    usize,
+);
+
+#[test]
+fn a_window_opens_at_start_only_for_what_no_rule_could_start() {
+    let ruled = || Request::Open("https://tessel.example/ledger".parse().unwrap());
+    let unruled = || Request::Open("https://harbor.example/dock".parse().unwrap());
+    let cases: [Case; 10] = [
+        (None, vec![ruled()], false, None, None, 1),
+        (None, vec![ruled(), ruled()], false, None, None, 2),
+        (None, vec![Request::Show], true, None, None, 0),
+        (None, vec![ruled(), Request::Show], true, None, None, 1),
+        (
+            None,
+            vec![ruled(), unruled()],
+            true,
+            Some("https://harbor.example/dock"),
+            None,
+            1,
+        ),
+        (
+            None,
+            vec![Request::Refused(Refusal::NotALink), ruled()],
+            true,
+            None,
+            Some(Refusal::NotALink),
+            1,
+        ),
+        (Some(false), vec![], true, None, None, 0),
+        (Some(false), vec![ruled()], true, None, None, 1),
+        (Some(true), vec![], true, None, None, 0),
+        (Some(true), vec![ruled()], false, None, None, 1),
+    ];
+
+    for (plain, requests, window, asking, refused, starts) in cases {
+        let (desk, listed, recording) = (desk(), installed(), Recording::default());
+        let mut session = start(&desk, &listed, &recording);
+        rule_for_tessel(&desk, &mut session);
+        let mut opening = Opening::default();
+
+        for request in requests.clone() {
+            session.arrive(&mut opening, request, at(1_716_942_211, 0));
+        }
+        if let Some(links_by_callback) = plain {
+            opening.started_plainly(links_by_callback);
+        }
+
+        assert_eq!(
+            (
+                opening.window,
+                opening.asking.as_ref().map(|asking| asking.link.as_str()),
+                opening.refused,
+                recording.0.borrow().len()
+            ),
+            (window, asking, refused, starts),
+            "{plain:?} {requests:?}"
+        );
+    }
 }
 
 #[test]

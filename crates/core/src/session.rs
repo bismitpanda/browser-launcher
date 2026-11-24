@@ -1,3 +1,4 @@
+mod arrival;
 mod selection;
 #[cfg(test)]
 mod tests;
@@ -10,13 +11,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-pub use self::selection::{Step, by_digit, default_selection, kept, moved};
+pub use self::arrival::{Asking, Delivered, Opening, Unruled};
+pub use self::selection::{Arriving, Step, arriving, by_digit, default_selection, kept, moved};
 pub use self::view::{Filter, QUICK_ROW, View, view};
 use crate::catalog::{CatalogError, Profile, ProfileId, Source, read_catalog, sources};
 use crate::icon::Icon;
 use crate::installed::{Installation, InstalledBrowsers, Listing};
 use crate::launch::{LaunchRequest, Link, StartError, Starter, launch};
-use crate::layout::{DeletedFolder, Edit, FolderId, Layout};
+use crate::layout::{DeletedFolder, Edit, FolderId, Layout, Site};
 use crate::locate::Directories;
 use crate::settings::{AddedBrowser, Settings, SettingsEdit, UnreadableBrowser, added_sources};
 use crate::store::{EditError, Store, StoreError};
@@ -72,6 +74,7 @@ pub struct Session<D, I, S> {
     browsers: Vec<Browser>,
     failures: Vec<RefreshFailure>,
     read_whole: BTreeSet<PathBuf>,
+    dropped_rules: Vec<Site>,
 }
 
 impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
@@ -86,6 +89,7 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
             browsers: Vec::new(),
             failures: Vec::new(),
             read_whole: BTreeSet::new(),
+            dropped_rules: Vec::new(),
         };
         session.refresh();
         session
@@ -126,6 +130,11 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
         self.store.launcher_dir()
     }
 
+    #[must_use]
+    pub fn arriving(&self, link: &Link) -> Arriving {
+        arriving(link, self.layout(), &self.profiles, &self.dropped_rules)
+    }
+
     pub fn refresh(&mut self) -> Shown {
         let installations = self.installed.list();
         let added = added_sources(&self.store.settings().added);
@@ -151,7 +160,11 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
         self.browsers = browsers;
         self.failures = failures;
         self.read_whole = catalog.read_whole;
+        let ruled = self.store.layout().rules.clone();
         self.store.reconcile(&self.catalog(), &self.read_whole);
+        let kept = &self.store.layout().rules;
+        self.dropped_rules
+            .extend(ruled.into_iter().filter(|rule| !kept.contains(rule)));
         shown
     }
 

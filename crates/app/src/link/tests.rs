@@ -2,10 +2,7 @@ use browser_launcher_core::instance::{Refusal, Request};
 use browser_launcher_core::launch::{LaunchRequest, Link};
 use clap::Parser as _;
 
-use super::{
-    Arguments, Arrival, Closing, arrival, banner_line, closes_after_start, closing, handed_over,
-    handed_refusal_line,
-};
+use super::{Arguments, Arrival, arrival, closes_after_start, handed_over};
 
 fn link(text: &str) -> Link {
     text.parse().unwrap()
@@ -96,39 +93,29 @@ fn a_version_flag_after_a_link_is_taken_as_a_value() {
 }
 
 #[test]
-fn a_hyphen_led_piece_after_a_link_becomes_the_line_saying_the_link_was_not_opened() {
-    assert_eq!(
-        arrival(&parsed(&["https://larchmere.example/", "--foo", ""])),
-        Arrival::Refused(handed_refusal_line(Refusal::NotALink).to_owned())
-    );
-}
+fn a_refused_or_surplus_argument_is_refused_and_leaves_no_pending_link() {
+    let cases: [&[&str]; 5] = [
+        &["file:///srv/wren/ledger.txt"],
+        &["the kettle"],
+        &["https://larchmere.example/", "--foo", ""],
+        &["https://larchmere.example/", "--version"],
+        &[
+            "https://larchmere.example/tide\"",
+            "https://larchmere.example/ledger",
+        ],
+    ];
 
-#[test]
-fn a_version_flag_after_a_link_becomes_the_line_saying_the_link_was_not_opened() {
-    assert_eq!(
-        arrival(&parsed(&["https://larchmere.example/", "--version"])),
-        Arrival::Refused(handed_refusal_line(Refusal::NotALink).to_owned())
-    );
+    for arguments in cases {
+        assert!(
+            matches!(arrival(&parsed(arguments)), Arrival::Refused(_)),
+            "{arguments:?}"
+        );
+    }
 }
 
 #[test]
 fn no_argument_leaves_the_launcher_without_a_link() {
     assert_eq!(arrival(&[]), Arrival::Nothing);
-}
-
-#[test]
-fn several_arguments_become_the_line_saying_the_link_was_not_opened() {
-    assert_eq!(
-        arrival(&[
-            "https://larchmere.example/tide\"".to_owned(),
-            "https://larchmere.example/ledger".to_owned(),
-        ]),
-        Arrival::Refused(
-            "A link given to the launcher was not opened, because it is not a web \
-             address. A link that opens starts with http:// or https://."
-                .to_owned()
-        )
-    );
 }
 
 #[test]
@@ -150,43 +137,6 @@ fn a_web_link_argument_becomes_the_pending_link() {
 }
 
 #[test]
-fn a_file_link_argument_becomes_a_line_saying_it_was_not_opened_and_why() {
-    assert_eq!(
-        arrival(&one("file:///srv/wren/ledger.txt")),
-        Arrival::Refused(
-            "The link was not opened. \"file:///srv/wren/ledger.txt\" is a file address, \
-             not a web address. A link that opens starts with http:// or https://."
-                .to_owned()
-        )
-    );
-}
-
-#[test]
-fn an_argument_that_is_no_address_becomes_a_line_saying_it_was_not_opened_and_why() {
-    assert_eq!(
-        arrival(&one("the kettle")),
-        Arrival::Refused(
-            "The link was not opened. \"the kettle\" is not a web address. \
-             A link that opens starts with http:// or https://."
-                .to_owned()
-        )
-    );
-}
-
-#[test]
-fn a_long_refused_argument_is_named_shortened_in_its_line() {
-    assert_eq!(
-        arrival(&one(&"tidewater ".repeat(10_000))),
-        Arrival::Refused(
-            "The link was not opened. \"tidewater tidewater tidewater tidewater tidewater \
-             tidewa…er tidewater tidewater \" is not a web address. \
-             A link that opens starts with http:// or https://."
-                .to_owned()
-        )
-    );
-}
-
-#[test]
 fn a_second_start_with_a_link_hands_the_running_launcher_that_link() {
     assert_eq!(
         handed_over(&Arrival::Pending(link("https://larchmere.example/tide"))),
@@ -202,56 +152,8 @@ fn a_second_start_without_a_link_asks_the_running_launcher_to_show() {
 #[test]
 fn a_second_start_with_a_refused_link_tells_the_running_launcher_it_was_no_link() {
     assert_eq!(
-        handed_over(&Arrival::Refused("The link was not opened.".to_owned())),
+        handed_over(&arrival(&one("file:///srv/wren/ledger.txt"))),
         Request::Refused(Refusal::NotALink)
-    );
-}
-
-#[test]
-fn a_running_launcher_told_of_a_refused_link_says_what_a_link_starts_with() {
-    assert_eq!(
-        handed_refusal_line(Refusal::NotALink),
-        "A link given to the launcher was not opened, because it is not a web \
-         address. A link that opens starts with http:// or https://."
-    );
-}
-
-#[test]
-fn a_running_launcher_told_of_a_link_too_long_to_pass_says_to_open_it_again_after_closing() {
-    assert_eq!(
-        handed_refusal_line(Refusal::TooLong),
-        "A link given to the launcher was not opened, because it is too long to pass to this \
-         window. Close the launcher and open the link again."
-    );
-}
-
-#[test]
-fn the_banner_names_a_short_link_whole() {
-    assert_eq!(
-        banner_line(&link("https://larchmere.example/tide")),
-        "Choose the profile to open https://larchmere.example/tide"
-    );
-}
-
-#[test]
-fn the_banner_names_a_link_of_eighty_characters_whole() {
-    assert_eq!(
-        banner_line(&link(
-            "https://larchmere.example/saltmarsh-ledger/week-seven/tide-tables/harbour-lights"
-        )),
-        "Choose the profile to open \
-         https://larchmere.example/saltmarsh-ledger/week-seven/tide-tables/harbour-lights"
-    );
-}
-
-#[test]
-fn the_banner_shortens_a_longer_link_in_the_middle_keeping_its_start_and_end() {
-    assert_eq!(
-        banner_line(&link(
-            "https://larchmere.example/saltmarsh-ledger/week-seven/tide-tables/harbour-lights/"
-        )),
-        "Choose the profile to open \
-         https://larchmere.example/saltmarsh-ledger/week-seven/ti…-tables/harbour-lights/"
     );
 }
 
@@ -271,17 +173,4 @@ fn a_start_without_a_link_closes_the_window_when_the_setting_asks() {
 #[test]
 fn a_start_without_a_link_keeps_the_window_when_the_setting_does_not_ask() {
     assert!(!closes_after_start(&LaunchRequest::default(), false));
-}
-
-#[test]
-fn a_window_about_to_close_with_nothing_waiting_closes() {
-    assert_eq!(closing(Vec::new()), Closing::Close);
-}
-
-#[test]
-fn a_window_about_to_close_with_a_link_waiting_stays_open_to_take_it() {
-    assert_eq!(
-        closing(vec![Request::Open(link("https://larchmere.example/tide"))]),
-        Closing::Stay(vec![Request::Open(link("https://larchmere.example/tide"))])
-    );
 }

@@ -1,19 +1,25 @@
 use browser_launcher_core::session::Step;
 
-use super::{Command, Press, Routing, State, route};
+use super::{Command, Lead, Press, Routing, State, route};
 
 const fn key(key: &'static str) -> Press<'static> {
     Press {
         key,
-        primary: false,
+        lead: Lead::Bare,
         shift: false,
-        other: false,
     }
 }
 
 const fn primary(key: &'static str) -> Press<'static> {
     Press {
-        primary: true,
+        lead: Lead::Primary,
+        ..self::key(key)
+    }
+}
+
+const fn alt(key: &'static str) -> Press<'static> {
+    Press {
+        lead: Lead::Alt,
         ..self::key(key)
     }
 }
@@ -31,12 +37,18 @@ fn each_key_does_one_thing_for_the_state_it_meets() {
         blank: true,
         menu: false,
         quick: 7,
+        link: false,
     };
     let short = State { quick: 1, ..blank };
     let typed = State {
         blank: false,
         menu: false,
         quick: 0,
+        link: false,
+    };
+    let linked = State {
+        link: true,
+        ..blank
     };
     let menu = State {
         menu: true,
@@ -86,6 +98,10 @@ fn each_key_does_one_thing_for_the_state_it_meets() {
         (primary("k"), menu, Routing::Run(Command::Menu)),
         (key("3"), menu, Routing::Drop),
         (shift("enter"), menu, Routing::Drop),
+        (alt("a"), linked, Routing::Run(Command::Always)),
+        (alt("a"), blank, Routing::Field),
+        (alt("enter"), linked, Routing::Field),
+        (primary("a"), linked, Routing::Field),
     ];
     for (press, state, expected) in cases {
         assert_eq!(route(press, state), expected, "{press:?} in {state:?}");

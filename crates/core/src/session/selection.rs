@@ -5,7 +5,7 @@ use std::iter;
 
 use crate::catalog::{Profile, ProfileId};
 use crate::launch::Link;
-use crate::layout::Layout;
+use crate::layout::{Layout, Site};
 use crate::session::view::View;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +31,32 @@ pub fn default_selection<'a>(
         .and_then(|id| shown.iter().find(|profile| profile.id == *id))
         .or_else(|| shown.first())
         .copied()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Arriving {
+    ByRule(ProfileId),
+    Ask,
+    RuleUnread,
+    RuleGone,
+}
+
+#[must_use]
+pub fn arriving(
+    link: &Link,
+    layout: &Layout,
+    profiles: &[Profile],
+    dropped_rules: &[Site],
+) -> Arriving {
+    let host = link.host();
+    match layout.rule_for(&host) {
+        Some(ruled) if profiles.iter().any(|profile| profile.id == *ruled) => {
+            Arriving::ByRule(ruled.clone())
+        }
+        Some(_) => Arriving::RuleUnread,
+        None if dropped_rules.iter().any(|rule| rule.host == host) => Arriving::RuleGone,
+        None => Arriving::Ask,
+    }
 }
 
 #[must_use]

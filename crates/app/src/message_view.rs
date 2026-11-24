@@ -1,0 +1,251 @@
+use browser_launcher_core::launch::Link;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{ElementExt as _, Icon, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, Bounds, BoxShadow, ClickEvent, FontWeight, HighlightStyle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledText, TextRun, Toggled, Window, div, font,
+    point,
+};
+
+use crate::address::{Address, fitted, fitted_middle};
+use crate::message::{Message, Slot};
+use crate::metrics::{
+    CARD, CARD_GAP, CARD_INSET, CARD_INSET_BESIDE_BUTTON, CARD_RADIUS, CHECK_EDGE, CHECK_GAP,
+    CHECK_INSET, CHECK_MARK, GUTTER, ICON, ICON_BUTTON, LINE, RADIUS, RADIUS_XS, TEXT,
+};
+use crate::palette::Palette;
+
+pub const ALWAYS_USE: &str = "Always use this profile";
+pub const DISMISS: &str = "Dismiss";
+
+pub enum Content {
+    Link { address: Address, always: bool },
+    Text(Message),
+}
+
+pub struct CardLook {
+    pub index: usize,
+    pub slot: Slot,
+    pub content: Content,
+}
+
+pub type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+pub type OnHover = Box<dyn Fn(&bool, &mut Window, &mut App)>;
+pub type OnBounds = Box<dyn FnOnce(Bounds<Pixels>, &mut Window, &mut App)>;
+
+pub struct CardHandlers {
+    pub toggle: OnClick,
+    pub hover: OnHover,
+    pub bounds: OnBounds,
+    pub dismiss: Option<AnyElement>,
+}
+
+pub fn card(look: CardLook, palette: &Palette, handlers: CardHandlers) -> AnyElement {
+    let CardHandlers {
+        toggle,
+        hover,
+        bounds,
+        dismiss,
+    } = handlers;
+    let error = matches!(look.content, Content::Text(_));
+    let (fill, mark, icon) = if error {
+        (palette.error_band, palette.error, IconName::CircleAlert)
+    } else {
+        (palette.band, palette.secondary, IconName::Link)
+    };
+    let body = match look.content {
+        Content::Link { address, always } => h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(CARD_GAP)
+            .child(address_line(address, palette))
+            .child(checkbox(always, palette, toggle))
+            .into_any_element(),
+        Content::Text(message) => {
+            let tells = message.cause.is_some();
+            div()
+                .id(("card-text", look.index))
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(palette.text)
+                .child(lead_and_text(&message, palette))
+                .when(tells, |this| this.on_hover(hover).on_prepaint(bounds))
+                .into_any_element()
+        }
+    };
+    h_flex()
+        .id(look.slot.id())
+        .flex_shrink_0()
+        .h(CARD)
+        .pl(CARD_INSET)
+        .pr(right_inset(dismiss.is_some()))
+        .gap(CARD_GAP)
+        .rounded(CARD_RADIUS)
+        .bg(fill)
+        .text_size(TEXT)
+        .line_height(LINE)
+        .role(if error { Role::Alert } else { Role::Status })
+        .child(Icon::new(icon).size(ICON).text_color(mark))
+        .child(body)
+        .children(dismiss)
+        .into_any_element()
+}
+
+fn lead_and_text(message: &Message, palette: &Palette) -> StyledText {
+    let lead = HighlightStyle {
+        color: Some(palette.error),
+        font_weight: Some(FontWeight::MEDIUM),
+        ..HighlightStyle::default()
+    };
+    StyledText::new(SharedString::from(shown(message)))
+        .with_highlights([(0..message.lead.len(), lead)])
+}
+
+fn address_line(address: Address, palette: &Palette) -> impl IntoElement {
+    let Address {
+        scheme,
+        domain,
+        rest,
+    } = address;
+    h_flex()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_color(palette.secondary)
+        .child(scheme)
+        .child(
+            div()
+                .flex_shrink_0()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.text)
+                .child(domain),
+        )
+        .child(rest)
+}
+
+fn checkbox(always: bool, palette: &Palette, toggle: OnClick) -> impl IntoElement {
+    let hover = palette.hover;
+    let edge = BoxShadow {
+        color: palette.secondary,
+        offset: point(Pixels::ZERO, Pixels::ZERO),
+        blur_radius: Pixels::ZERO,
+        spread_radius: CHECK_EDGE,
+        inset: true,
+    };
+    let mark = div()
+        .flex_shrink_0()
+        .size(ICON)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(RADIUS_XS)
+        .map(|this| {
+            if always {
+                this.bg(palette.accent).child(
+                    Icon::new(IconName::Check)
+                        .size(CHECK_MARK)
+                        .text_color(palette.on_accent),
+                )
+            } else {
+                this.shadow(vec![edge])
+            }
+        });
+    h_flex()
+        .id("always")
+        .flex_shrink_0()
+        .h(ICON_BUTTON)
+        .px(CHECK_INSET)
+        .gap(CHECK_GAP)
+        .rounded(RADIUS)
+        .whitespace_nowrap()
+        .text_color(palette.text)
+        .role(Role::CheckBox)
+        .aria_label(ALWAYS_USE)
+        .aria_toggled(if always {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
+        .hover(move |style| style.bg(hover))
+        .on_click(toggle)
+        .child(mark)
+        .child(ALWAYS_USE)
+}
+
+fn shown(message: &Message) -> String {
+    let quote = message
+        .quote
+        .as_ref()
+        .map_or_else(String::new, |quote| format!("“{quote}”"));
+    format!("{} {quote}{}", message.lead, message.text)
+}
+
+const fn right_inset(dismissible: bool) -> Pixels {
+    if dismissible {
+        CARD_INSET_BESIDE_BUTTON
+    } else {
+        CARD_INSET
+    }
+}
+
+fn body_room(window: &Window, dismissible: bool) -> Pixels {
+    let button = if dismissible {
+        CARD_GAP + ICON_BUTTON
+    } else {
+        Pixels::ZERO
+    };
+    window.viewport_size().width
+        - GUTTER * 2.
+        - CARD_INSET
+        - ICON
+        - CARD_GAP
+        - button
+        - right_inset(dismissible)
+}
+
+fn width(text: &str, weight: FontWeight, family: &SharedString, window: &Window) -> Pixels {
+    let run = TextRun {
+        len: text.len(),
+        font: gpui_kit::Font {
+            weight,
+            ..font(family.clone())
+        },
+        color: gpui_kit::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .shape_line(SharedString::from(text.to_owned()), TEXT, &[run], None)
+        .width()
+}
+
+pub fn fitted_address(link: &Link, family: &SharedString, window: &Window) -> Address {
+    let measure = |text: &str, weight| width(text, weight, family, window);
+    let checkbox = CHECK_INSET * 2. + ICON + CHECK_GAP + measure(ALWAYS_USE, FontWeight::NORMAL);
+    fitted(link, body_room(window, true) - CARD_GAP - checkbox, measure)
+}
+
+pub fn fitted_message(
+    message: Message,
+    dismissible: bool,
+    family: &SharedString,
+    window: &Window,
+) -> Message {
+    let Some(quote) = message.quote.as_deref() else {
+        return message;
+    };
+    let plain = |text: &str| width(text, FontWeight::NORMAL, family, window);
+    let around = width(message.lead, FontWeight::MEDIUM, family, window)
+        + plain(&format!(" “”{}", message.text));
+    let quote = fitted_middle(quote, body_room(window, dismissible) - around, plain);
+    Message {
+        quote: Some(quote),
+        ..message
+    }
+}

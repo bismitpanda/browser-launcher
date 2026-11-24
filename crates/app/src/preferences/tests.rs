@@ -39,7 +39,7 @@ fn a_data_folder_that_cannot_be_found_is_said_to_be_missing() {
 fn a_browser_with_a_blank_program_is_not_sent_and_the_program_is_asked_for() {
     assert_eq!(
         browser_to_add("  ", "/srv/wren/.ospreyton"),
-        Err("Give the full path to the browser's program.")
+        Err("Give the full path to the browser’s program.")
     );
 }
 
@@ -68,7 +68,7 @@ fn a_program_that_is_not_a_full_path_to_a_file_is_refused_by_naming_it() {
         browser_refusal(&refused(SettingsError::NotAnExecutable {
             executable: PathBuf::from("ospreyton"),
         })),
-        "ospreyton is not a full path to a program file. Give the full path to the browser's program."
+        "ospreyton is not a full path to a program file. Give the full path to the browser’s program."
     );
 }
 
@@ -136,7 +136,7 @@ fn a_data_folder_whose_profile_list_cannot_be_read_is_refused_with_its_reason() 
             }
         )))),
         "The change was not kept. \
-         The browser's profile file at /srv/wren/.ospreyton/Local State cannot be read. \
+         The browser’s profile file at /srv/wren/.ospreyton/Local State cannot be read. \
          Input/output error."
     );
 }
@@ -151,7 +151,7 @@ fn an_addition_refused_by_an_unavailable_database_says_the_change_was_not_kept_a
         browser_refusal(&SessionError::Edit(EditError::Unavailable(Arc::new(
             failure
         )))),
-        "The change was not kept. The launcher's database is unavailable. \
+        "The change was not kept. The launcher’s database is unavailable. \
          /srv/wren/.local/share/browser-launcher/launcher.redb is held open by another running launcher."
     );
 }

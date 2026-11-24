@@ -9,6 +9,8 @@ use browser_launcher_core::table::{BrowserEntry, MacosBase};
 
 pub use self::browsers::MacosBrowsers;
 
+pub const LINKS_BY_CALLBACK: bool = true;
+
 #[derive(Debug, thiserror::Error)]
 pub enum LauncherDirError {
     #[error("The home folder is unknown or not an absolute path")]

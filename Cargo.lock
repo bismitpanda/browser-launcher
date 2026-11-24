@@ -762,6 +762,7 @@ name = "browser-launcher-core"
 version = "0.1.0"
 dependencies = [
  "frizbee",
+ "getrandom 0.4.3",
  "png 0.18.1",
  "proptest",
  "redb",

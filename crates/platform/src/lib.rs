@@ -15,17 +15,20 @@ compile_error!("browser-launcher builds for Linux, macOS and Windows only");
 
 #[cfg(target_os = "linux")]
 pub use linux::{
-    LauncherDirError, LinuxBrowsers as SystemBrowsers, LinuxDirectories as SystemDirectories,
+    LINKS_BY_CALLBACK, LauncherDirError, LinuxBrowsers as SystemBrowsers,
+    LinuxDirectories as SystemDirectories,
 };
 #[cfg(target_os = "macos")]
 pub use macos::{
-    LauncherDirError, MacosBrowsers as SystemBrowsers, MacosDirectories as SystemDirectories,
+    LINKS_BY_CALLBACK, LauncherDirError, MacosBrowsers as SystemBrowsers,
+    MacosDirectories as SystemDirectories,
 };
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub use unix::UnixStarter as SystemStarter;
+pub use unix::{UnixPrivacy as SystemPrivacy, UnixStarter as SystemStarter};
 #[cfg(target_os = "windows")]
 pub use windows::{
-    LauncherDirError, WindowsBrowsers as SystemBrowsers, WindowsDirectories as SystemDirectories,
+    LINKS_BY_CALLBACK, LauncherDirError, WindowsBrowsers as SystemBrowsers,
+    WindowsDirectories as SystemDirectories, WindowsPrivacy as SystemPrivacy,
     WindowsStarter as SystemStarter,
 };
 
@@ -37,6 +40,16 @@ pub fn directories() -> SystemDirectories {
 #[must_use]
 pub fn installed_browsers() -> SystemBrowsers {
     SystemBrowsers::read()
+}
+
+#[must_use]
+pub const fn links_by_callback() -> bool {
+    LINKS_BY_CALLBACK
+}
+
+#[must_use]
+pub const fn privacy() -> SystemPrivacy {
+    SystemPrivacy
 }
 
 #[must_use]

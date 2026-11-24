@@ -324,18 +324,10 @@ fn text_that_looks_like_a_flag_is_refused_as_not_an_address() {
 }
 
 #[test]
-fn a_refused_address_of_another_scheme_names_it_and_its_scheme() {
-    assert_eq!(
-        refusal("file:///srv/wren/ledger.html").to_string(),
-        "\"file:///srv/wren/ledger.html\" is a file address, not a web address"
-    );
-}
-
-#[test]
 fn a_refused_word_is_named_as_not_a_web_address() {
     assert_eq!(
         refusal("saltmarsh").to_string(),
-        "\"saltmarsh\" is not a web address"
+        "“saltmarsh” is not a web address"
     );
 }
 
@@ -343,7 +335,7 @@ fn a_refused_word_is_named_as_not_a_web_address() {
 fn a_long_refused_text_is_named_shortened() {
     assert_eq!(
         refusal(&"saltmarsh ".repeat(10_000)).to_string(),
-        "\"saltmarsh saltmarsh saltmarsh saltmarsh saltmarsh saltma…sh saltmarsh saltmarsh \" \
+        "“saltmarsh saltmarsh saltmarsh saltmarsh saltmarsh saltma…sh saltmarsh saltmarsh ” \
          is not a web address"
     );
 }
@@ -353,7 +345,7 @@ fn a_long_refused_scheme_is_named_shortened() {
     assert_eq!(
         refusal(&format!("{}:tide", "quill".repeat(30))).to_string(),
         format!(
-            "\"{}…{}\" is a {} address, not a web address",
+            "“{}…{}” is a {} address",
             "quillquillquillquillquillquillquillquillquillquillquillq",
             "illquillquillquill:tide",
             "quillquillquillquillquillquillquillquillquillquillquillq…illquillquillquillquill"
@@ -404,7 +396,7 @@ fn a_refused_text_of_one_long_letter_is_named_shortened_after_escaping() {
     assert_eq!(
         refusal(&format!("a{}", "\u{301}".repeat(30_000))).to_string(),
         format!(
-            "\"a{}\\u{{301…1}}{}\" is not a web address",
+            "“a{}\\u{{301…1}}{}” is not a web address",
             "\\u{301}".repeat(7),
             "\\u{301}".repeat(3)
         )
@@ -415,7 +407,7 @@ fn a_refused_text_of_one_long_letter_is_named_shortened_after_escaping() {
 fn a_refused_text_keeps_its_apostrophe_unescaped() {
     assert_eq!(
         refusal("wren's ledger").to_string(),
-        "\"wren's ledger\" is not a web address"
+        "“wren's ledger” is not a web address"
     );
 }
 

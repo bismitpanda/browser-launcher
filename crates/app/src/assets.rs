@@ -39,6 +39,7 @@ icon_assets!(
         Landmark,
         LayoutGrid,
         Leaf,
+        Link,
         Music,
         Palette,
         Pin,
@@ -54,6 +55,7 @@ icon_assets!(
         Users,
         Wallet,
         Wrench,
+        X,
     ]
 );
 

@@ -1,16 +1,12 @@
 use std::io;
 use std::path::PathBuf;
 
-use browser_launcher_core::instance::ClaimError;
 use browser_launcher_core::launch::StartError;
 use browser_launcher_core::layout::{FolderId, LayoutError};
 use browser_launcher_core::session::SessionError;
 use browser_launcher_core::store::{EditError, StoreError};
 
-use super::{
-    chooser_line, edit_line, explained, start_line, store_line, unchangeable_line, unclaimed_line,
-    unrecorded_line,
-};
+use super::{article, chooser_line, edit_line, explained, unchangeable_line};
 
 fn refused(cause: &str) -> StartError {
     StartError::Refused {
@@ -40,32 +36,6 @@ fn a_cause_ending_in_a_full_stop_is_not_given_a_second_one() {
     assert_eq!(
         explained(&refused("The file is busy.")),
         "The system refused to start /opt/quillmere/quillmere. The file is busy."
-    );
-}
-
-#[test]
-fn a_database_that_cannot_open_says_folders_pins_and_settings_cannot_be_kept() {
-    let error = StoreError::InUse {
-        path: PathBuf::from("/srv/wren/.local/share/browser-launcher/launcher.redb"),
-    };
-
-    assert_eq!(
-        store_line(&error),
-        "Folders, pins and settings cannot be kept. \
-         /srv/wren/.local/share/browser-launcher/launcher.redb is held open by another running launcher."
-    );
-}
-
-#[test]
-fn a_start_that_failed_names_the_profile_and_its_browser() {
-    let error = SessionError::Start(StartError::NoProgram {
-        program: PathBuf::from("/opt/quillmere/quillmere"),
-    });
-
-    assert_eq!(
-        start_line("Saltmarsh Ledger", "Quillmere", &error),
-        "Saltmarsh Ledger in Quillmere did not start. \
-         No program file can be found at /opt/quillmere/quillmere."
     );
 }
 
@@ -106,32 +76,16 @@ fn a_file_chooser_that_did_not_open_says_so_and_why() {
 }
 
 #[test]
-fn a_launcher_that_cannot_claim_the_window_says_a_second_start_opens_another_and_why() {
-    let error = ClaimError::Unwritable {
-        path: PathBuf::from("/srv/wren/.local/share/browser-launcher/instance.port"),
-        source: io::Error::other("read-only file system"),
-    };
-
-    assert_eq!(
-        unclaimed_line(&error),
-        "Starting the launcher again opens a second window instead of bringing back this one. \
-         /srv/wren/.local/share/browser-launcher/instance.port cannot be written to tell a second \
-         start where to reach this one. Read-only file system."
-    );
-}
-
-#[test]
-fn a_start_whose_use_was_not_kept_says_the_profile_started_and_why_its_use_was_not_kept() {
-    let error = EditError::ProfileNotUnicode {
-        profile: browser_launcher_core::catalog::ProfileId {
-            data_dir: PathBuf::from("/srv/wren/.config/quillmere"),
-            selector: "Profile 3".into(),
-        },
-    };
-
-    assert_eq!(
-        unrecorded_line(&error),
-        "The profile started, but its use was not kept. \
-         The profile Profile 3 of the browser data in /srv/wren/.config/quillmere has a folder path or a key that is not valid Unicode, so it cannot be kept."
-    );
+fn the_article_before_a_scheme_follows_how_the_scheme_is_said() {
+    for (scheme, expected) in [
+        ("file", "a"),
+        ("ftp", "an"),
+        ("irc", "an"),
+        ("mailto", "a"),
+        ("sms", "an"),
+        ("ws", "a"),
+        ("xmpp", "an"),
+    ] {
+        assert_eq!(article(scheme), expected, "{scheme}");
+    }
 }

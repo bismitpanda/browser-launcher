@@ -20,10 +20,12 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
 ## Rules
 
 - **Everything the launcher keeps of its own is in one `redb` database, `launcher.redb`, in the launcher's folder**: the folders and their icons, filings, pins, each profile's use, the site rules, the profile last used for each site, the theme, closing after a start, the window's geometry and the browsers added by hand.
-  - No TOML or JSON file holds launcher state, and no configuration file is read; the only other file in that folder is the single-instance claim ([instance.md](instance.md)).
+  - No TOML or JSON file holds launcher state, and no configuration file is read; the only other file kept in that folder is the single-instance claim ([instance.md](instance.md)).
 - **The real file is opened only after a copy of it is accepted**, which is how a database that fails to open stays untouched ([AGENTS.md](../AGENTS.md) invariants). Opening a `redb` file writes to it and can panic on damaged pages, so `open_database` checks a copy first:
-  - the file is copied into a temporary folder, the copy is opened with redb's integrity check, migrated when it is version 1 and read whole (`check`), and the real file is opened only once its schema and contents are accepted;
+  - the file is copied into a scratch folder named `.checking…` inside the launcher's own private folder ([instance.md](instance.md)), never the system's temporary folder, so the copy is as private as the file and lives only while the database is opened;
+  - the copy is opened with redb's integrity check, migrated when it is version 1 and read whole (`check`), and the real file is opened only once its schema and contents are accepted;
   - a database left unclean by a crash is repaired by that real open, after it was accepted;
+  - a launcher folder that cannot hold the scratch folder is its own failure (`Uncheckable`), and the scratch folder is removed whatever happens (`scratch_in`);
   - a missing file is a fresh database; a file that cannot be copied is told apart as held open by another launcher (`InUse`) or as the file system's refusal (`uncopyable`).
 - **A version 1 database is migrated, never refused or recreated** (`upgrade`): the copy is migrated first, and only when that succeeds is the real file migrated, in one write transaction, so a failure drops the transaction and leaves the real file's contents as they were (`Unmigratable`).
   - Migrating rewrites the folders with the default icon, drops the stored ordering and records `SCHEMA_VERSION`; pins, filings and the other settings stay as they were, and the tables of use, rules and sites start empty.

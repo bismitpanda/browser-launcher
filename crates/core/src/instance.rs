@@ -3,18 +3,19 @@ mod tests;
 
 use std::collections::VecDeque;
 use std::error::Error;
+use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
-use std::{fs, thread};
+use std::{fmt, fs, thread};
 
 use tempfile::NamedTempFile;
 
 use crate::launch::Link;
-use crate::locate::Directories;
+use crate::locate::{Directories, Privacy};
 
 const CLAIM_FILE: &str = "instance.port";
 
@@ -31,6 +32,10 @@ const REPLY_WAIT: Duration = Duration::from_secs(1);
 const LONGEST_REPLY: usize = 256;
 
 const LONGEST_REQUEST: usize = 65_536;
+
+const TOKEN_LENGTH: usize = 32;
+
+const LONGEST_LINE: usize = TOKEN_LENGTH + 1 + LONGEST_REQUEST;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -59,8 +64,14 @@ pub enum ClaimError {
         #[source]
         source: Box<dyn Error + Send + Sync>,
     },
-    #[error("The folder {} cannot be created for the launcher's files", path.display())]
+    #[error("The folder {} cannot be created for the launcher’s files", path.display())]
     LauncherDirUncreatable {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("The folder {} cannot be kept readable by this person alone", path.display())]
+    LauncherDirUnprotected {
         path: PathBuf,
         #[source]
         source: io::Error,
@@ -76,6 +87,14 @@ pub enum ClaimError {
         #[source]
         source: io::Error,
     },
+    #[error(
+        "No secret can be drawn from the system to tell a second start of this person from \
+             anyone else’s"
+    )]
+    NoRandomness {
+        #[source]
+        source: getrandom::Error,
+    },
     #[error("No thread can be started to wait for a second start")]
     Thread {
         #[source]
@@ -89,6 +108,9 @@ pub struct Holder {
     port: u16,
     answering: Arc<Mutex<bool>>,
 }
+
+#[derive(Clone, PartialEq, Eq)]
+struct Token(String);
 
 #[derive(Debug, Default)]
 pub struct Requests {
@@ -153,6 +175,15 @@ impl Requests {
         waker.into_iter().for_each(Waker::wake);
     }
 
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+            .is_empty()
+    }
+
     pub fn take(&self) -> Option<Request> {
         self.waiting
             .lock()
@@ -173,8 +204,41 @@ impl Requests {
     }
 }
 
+impl Token {
+    fn new() -> Result<Self, getrandom::Error> {
+        let mut bytes = [0; TOKEN_LENGTH / 2];
+        getrandom::fill(&mut bytes)?;
+        let mut hex = String::with_capacity(TOKEN_LENGTH);
+        for byte in bytes {
+            write!(hex, "{byte:02x}").ok();
+        }
+        Ok(Self(hex))
+    }
+
+    fn read(text: &str) -> Option<Self> {
+        (text.len() == TOKEN_LENGTH && text.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .then(|| Self(text.to_owned()))
+    }
+
+    fn matches(&self, given: &str) -> bool {
+        given.len() == self.0.len()
+            && given
+                .bytes()
+                .zip(self.0.bytes())
+                .fold(0, |differs, (one, other)| differs | (one ^ other))
+                == 0
+    }
+}
+
+impl fmt::Debug for Token {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Token(…)")
+    }
+}
+
 pub fn claim(
     directories: &impl Directories,
+    privacy: &impl Privacy,
     request: &Request,
     answer: impl Fn(Request) + Send + Sync + 'static,
 ) -> Claim {
@@ -187,10 +251,10 @@ pub fn claim(
         }
     };
     let file = launcher_dir.join(CLAIM_FILE);
-    if named_port(&file).is_some_and(|port| answered(port, request)) {
+    if named(&file).is_some_and(|(port, token)| answered(port, &token, request)) {
         return Claim::Answered;
     }
-    hold(&launcher_dir, file, answer).map_or_else(Claim::Unclaimed, Claim::Holding)
+    hold(&launcher_dir, file, privacy, answer).map_or_else(Claim::Unclaimed, Claim::Holding)
 }
 
 impl Holder {
@@ -204,7 +268,7 @@ impl Holder {
 
     pub fn release(&self) -> io::Result<()> {
         self.stop_answering();
-        if named_port(&self.file) == Some(self.port) {
+        if named(&self.file).is_some_and(|(port, _)| port == self.port) {
             fs::remove_file(&self.file)?;
         }
         Ok(())
@@ -218,13 +282,15 @@ impl Holder {
     }
 }
 
-fn named_port(file: &Path) -> Option<u16> {
-    fs::read_to_string(file).ok()?.trim().parse().ok()
+fn named(file: &Path) -> Option<(u16, Token)> {
+    let text = fs::read_to_string(file).ok()?;
+    let (port, token) = text.strip_suffix('\n')?.split_once(' ')?;
+    Some((port.parse().ok()?, Token::read(token)?))
 }
 
-fn answered(port: u16, request: &Request) -> bool {
+fn answered(port: u16, token: &Token, request: &Request) -> bool {
     let reached = TcpStream::connect_timeout(&loopback(port), REPLY_WAIT).and_then(|stream| {
-        writeln!(&stream, "{}", request.handed())?;
+        writeln!(&stream, "{} {}", token.0, request.handed())?;
         Ok(stream)
     });
     reached.is_ok_and(|stream| read_line(&stream, LONGEST_REPLY).as_deref() == Some(REPLY))
@@ -233,11 +299,18 @@ fn answered(port: u16, request: &Request) -> bool {
 fn hold(
     launcher_dir: &Path,
     file: PathBuf,
+    privacy: &impl Privacy,
     answer: impl Fn(Request) + Send + Sync + 'static,
 ) -> Result<Holder, ClaimError> {
     fs::create_dir_all(launcher_dir).map_err(|source| ClaimError::LauncherDirUncreatable {
         path: launcher_dir.to_path_buf(),
         source,
+    })?;
+    privacy.keep_dir_private(launcher_dir).map_err(|source| {
+        ClaimError::LauncherDirUnprotected {
+            path: launcher_dir.to_path_buf(),
+            source,
+        }
     })?;
     let listener =
         TcpListener::bind(loopback(0)).map_err(|source| ClaimError::Socket { source })?;
@@ -245,15 +318,18 @@ fn hold(
         .local_addr()
         .map_err(|source| ClaimError::Socket { source })?
         .port();
-    write_whole(launcher_dir, &file, port).map_err(|source| ClaimError::Unwritable {
-        path: file.clone(),
-        source,
-    })?;
+    let token = Token::new().map_err(|source| ClaimError::NoRandomness { source })?;
+    write_whole(launcher_dir, &file, &format!("{port} {}", token.0), privacy).map_err(
+        |source| ClaimError::Unwritable {
+            path: file.clone(),
+            source,
+        },
+    )?;
     let answering = Arc::new(Mutex::new(true));
     let listening = Arc::clone(&answering);
     thread::Builder::new()
         .name("instance".to_owned())
-        .spawn(move || listen(&listener, &listening, &Arc::new(answer)))
+        .spawn(move || listen(&listener, &token, &listening, &Arc::new(answer)))
         .map_err(|source| ClaimError::Thread { source })?;
     Ok(Holder {
         file,
@@ -262,31 +338,40 @@ fn hold(
     })
 }
 
-fn write_whole(launcher_dir: &Path, file: &Path, port: u16) -> io::Result<()> {
+fn write_whole(
+    launcher_dir: &Path,
+    file: &Path,
+    line: &str,
+    privacy: &impl Privacy,
+) -> io::Result<()> {
     let mut written = NamedTempFile::new_in(launcher_dir)?;
-    writeln!(written, "{port}")?;
+    privacy.keep_file_private(written.path())?;
+    writeln!(written, "{line}")?;
     written.persist(file).map_err(|failure| failure.error)?;
     Ok(())
 }
 
 fn listen(
     listener: &TcpListener,
+    token: &Token,
     answering: &Arc<Mutex<bool>>,
     answer: &Arc<impl Fn(Request) + Send + Sync + 'static>,
 ) {
     for stream in listener.incoming().flatten() {
-        let (answering, answer) = (Arc::clone(answering), Arc::clone(answer));
+        let (token, answering, answer) = (token.clone(), Arc::clone(answering), Arc::clone(answer));
         thread::Builder::new()
             .name("instance request".to_owned())
-            .spawn(move || serve(&stream, &answering, &*answer))
+            .spawn(move || serve(&stream, &token, &answering, &*answer))
             .ok();
     }
 }
 
-fn serve(stream: &TcpStream, answering: &Mutex<bool>, answer: &impl Fn(Request)) {
-    let Some(request) = read_line(stream, LONGEST_REQUEST)
+fn serve(stream: &TcpStream, token: &Token, answering: &Mutex<bool>, answer: &impl Fn(Request)) {
+    let Some(request) = read_line(stream, LONGEST_LINE)
         .as_deref()
-        .and_then(Request::read)
+        .and_then(|line| line.split_once(' '))
+        .filter(|(given, _)| token.matches(given))
+        .and_then(|(_, line)| Request::read(line))
     else {
         return;
     };

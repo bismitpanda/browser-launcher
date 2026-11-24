@@ -13,7 +13,7 @@ use crate::action::{
 use crate::keys::{Command, Routing, State, press, route};
 use crate::link::closes_after_start;
 use crate::metrics::{MENU_WIDTH, SPACE_M, SPACE_XS};
-use crate::notice::{edit_line, start_line, unrecorded_line};
+use crate::notice::{not_kept, not_started, unrecorded};
 use crate::tile_menu::{MenuEvent, TileMenu};
 use crate::tip::{DELAY, Tip, TipOwner};
 
@@ -24,17 +24,20 @@ impl Picker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.touched();
         let mut filter = self.filter;
         let state = match shown(&self.session, &self.query, &mut filter) {
             View::Zones { quick, .. } => State {
                 blank: true,
                 menu: self.menu.is_some(),
                 quick: quick.len(),
+                link: self.link.is_some(),
             },
             View::Matches(_) => State {
                 blank: false,
                 menu: self.menu.is_some(),
                 quick: 0,
+                link: self.link.is_some(),
             },
         };
         match route(press(keystroke, cx), state) {
@@ -63,6 +66,7 @@ impl Picker {
                     self.open_profile(&id, false, window, cx);
                 }
             }
+            Command::Always => self.toggle_always(cx),
             Command::Menu => {
                 if self.menu.take().is_none() {
                     self.open_menu_by_key(window, cx);
@@ -128,7 +132,7 @@ impl Picker {
             self.selected.as_ref(),
             &shown,
             self.session.layout(),
-            self.link.as_ref(),
+            self.link.as_ref().map(|pending| &pending.link),
         )
         .map(|profile| profile.id.clone())
     }
@@ -170,7 +174,7 @@ impl Picker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match action.choice(id, self.link.as_ref()) {
+        match action.choice(id, self.link.as_ref().map(|pending| &pending.link)) {
             Choice::Launch(request) => self.start(id, &request, window, cx),
             Choice::Edit(edit) => self.edit(&edit, cx),
             Choice::Folders => self.open_folders(window, cx),
@@ -193,13 +197,18 @@ impl Picker {
         else {
             return;
         };
+        let always =
+            request.link.is_some() && self.link.as_ref().is_some_and(|pending| pending.always);
         match self
             .session
-            .launch(&chosen.id, request, SystemTime::now(), false)
+            .launch(&chosen.id, request, SystemTime::now(), always)
         {
             Ok(launched) => {
-                self.message = launched.unrecorded.as_ref().map(unrecorded_line);
-                self.link = None;
+                self.events.start = None;
+                self.events.change = launched.unrecorded.as_ref().map(unrecorded);
+                if request.link.is_some() {
+                    self.link = None;
+                }
                 if closes_after_start(request, self.session.settings().close_after_launch)
                     && self.may_close(cx)
                 {
@@ -207,18 +216,18 @@ impl Picker {
                 }
             }
             Err(error) => {
-                self.message = Some(start_line(&chosen.name, &chosen.browser, &error));
+                self.events.start = Some(not_started(&chosen.name, &chosen.browser, &error));
             }
         }
         cx.notify();
     }
 
     fn edit(&mut self, edit: &Edit, cx: &mut Context<Self>) {
-        self.message = self
+        self.events.change = self
             .session
             .edit_layout(edit)
             .err()
-            .map(|error| edit_line(&error));
+            .map(|error| not_kept(&error));
         cx.notify();
     }
 

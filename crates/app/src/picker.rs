@@ -2,23 +2,23 @@ mod commands;
 mod dialogs;
 
 use std::cell::Cell;
+use std::mem;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::{iter, mem};
+use std::time::{Instant, SystemTime};
 
 use browser_launcher_core::catalog::{Profile, ProfileId};
 use browser_launcher_core::instance::{ClaimError, Holder, Request, Requests};
-use browser_launcher_core::launch::Link;
-use browser_launcher_core::session::{Filter, Session, Shown, View, kept, view};
+use browser_launcher_core::session::{Asking, Delivered, Filter, Session, Shown, View, kept, view};
 use browser_launcher_core::settings::{SettingsEdit, Theme};
 use browser_launcher_core::window::{Activations, Frame, SETTLING, Settle, settle};
 use browser_launcher_platform::{SystemBrowsers, SystemDirectories, SystemStarter};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, FontWeight, Hsla,
@@ -28,21 +28,27 @@ use gpui_kit::{
 };
 
 use crate::action::{Hint, OPEN};
-use crate::avatar::{Avatar, avatar};
+use crate::avatar::{Avatar, avatar, initials, swatch};
 use crate::empty::{Remedy, empty_state};
 use crate::filter_row::{entries, surviving};
 use crate::folders_view::{self, FolderForm};
 use crate::fonts::{FAMILY, FontError};
-use crate::footer::{Detail, IconButton, MORE, PRIVATE, footer, icon_button};
+use crate::footer::{ALWAYS, Detail, IconButton, MORE, PRIVATE, footer, icon_button};
 use crate::images::Images;
-use crate::keys::{FOLDERS, MENU, SETTINGS, cap};
-use crate::link::{Arrival, Closing, banner_line, closing, handed_refusal_line};
+use crate::keys::{self, FOLDERS, MENU, SETTINGS, cap};
+use crate::link::{BARE_START_GRACE, Opened, Pending};
+use crate::message::{Body, Card, Events, Held, Message, Slot, stacked};
+use crate::message_view::{
+    CardHandlers, CardLook, Content, DISMISS, card, fitted_address, fitted_message,
+};
 use crate::metrics::{
-    GUTTER, HAIRLINE, LINE, NAME_TILE_LIFT, SMALL, SPACE_2XL, SPACE_3XL, SPACE_M,
-    columns as columns_for,
+    AVATAR, BADGE, GUTTER, HAIRLINE, ICON, LINE, NAME_TILE_LIFT, SMALL, SPACE_2XL, SPACE_3XL,
+    SPACE_M, SPACE_XL, SPACE_XS, columns as columns_for,
 };
 use crate::name::NameLines;
-use crate::notice::{edit_line, explained, font_line, store_line, unclaimed_line};
+use crate::notice::{
+    self, explained, handed_refusal, unclaimed, unfonted, unplaced, unread, unreadable,
+};
 use crate::palette::{self, Palette};
 use crate::placement::{frame, framing};
 use crate::settings_view::{self, SettingsForm};
@@ -56,13 +62,13 @@ pub type SystemSession = Session<SystemDirectories, SystemBrowsers, SystemStarte
 
 const KEY_CONTEXT: &str = "Picker";
 const QUICK_ROW_TITLE: &str = "Pinned and recent";
-const DISMISS_LINK: &str = "Dismiss the link";
 
 pub struct Picker {
     session: SystemSession,
     images: Images,
-    message: Option<String>,
-    link: Option<Link>,
+    events: Events,
+    link: Option<Pending>,
+    bare: Option<Instant>,
     holder: Rc<Option<Holder>>,
     requests: Arc<Requests>,
     search: Entity<InputState>,
@@ -84,7 +90,7 @@ pub struct Picker {
     tip: Option<Tip>,
     tip_wait: Option<(TipOwner, Task<()>)>,
     selected_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    _subscriptions: [Subscription; 9],
+    _subscriptions: [Subscription; 10],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,7 +118,7 @@ impl Picker {
     pub fn new(
         session: SystemSession,
         setbacks: Setbacks,
-        arrival: Arrival,
+        opened: Opened,
         holder: Rc<Option<Holder>>,
         requests: Arc<Requests>,
         window: &mut Window,
@@ -122,11 +128,15 @@ impl Picker {
         window.on_window_should_close(cx, move |_, cx| {
             closing.update(cx, Self::may_close).unwrap_or(true)
         });
-        let (link, message) = match arrival {
-            Arrival::Nothing => (None, None),
-            Arrival::Pending(link) => (Some(link), None),
-            Arrival::Refused(line) => (None, Some(line)),
+        let mut events = Events {
+            refused: opened.refused,
+            change: opened.unrecorded,
+            ..Events::default()
         };
+        let link = opened
+            .asking
+            .map(|asking| asked(&mut events, asking, session.profiles()));
+        let bare = opened.bare.then(Instant::now);
         theme::apply(session.settings().theme, typeface(&setbacks), window, cx);
         let appearance = cx.observe_window_appearance(window, |picker, window, cx| {
             let chosen = picker.session.settings().theme;
@@ -179,11 +189,16 @@ impl Picker {
         let closed = cx.on_release(|picker, _| {
             picker.record_pending();
         });
+        let quitting = cx.on_app_quit(|picker, _| {
+            picker.quit();
+            async {}
+        });
         Self {
             session,
             images: Images::default(),
-            message,
+            events,
             link,
+            bare,
             holder,
             requests,
             search,
@@ -207,47 +222,117 @@ impl Picker {
             selected_bounds: Rc::new(Cell::new(None)),
             _subscriptions: [
                 appearance, searching, composing, keys, adding, renaming, moved, activated, closed,
+                quitting,
             ],
         }
     }
 
-    pub fn answer(&mut self, request: Request, cx: &mut Context<Self>) {
-        match request {
-            Request::Show => {}
-            Request::Open(link) => self.link = Some(link),
-            Request::Refused(refusal) => {
-                self.message = Some(handed_refusal_line(refusal).to_owned());
+    pub fn answer(&mut self, request: Request, cx: &mut Context<Self>) -> Answer {
+        let answer = match request {
+            Request::Show => Answer::Forward,
+            Request::Open(link) => {
+                self.refresh(cx);
+                match self.session.deliver(link, SystemTime::now()) {
+                    Delivered::Started(launched) => {
+                        if let Some(error) = launched.unrecorded {
+                            self.events.change = Some(notice::unrecorded(&error));
+                        }
+                        if self
+                            .bare
+                            .take()
+                            .is_some_and(|opened| opened.elapsed() < BARE_START_GRACE)
+                        {
+                            Answer::Close
+                        } else {
+                            Answer::Quiet
+                        }
+                    }
+                    Delivered::Asking(asking) => {
+                        self.link = Some(asked(&mut self.events, asking, self.session.profiles()));
+                        self.selected = None;
+                        self.menu = None;
+                        Answer::Forward
+                    }
+                }
             }
+            Request::Refused(refusal) => {
+                self.events.refused = Some(handed_refusal(refusal));
+                Answer::Forward
+            }
+        };
+        if answer == Answer::Forward {
+            self.bare = None;
         }
         cx.notify();
+        answer
     }
 
-    fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+    pub const fn touched(&mut self) {
+        self.bare = None;
+    }
+
+    pub fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
         let holder = Rc::clone(&self.holder);
         let holder = holder.as_ref().as_ref();
         if let Some(holder) = holder {
             holder.stop_answering();
         }
-        match closing(iter::from_fn(|| self.requests.take()).collect()) {
-            Closing::Close => {
-                release(holder);
-                true
+        let mut stays = false;
+        while let Some(request) = self.requests.take() {
+            stays |= self.answer(request, cx) == Answer::Forward;
+        }
+        if stays {
+            if let Some(holder) = holder {
+                holder.answer_again();
             }
-            Closing::Stay(waiting) => {
-                for request in waiting {
-                    self.answer(request, cx);
-                }
-                if let Some(holder) = holder {
-                    holder.answer_again();
-                }
-                false
-            }
+            false
+        } else {
+            release(holder);
+            true
         }
     }
 
-    fn dismiss_link(&mut self, cx: &mut Context<Self>) {
-        self.link = None;
+    fn quit(&mut self) {
+        let holder = Rc::clone(&self.holder);
+        let holder = holder.as_ref().as_ref();
+        if let Some(holder) = holder {
+            holder.stop_answering();
+        }
+        while let Some(request) = self.requests.take() {
+            if let Request::Open(link) = request {
+                match self.session.start_unasked(&link, SystemTime::now()) {
+                    Some(Ok(_)) => {}
+                    Some(Err(error)) => eprintln!(
+                        "{} arrived as the launcher quit and did not open. {}",
+                        link.as_str(),
+                        explained(&error)
+                    ),
+                    None => eprintln!(
+                        "{} arrived as the launcher quit and did not open, because no profile is \
+                         found.",
+                        link.as_str()
+                    ),
+                }
+            }
+        }
+        release(holder);
+    }
+
+    fn dismiss(&mut self, slot: Slot, cx: &mut Context<Self>) {
+        if slot == Slot::Link {
+            self.link = None;
+        } else {
+            self.events.dismiss(slot);
+        }
+        self.hide_tip(cx);
         cx.notify();
+    }
+
+    fn toggle_always(&mut self, cx: &mut Context<Self>) {
+        if let Some(pending) = self.link.as_mut() {
+            pending.always = !pending.always;
+            cx.notify();
+        }
     }
 
     fn forget_images(&mut self) {
@@ -276,8 +361,8 @@ impl Picker {
                     settled.await;
                     picker
                         .update(cx, |picker, cx| {
-                            if let Some(line) = picker.record_pending() {
-                                picker.message = Some(line);
+                            if let Some(message) = picker.record_pending() {
+                                picker.events.change = Some(message);
                                 cx.notify();
                             }
                         })
@@ -287,7 +372,7 @@ impl Picker {
         }
     }
 
-    fn record_pending(&mut self) -> Option<String> {
+    fn record_pending(&mut self) -> Option<Message> {
         let edit = self.pending.take()?;
         if self.session.store_failure().is_some() {
             return None;
@@ -295,7 +380,7 @@ impl Picker {
         self.session
             .edit_settings(&edit)
             .err()
-            .map(|error| edit_line(&error))
+            .map(|error| unplaced(&error))
     }
 
     fn select_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
@@ -312,6 +397,23 @@ impl Picker {
             Remedy::ShowEvery => self.filter = Filter::Every,
         }
         cx.notify();
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Quiet,
+    Forward,
+    Close,
+}
+
+fn asked(events: &mut Events, Asking { link, unruled }: Asking, profiles: &[Profile]) -> Pending {
+    if let Some(why) = unruled {
+        events.start = Some(notice::unruled(&link, &why, profiles));
+    }
+    Pending {
+        link,
+        always: false,
     }
 }
 
@@ -424,16 +526,16 @@ impl Render for Picker {
         let select: Select = Rc::new(cx.listener(|picker, filter: &Filter, _, cx| {
             picker.select_filter(*filter, cx);
         }));
-        let dismiss = cx.listener(|picker, _: &ClickEvent, _, cx| picker.dismiss_link(cx));
         let on_menu: OnMenu = Rc::new(cx.listener(|picker, event: &MenuEvent, window, cx| {
             picker.menu_event(event, window, cx);
         }));
         let family = cx.theme().font_family.clone();
-        let mut children: Vec<AnyElement> = self.failure_lines(&palette);
+        let cards = self.cards(&palette, &family, window, cx);
+        let tight = !cards.is_empty();
+        let mut children: Vec<AnyElement> = Vec::new();
         let Self {
             session,
             images,
-            message,
             link,
             search,
             query,
@@ -457,8 +559,9 @@ impl Render for Picker {
                 filter: *filter,
             },
         );
-        *selected = kept(selected.as_ref(), &shown, layout, link.as_ref())
-            .map(|profile| profile.id.clone());
+        let pending = link.as_ref().map(|pending| &pending.link);
+        *selected =
+            kept(selected.as_ref(), &shown, layout, pending).map(|profile| profile.id.clone());
         let current = selected.as_ref().and_then(|id| {
             shown
                 .profiles()
@@ -490,10 +593,10 @@ impl Render for Picker {
         let (mut first_row, mut revealed) = (None, None);
         for block in blocks(&shown, columns) {
             let element = match block {
-                Block::Label(text) => zone_label(text, &palette).into_any_element(),
+                Block::Label(text) => zone_label(text, tight, &palette).into_any_element(),
                 Block::Separator => div()
-                    .mt(SPACE_2XL)
-                    .mb(SPACE_2XL - HAIRLINE)
+                    .mt(between(tight))
+                    .mb(between(tight) - HAIRLINE)
                     .mx(SPACE_M)
                     .h(HAIRLINE)
                     .bg(palette.line)
@@ -531,7 +634,7 @@ impl Render for Picker {
                 }))
         });
         let detail = current.map(|profile| Detail {
-            icon: drawing.images.icon(profile),
+            icon: drawing.images.icon(profile, ICON, window, cx),
             browser: profile.browser.clone(),
             account: profile.account.clone(),
         });
@@ -539,11 +642,15 @@ impl Render for Picker {
             Self::footer_button(FOLDERS_BUTTON, cap(FOLDERS, cx), &palette, cx),
             Self::footer_button(SETTINGS_BUTTON, cap(SETTINGS, cx), &palette, cx),
         ];
-        let hints = vec![
-            (Hint::Enter, OPEN),
-            (Hint::ShiftEnter, PRIVATE),
-            (Hint::Shortcut(MENU), MORE),
-        ];
+        let hints = [
+            Some((Hint::Enter, OPEN)),
+            Some((Hint::ShiftEnter, PRIVATE)),
+            pending.map(|_| (Hint::Shortcut(keys::ALWAYS), ALWAYS)),
+            Some((Hint::Shortcut(MENU), MORE)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         let menu = menu
             .as_ref()
             .map(|menu| menu_layer(menu, window.viewport_size(), &palette, &on_menu, cx));
@@ -556,25 +663,27 @@ impl Render for Picker {
             *filter,
             &select,
             &palette,
-        );
+        )
+        .when(tight, |this| this.pt(SPACE_XL));
         v_flex()
             .key_context(KEY_CONTEXT)
+            .capture_any_mouse_down(cx.listener(|picker, _: &MouseDownEvent, _, _| {
+                picker.touched();
+            }))
             .size_full()
             .bg(palette.window)
             .text_color(palette.text)
             .child(top)
-            .child(
-                v_flex()
-                    .flex_shrink_0()
-                    .px(GUTTER)
-                    .gap_3()
-                    .when_some(link.as_ref().map(banner_line), |this, line| {
-                        this.pt_3().child(link_banner(line, dismiss, cx))
-                    })
-                    .when_some(message.clone(), |this, line| {
-                        this.pt_3().child(text_line(line, palette.error))
-                    }),
-            )
+            .when(tight, |this| {
+                this.child(
+                    v_flex()
+                        .flex_shrink_0()
+                        .px(GUTTER)
+                        .pt(SPACE_XL)
+                        .gap(SPACE_M)
+                        .children(cards),
+                )
+            })
             .child(
                 div()
                     .relative()
@@ -587,7 +696,7 @@ impl Render for Picker {
                             .track_scroll(scroll)
                             .overflow_y_scroll()
                             .px(GUTTER)
-                            .pt(SPACE_3XL)
+                            .pt(if tight { SPACE_XL } else { SPACE_3XL })
                             .pb(SPACE_2XL)
                             .children(children)
                             .when_some(empty, |this, empty| {
@@ -609,6 +718,13 @@ impl Render for Picker {
     }
 }
 
+fn initials_of(profile: &Profile, palette: &Palette) -> Face {
+    Face::Initials {
+        letters: initials(&profile.name),
+        colours: palette.swatches[swatch(&profile.id)],
+    }
+}
+
 fn tile_element(
     placed: &Placed<'_>,
     drawing: &mut Drawing<'_>,
@@ -623,7 +739,10 @@ fn tile_element(
     let palette = drawing.palette;
     let selected = drawing.selected == Some(&profile.id);
     let face = match avatar(profile) {
-        Avatar::Picture(bytes) => Face::Picture(drawing.images.picture(profile, bytes)),
+        Avatar::Picture(bytes) => drawing
+            .images
+            .picture(profile, bytes, AVATAR, window)
+            .map_or_else(|| initials_of(profile, palette), Face::Picture),
         Avatar::Initials { letters, swatch } => Face::Initials {
             letters,
             colours: palette.swatches[swatch],
@@ -644,7 +763,7 @@ fn tile_element(
     let look = Look {
         label: format!("{} in {}", profile.name, profile.browser),
         face,
-        badge: drawing.images.icon(profile),
+        badge: drawing.images.icon(profile, BADGE, window, cx),
         digit,
         selected,
         name: Name {
@@ -688,26 +807,99 @@ fn tile_element(
 }
 
 impl Picker {
-    fn failure_lines(&self, palette: &Palette) -> Vec<AnyElement> {
-        self.session
-            .store_failure()
-            .map(|failure| store_line(failure))
+    fn cards(
+        &self,
+        palette: &Palette,
+        family: &SharedString,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let held = Held {
+            unreadable: self
+                .session
+                .store_failure()
+                .map(|failure| unreadable(failure)),
+            unread: self.session.failures().iter().map(unread).collect(),
+            unclaimed: self.setbacks.unclaimed.as_ref().map(unclaimed),
+            font: self.setbacks.font.as_ref().map(unfonted),
+        };
+        stacked(held, &self.events, self.link.as_ref())
             .into_iter()
-            .chain(
-                self.session
-                    .failures()
-                    .iter()
-                    .map(|failure| explained(failure)),
-            )
-            .chain(self.setbacks.unclaimed.as_ref().map(unclaimed_line))
-            .chain(
-                self.setbacks
-                    .font
-                    .as_ref()
-                    .map(|font| font_line(font).to_owned()),
-            )
-            .map(|line| text_line(line, palette.error).pb_2().into_any_element())
+            .enumerate()
+            .map(|(index, Card { slot, body })| {
+                let (content, cause) = match body {
+                    Body::Text(message) => {
+                        let cause = message.cause.clone();
+                        let message = fitted_message(message, slot.dismissible(), family, window);
+                        (Content::Text(message), cause)
+                    }
+                    Body::Link(pending) => (
+                        Content::Link {
+                            address: fitted_address(&pending.link, family, window),
+                            always: pending.always,
+                        },
+                        None,
+                    ),
+                };
+                let bounds = Rc::new(Cell::new(Bounds::default()));
+                let hovered_bounds = Rc::clone(&bounds);
+                let handlers = CardHandlers {
+                    toggle: Box::new(cx.listener(|picker, _: &ClickEvent, _, cx| {
+                        picker.toggle_always(cx);
+                    })),
+                    hover: Box::new(cx.listener(move |picker, hovered: &bool, _, cx| {
+                        if let Some(cause) = &cause {
+                            let mut tip = Tip::above(
+                                TipOwner::Card(index),
+                                cause.clone(),
+                                hovered_bounds.get(),
+                            );
+                            tip.wide = true;
+                            picker.hover_tip(*hovered, tip, cx);
+                        }
+                    })),
+                    bounds: Box::new(move |card: Bounds<Pixels>, _: &mut Window, _: &mut App| {
+                        bounds.set(card);
+                    }),
+                    dismiss: slot
+                        .dismissible()
+                        .then(|| Self::dismiss_button(slot, palette, cx)),
+                };
+                card(
+                    CardLook {
+                        index,
+                        slot,
+                        content,
+                    },
+                    palette,
+                    handlers,
+                )
+            })
             .collect()
+    }
+
+    fn dismiss_button(slot: Slot, palette: &Palette, cx: &Context<Self>) -> AnyElement {
+        let bounds = Rc::new(Cell::new(Bounds::default()));
+        let hovered_bounds = Rc::clone(&bounds);
+        let id = slot.id();
+        icon_button(
+            IconButton {
+                id,
+                icon: IconName::X,
+                label: DISMISS,
+                fill: palette.hover_popover,
+                click: cx.listener(move |picker, _: &ClickEvent, _, cx| picker.dismiss(slot, cx)),
+                hover: cx.listener(move |picker, hovered: &bool, _, cx| {
+                    let tip = Tip::above(TipOwner::Button(id), DISMISS, hovered_bounds.get());
+                    picker.hide_tip(cx);
+                    picker.hover_tip(*hovered, tip, cx);
+                }),
+                bounds: move |button: Bounds<Pixels>, _: &mut Window, _: &mut App| {
+                    bounds.set(button);
+                },
+            },
+            palette,
+        )
     }
 
     fn footer_button(
@@ -729,6 +921,7 @@ impl Picker {
                 id,
                 icon,
                 label,
+                fill: palette.hover,
                 click: cx.listener(move |picker, _: &ClickEvent, window, cx| {
                     picker.hide_tip(cx);
                     open(picker, window, cx);
@@ -770,11 +963,15 @@ const SETTINGS_BUTTON: FooterPlace = FooterPlace {
     open: Picker::open_settings,
 };
 
-fn zone_label(text: String, palette: &Palette) -> Div {
+const fn between(tight: bool) -> Pixels {
+    if tight { SPACE_M } else { SPACE_2XL }
+}
+
+fn zone_label(text: String, tight: bool, palette: &Palette) -> Div {
     div()
         .flex_shrink_0()
         .pl(SPACE_M)
-        .mb(SPACE_M)
+        .mb(if tight { SPACE_XS } else { SPACE_M })
         .text_size(SMALL)
         .line_height(LINE)
         .font_weight(FontWeight::MEDIUM)
@@ -790,31 +987,4 @@ pub fn release(holder: Option<&Holder>) {
 
 pub fn text_line(line: String, colour: Hsla) -> Div {
     div().text_sm().text_color(colour).child(line)
-}
-
-fn link_banner(
-    line: String,
-    dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> Div {
-    let theme = cx.theme();
-    h_flex()
-        .gap_2()
-        .px_3()
-        .py_1()
-        .rounded_md()
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.secondary)
-        .child(Icon::new(gpui_kit::component::IconName::Globe))
-        .child(div().flex_1().min_w_0().truncate().text_sm().child(line))
-        .child(
-            Button::new("dismiss-link")
-                .ghost()
-                .xsmall()
-                .icon(gpui_kit::component::IconName::Close)
-                .tooltip(DISMISS_LINK)
-                .accessibility_label(DISMISS_LINK)
-                .on_click(dismiss),
-        )
 }

@@ -14,13 +14,13 @@ pub enum BrowserDirError {
     Directory(#[from] DirectoryError),
     #[error("The folder {} holds no browser profile file", path.display())]
     NotFirefoxDirectory { path: PathBuf },
-    #[error("The browser's profile file at {} cannot be read", path.display())]
+    #[error("The browser’s profile file at {} cannot be read", path.display())]
     Unreadable {
         path: PathBuf,
         #[source]
         source: io::Error,
     },
-    #[error("The browser's profile file at {} was refused", path.display())]
+    #[error("The browser’s profile file at {} was refused", path.display())]
     Refused {
         path: PathBuf,
         #[source]

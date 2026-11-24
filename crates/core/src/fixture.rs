@@ -11,7 +11,7 @@ use crate::catalog::{FirefoxPicture, Picture, Profile, ProfileId};
 use crate::installed::{Command, Identifier};
 use crate::launch::{Host, Link};
 use crate::layout::{Edit, FolderIcon, FolderId, Site};
-use crate::locate::Directories;
+use crate::locate::{Directories, Privacy};
 use crate::settings::{BrowserId, Position, SettingsEdit, Theme};
 use crate::table::{BrowserEntry, Family};
 
@@ -98,6 +98,18 @@ impl Directories for Folders {
 
     fn launcher_dir(&self) -> Result<PathBuf, io::Error> {
         Ok(self.launcher_dir.clone())
+    }
+}
+
+pub struct Unguarded;
+
+impl Privacy for Unguarded {
+    fn keep_dir_private(&self, _: &Path) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn keep_file_private(&self, _: &Path) -> io::Result<()> {
+        Ok(())
     }
 }
 

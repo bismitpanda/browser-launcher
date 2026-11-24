@@ -1,15 +1,18 @@
 mod browsers;
 mod starter;
 
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use browser_launcher_core::installed::Identifier;
-use browser_launcher_core::locate::{Directories, LAUNCHER_DIR, existing_dirs};
+use browser_launcher_core::locate::{Directories, LAUNCHER_DIR, Privacy, existing_dirs};
 use browser_launcher_core::table::{BrowserEntry, WindowsBase};
 use known_folders::{KnownFolder, get_known_folder_path};
 
 pub use self::browsers::WindowsBrowsers;
 pub use self::starter::WindowsStarter;
+
+pub const LINKS_BY_CALLBACK: bool = false;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LauncherDirError {
@@ -42,6 +45,20 @@ impl WindowsDirectories {
             WindowsBase::ProgramFiles => self.program_files.clone(),
             WindowsBase::ProgramFilesX86 => self.program_files_x86.clone(),
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WindowsPrivacy;
+
+// NOTE: the per-user local application data folder's own access control keeps this private.
+impl Privacy for WindowsPrivacy {
+    fn keep_dir_private(&self, _: &Path) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn keep_file_private(&self, _: &Path) -> io::Result<()> {
+        Ok(())
     }
 }
 

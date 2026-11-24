@@ -9,7 +9,7 @@ Where a profile's command and arguments come from is in [browsers.md](browsers.m
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Argument list    | `crates/core/src/launch.rs` → `arguments`, `launch`, `LaunchRequest`, `Starter`, `StartError`                                                                 |
 | Launch arguments | `crates/core/src/table/entry.rs` → `launch_arguments`, `LaunchArguments`, `ProfileSelector`; each entry's `launch` in `crates/core/src/table/known.rs`        |
-| Link             | `crates/core/src/launch/link.rs` → `Link`, `LinkError`, `shortened`; `crates/core/src/launch.rs` → `Host`                                                     |
+| Link             | `crates/core/src/launch/link.rs` → `Link`, `LinkParts`, `LinkError`, `shortened`, `printable`; `crates/core/src/launch.rs` → `Host`                                        |
 | Detached start   | `crates/platform/src/start.rs` → `start_detached`; `crates/platform/src/unix.rs` → `UnixStarter`; `crates/platform/src/windows/starter.rs` → `WindowsStarter` |
 | Tests            | `crates/core/tests/launch.rs`, and the stand-in tests in `crates/platform/src/unix.rs` and `crates/platform/src/windows/starter.rs`                           |
 
@@ -20,7 +20,9 @@ Where a profile's command and arguments come from is in [browsers.md](browsers.m
   - A table entry's arguments are its own, so a browser with another private flag says so in its entry; an unlisted browser or one added by hand takes its family's defaults (`launch_arguments`).
   - The arguments are handed to the system as a list; no shell splits or expands them.
 - **A `Link` is built only by parsing, and parses only as an `http` or `https` URL**; the argument is the parsed URL's own text, normalised by the `url` crate, never the text as given.
-  - A refusal names the text quoted, escaped and shortened to 80 characters around an ellipsis (`LinkError`, `shortened`); the same shortening names a pending link in the window.
+  - A refusal names the text quoted, escaped and shortened to 80 characters around an ellipsis (`LinkError`, `shortened`).
+- **A link splits into its scheme, its host, its port and the rest, leaving out any user name and password** (`Link::parts`), which the window draws apart ([window.md](window.md)); the browser receives the whole link.
+- **A refused text is escaped for showing, whole, by `printable`**, and the window quotes and cuts it to the room it has.
 - **A link's site is its exact host as the parser gives it** (`Link::host`): lower case, international names in their ASCII form, an IPv6 address in brackets, and no scheme, user, port or path, so `mail.google.com` and `docs.google.com` are two sites.
   - A `Host` is built only from a link or read back from the launcher's database, where site rules and the last profile for a site are kept by it ([store.md](store.md)).
 - **`start_detached` carries the detach invariant of [AGENTS.md](../AGENTS.md) on each system**: on Linux and macOS the browser leads a process group of its own (`process_group(0)`); on Windows it gets `DETACHED_PROCESS` and `CREATE_NEW_PROCESS_GROUP`, so it opens no console.

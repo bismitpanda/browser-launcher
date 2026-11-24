@@ -55,7 +55,7 @@ impl SettingsForm {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
             program: cx.new(|cx| {
-                InputState::new(window, cx).placeholder("Full path to the browser's program")
+                InputState::new(window, cx).placeholder("Full path to the browser’s program")
             }),
             data_folder: cx.new(|cx| {
                 InputState::new(window, cx).placeholder("Folder the browser keeps its profiles in")
@@ -158,7 +158,7 @@ pub fn settings_dialog(
                         env!("CARGO_PKG_LICENSE")
                     ))
                     .child(
-                        "A browser's files are only ever read: the launcher never changes them.",
+                        "A browser’s files are only ever read: the launcher never changes them.",
                     ),
                 None,
                 danger,
@@ -271,7 +271,7 @@ fn path_row(
     window: &Window,
 ) -> Div {
     let (id, name, chooser) = match field {
-        PathField::Program => ("choose-program", PROGRAM, "Choose the browser's program"),
+        PathField::Program => ("choose-program", PROGRAM, "Choose the browser’s program"),
         PathField::DataFolder => ("choose-data-folder", DATA_FOLDER, "Choose the data folder"),
     };
     let choose = window.listener_for(picker, move |_: &mut Picker, _: &ClickEvent, window, cx| {

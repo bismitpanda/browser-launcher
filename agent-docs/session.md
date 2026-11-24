@@ -9,7 +9,8 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Session           | `crates/core/src/session.rs` → `Session`, `Launched`, `Shown`, `Browser`, `RefreshFailure`, `SessionError`, `browsers`, `described`        |
 | View              | `crates/core/src/session/view.rs` → `view`, `View`, `Filter`, `QUICK_ROW`                                                                  |
-| Selection         | `crates/core/src/session/selection.rs` → `default_selection`, `kept`, `moved`, `Step`, `by_digit`                                          |
+| Selection         | `crates/core/src/session/selection.rs` → `default_selection`, `kept`, `moved`, `Step`, `by_digit`, `arriving`, `Arriving`                  |
+| Arriving links    | `crates/core/src/session/arrival.rs` → `Session::deliver`, `Session::arrive`, `Session::start_unasked`, `Opening` ([instance.md](instance.md)) |
 | Capability traits | `crates/core/src/locate.rs` → `Directories`; `crates/core/src/installed.rs` → `InstalledBrowsers`; `crates/core/src/launch.rs` → `Starter` |
 | System wiring     | `crates/platform/src/lib.rs` → `directories`, `installed_browsers`, `starter`; `crates/app/src/picker.rs` → `SystemSession`                |
 | Tests             | `crates/core/src/session/tests.rs`, `crates/core/src/session/view/tests.rs`, `crates/core/src/session/selection/tests.rs`                  |
@@ -27,9 +28,10 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 - **A launch names a profile by id**, and an id the catalog does not hold is refused (`SessionError::NoSuchProfile`); the profile's own command and arguments do the rest ([launch.md](launch.md)).
 - **A start that succeeded is recorded; one that failed records nothing** (`Session::launch`): the caller passes the time and whether "always use this profile" was chosen, and nothing in `core` reads a clock.
   - The record is one layout edit, `Edit::RecordLaunch`, under the store's rules ([store.md](store.md)).
-  - A record that is refused or fails does not undo the start: the launch succeeds and carries the reason (`Launched::unrecorded`), which the window shows as one line.
+  - A record that is refused or fails does not undo the start: the launch succeeds and carries the reason (`Launched::unrecorded`), which the window shows as a card ([window.md](window.md)).
   - With a database that failed to open, a launch starts the browser and records nothing, and that is no failure of the launch.
 - **What is recorded is read from the layout**: the uses (`Layout::uses`), the rules (`Layout::rules`, `rule_for`) and the profile last used for a host (`last_opened_for`); with a database that failed to open they are empty.
+- **The session keeps the rules each refresh's reconciling dropped**, in memory, so an arriving link for such a site is told its profile is gone rather than asked as if it had no rule (`Session::arriving`, [instance.md](instance.md)).
 - **Deleting a folder through the session gives back the value that restores it** (`Session::delete_folder`); applying it is the layout edit `Edit::RestoreFolder`, and keeping or dropping it is the caller's choice.
 - **`browsers()` lists every installation found and every browser added by hand, without repeats**, the latter with no family when its folder cannot be read, so the window tells "no browser found" from "no profile".
   - A repeat is a name and family listed before, and the first one's icon is kept.

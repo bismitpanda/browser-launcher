@@ -11,10 +11,10 @@ use std::{fs, thread};
 use proptest::prelude::*;
 
 use super::{
-    CLAIM_FILE, Claim, ClaimError, Holder, LONGEST_REQUEST, REPLY_WAIT, Refusal, Request, Requests,
-    claim,
+    CLAIM_FILE, Claim, ClaimError, Holder, LONGEST_LINE, LONGEST_REQUEST, REPLY_WAIT, Refusal,
+    Request, Requests, claim,
 };
-use crate::fixture::launcher_at;
+use crate::fixture::{Unguarded, launcher_at};
 use crate::installed::Identifier;
 use crate::launch::Link;
 use crate::locate::Directories;
@@ -43,14 +43,19 @@ fn claimed(launcher_dir: &Path) -> Claim {
 }
 
 fn claimed_with(launcher_dir: &Path, request: &Request) -> Claim {
-    claim(&launcher_at(launcher_dir), request, |_| {})
+    claim(&launcher_at(launcher_dir), &Unguarded, request, |_| {})
 }
 
 fn holding(launcher_dir: &Path) -> (Holder, Receiver<Request>) {
     let (sender, received) = mpsc::channel();
-    match claim(&launcher_at(launcher_dir), &Request::Show, move |request| {
-        sender.send(request).ok();
-    }) {
+    match claim(
+        &launcher_at(launcher_dir),
+        &Unguarded,
+        &Request::Show,
+        move |request| {
+            sender.send(request).ok();
+        },
+    ) {
         Claim::Holding(holder) => (holder, received),
         other => panic!("the first claimant does not hold the role: {other:?}"),
     }
@@ -60,12 +65,21 @@ fn claim_file(launcher_dir: &Path) -> PathBuf {
     launcher_dir.join(CLAIM_FILE)
 }
 
+const INVENTED_TOKEN: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+
+fn named(launcher_dir: &Path) -> (u16, String) {
+    let text = fs::read_to_string(claim_file(launcher_dir)).unwrap();
+    let (port, token) = text.trim_end().split_once(' ').unwrap();
+    (port.parse().unwrap(), token.to_owned())
+}
+
 fn named_port(launcher_dir: &Path) -> u16 {
-    fs::read_to_string(claim_file(launcher_dir))
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap()
+    named(launcher_dir).0
+}
+
+fn asked(launcher_dir: &Path, line: &str) -> String {
+    let (port, token) = named(launcher_dir);
+    said_back(port, &format!("{token} {line}"))
 }
 
 fn connect(port: u16) -> TcpStream {
@@ -91,7 +105,11 @@ fn a_refused_port() -> u16 {
 }
 
 fn name_port(launcher_dir: &Path, port: u16) {
-    fs::write(claim_file(launcher_dir), format!("{port}\n")).unwrap();
+    fs::write(
+        claim_file(launcher_dir),
+        format!("{port} {INVENTED_TOKEN}\n"),
+    )
+    .unwrap();
 }
 
 fn serving(serve: impl FnOnce(TcpStream) + Send + 'static) -> u16 {
@@ -114,7 +132,7 @@ fn a_first_claimant_holds_the_role_and_names_the_port_it_listens_on() {
     let (_holder, _) = holding(launcher_dir.path());
 
     assert_eq!(
-        said_back(named_port(launcher_dir.path()), "show\n"),
+        asked(launcher_dir.path(), "show\n"),
         "browser-launcher holds the window\n"
     );
 }
@@ -226,7 +244,7 @@ fn a_holder_closes_the_connection_without_a_reply_to_an_ended_link_line_past_the
         link_of_line_length(LONGEST_REQUEST + 1).as_str()
     );
 
-    assert_eq!(said_back(named_port(launcher_dir.path()), &line), "");
+    assert_eq!(asked(launcher_dir.path(), &line), "");
     assert!(received.try_recv().is_err());
 }
 
@@ -381,10 +399,7 @@ fn a_holder_closes_the_connection_without_a_reply_to_a_line_whose_link_is_refuse
     let (_holder, received) = holding(launcher_dir.path());
 
     assert_eq!(
-        said_back(
-            named_port(launcher_dir.path()),
-            "open file:///srv/wren/ledger.txt\n"
-        ),
+        asked(launcher_dir.path(), "open file:///srv/wren/ledger.txt\n"),
         ""
     );
     assert!(received.try_recv().is_err());
@@ -397,7 +412,7 @@ fn a_holder_closes_a_connection_whose_line_runs_past_the_longest_request_without
     let mut stream = connect(named_port(launcher_dir.path()));
     let started = Instant::now();
 
-    stream.write_all(&vec![b'w'; LONGEST_REQUEST + 1]).unwrap();
+    stream.write_all(&vec![b'w'; LONGEST_LINE + 1]).unwrap();
     stream.read_to_end(&mut Vec::new()).ok();
 
     assert!(started.elapsed() < REPLY_WAIT / 2);
@@ -409,17 +424,14 @@ fn a_holder_closes_the_connection_without_a_reply_to_a_line_that_is_no_request()
     let launcher_dir = tempfile::tempdir().unwrap();
     let (_holder, _) = holding(launcher_dir.path());
 
-    assert_eq!(
-        said_back(named_port(launcher_dir.path()), "open the kettle\n"),
-        ""
-    );
+    assert_eq!(asked(launcher_dir.path(), "open the kettle\n"), "");
 }
 
 #[test]
 fn a_holder_keeps_answering_after_a_line_that_is_no_request() {
     let launcher_dir = tempfile::tempdir().unwrap();
     let (_holder, received) = holding(launcher_dir.path());
-    said_back(named_port(launcher_dir.path()), "SHOW\n");
+    asked(launcher_dir.path(), "SHOW\n");
 
     assert!(matches!(claimed(launcher_dir.path()), Claim::Answered));
     assert_eq!(received.recv_timeout(REPLY_WAIT * 5), Ok(Request::Show));
@@ -432,9 +444,56 @@ fn a_file_naming_a_port_that_refuses_the_connection_is_taken_over() {
 
     assert!(is_holding(&claimed(launcher_dir.path())));
     assert_eq!(
-        said_back(named_port(launcher_dir.path()), "show\n"),
+        asked(launcher_dir.path(), "show\n"),
         "browser-launcher holds the window\n"
     );
+}
+
+#[test]
+fn a_request_carrying_the_claims_token_is_served() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (_holder, received) = holding(launcher_dir.path());
+
+    assert_eq!(
+        asked(launcher_dir.path(), "open https://tessel.example/ledger\n"),
+        "browser-launcher holds the window\n"
+    );
+    assert_eq!(
+        received.recv_timeout(REPLY_WAIT * 5),
+        Ok(Request::Open(link("https://tessel.example/ledger")))
+    );
+}
+
+#[test]
+fn a_request_without_the_claims_token_gets_no_reply_and_reaches_nothing() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (_holder, received) = holding(launcher_dir.path());
+    let port = named_port(launcher_dir.path());
+    let lines = [
+        format!("{INVENTED_TOKEN} open https://tessel.example/ledger\n"),
+        "open https://tessel.example/ledger\n".to_owned(),
+        "show\n".to_owned(),
+        " open https://tessel.example/ledger\n".to_owned(),
+    ];
+
+    for line in lines {
+        assert_eq!(said_back(port, &line), "", "{line:?}");
+    }
+    assert!(received.recv_timeout(REPLY_WAIT).is_err());
+}
+
+#[test]
+fn a_file_naming_a_port_without_a_token_is_taken_over_without_asking_that_port() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (_old, received) = holding(launcher_dir.path());
+    fs::write(
+        claim_file(launcher_dir.path()),
+        format!("{}\n", named_port(launcher_dir.path())),
+    )
+    .unwrap();
+
+    assert!(is_holding(&claimed(launcher_dir.path())));
+    assert!(received.try_recv().is_err());
 }
 
 #[test]
@@ -528,7 +587,7 @@ fn a_holder_leaves_a_file_that_names_another_port_at_the_end() {
 #[test]
 fn a_launcher_whose_folder_cannot_be_found_runs_unclaimed() {
     assert!(matches!(
-        claim(&NoLauncherDir, &Request::Show, |_| {}),
+        claim(&NoLauncherDir, &Unguarded, &Request::Show, |_| {}),
         Claim::Unclaimed(ClaimError::LauncherDirUnresolved { .. })
     ));
 }
@@ -586,7 +645,7 @@ fn a_holder_that_stopped_answering_does_not_answer_a_start() {
 
     holder.stop_answering();
 
-    assert_eq!(said_back(named_port(launcher_dir.path()), "show\n"), "");
+    assert_eq!(asked(launcher_dir.path(), "show\n"), "");
     assert!(received.try_recv().is_err());
 }
 
@@ -599,7 +658,7 @@ fn a_holder_that_answers_again_answers_a_start() {
     holder.answer_again();
 
     assert_eq!(
-        said_back(named_port(launcher_dir.path()), "show\n"),
+        asked(launcher_dir.path(), "show\n"),
         "browser-launcher holds the window\n"
     );
     assert_eq!(received.recv_timeout(REPLY_WAIT * 5), Ok(Request::Show));

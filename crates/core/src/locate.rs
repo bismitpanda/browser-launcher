@@ -1,5 +1,6 @@
 use std::error::Error;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use crate::installed::Identifier;
 use crate::table::{BrowserEntry, Linux, LinuxBase, Location};
@@ -12,6 +13,12 @@ pub trait Directories {
     fn data_dirs(&self, entry: &BrowserEntry, through: Identifier) -> Vec<PathBuf>;
 
     fn launcher_dir(&self) -> Result<PathBuf, Self::LauncherDirError>;
+}
+
+pub trait Privacy {
+    fn keep_dir_private(&self, dir: &Path) -> io::Result<()>;
+
+    fn keep_file_private(&self, file: &Path) -> io::Result<()>;
 }
 
 pub fn existing_dirs<Base: Copy>(

@@ -15,7 +15,7 @@ A browser's files are only ever read. The arrangement lives in a file of the lau
 - Show every profile of every browser in one grid, with the name and picture the browser itself shows.
 - Search by name or account, file profiles into folders, and pin the ones used most.
 - Start a browser in the chosen profile, or in a private window of it.
-- Act as the system's web browser: a link opened anywhere asks which profile it goes to.
+- Act as the system's web browser: a link opened anywhere asks which profile it goes to, or opens at once, with no window, in the profile chosen to always open its site.
 - Raise the window that is already open when it is started a second time.
 
 ## Browsers

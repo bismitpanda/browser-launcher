@@ -24,7 +24,7 @@ use crate::settings::{
 };
 use crate::store::layout_tables::{FILED, FOLDERS, PINNED, USES};
 use crate::store::settings_tables::{ADDED, CLOSE_AFTER_LAUNCH, THEME, WINDOW};
-use crate::store::{DATABASE_FILE, EditError, SCHEMA, Store, StoreError, version_one};
+use crate::store::{DATABASE_FILE, EditError, SCHEMA, Store, StoreError, scratch_in, version_one};
 use crate::table::BrowserEntry;
 
 const UNCLEAN_FLAG_BYTE: usize = 9;
@@ -318,6 +318,34 @@ fn migrated_settings() -> Settings {
             data_dir: PathBuf::from("/srv/wren/Kiln"),
         }],
     }
+}
+
+#[test]
+fn the_scratch_folder_is_made_in_the_launchers_folder_and_an_open_leaves_only_the_database() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    edited(
+        &mut open(launcher_dir.path()),
+        &[create("Harbour", FolderIcon::Briefcase)],
+    );
+
+    let scratch = scratch_in(launcher_dir.path()).unwrap();
+    let made_in = scratch.path().parent().map(Path::to_path_buf);
+    drop(scratch);
+    drop(open(launcher_dir.path()));
+
+    assert_eq!(
+        (
+            made_in,
+            fs::read_dir(launcher_dir.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect::<Vec<_>>()
+        ),
+        (
+            Some(launcher_dir.path().to_path_buf()),
+            vec!["launcher.redb".into()]
+        )
+    );
 }
 
 #[test]

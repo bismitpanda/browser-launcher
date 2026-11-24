@@ -7,31 +7,56 @@ What a link may be is in [launch.md](launch.md), the window that shows it in [wi
 
 | Concern            | Where                                                                                                                                                                               |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claim and requests | `crates/core/src/instance.rs` → `claim`, `Claim`, `ClaimError`, `Holder`, `Request`, `Refusal`, `Requests`, `CLAIM_FILE`, `REPLY`, `LONGEST_REQUEST`, `LONGEST_REPLY`, `REPLY_WAIT` |
-| Command line       | `crates/app/src/link.rs` → `Arguments`, `arrival`, `Arrival`, `handed_over`, `closing`, `closes_after_start`, `banner_line`, `handed_refusal_line`                                  |
-| Wiring             | `crates/app/src/main.rs` → `main`, `answer`; `crates/app/src/picker.rs` → `may_close`, `release`                                                                                    |
-| Tests              | `crates/core/src/instance/tests.rs`, `crates/app/src/link/tests.rs`                                                                                                                 |
+| Claim and requests | `crates/core/src/instance.rs` → `claim`, `Claim`, `ClaimError`, `Holder`, `Token`, `Request`, `Refusal`, `Requests`, `CLAIM_FILE`, `REPLY`, `LONGEST_REQUEST`, `LONGEST_LINE`, `REPLY_WAIT` |
+| Private folder     | `crates/core/src/locate.rs` → `Privacy`; `crates/platform/src/unix.rs` → `UnixPrivacy`; `crates/platform/src/windows.rs` → `WindowsPrivacy`                                     |
+| Command line       | `crates/app/src/link.rs` → `Arguments`, `arrival`, `Arrival`, `handed_over`, `closes_after_start`; `crates/app/src/notice.rs` → `refused_link`, `handed_refusal`                    |
+| Arriving link      | `crates/core/src/session/selection.rs` → `arriving`, `Arriving`; `crates/core/src/session/arrival.rs` → `deliver`, `arrive`, `start_unasked`, `Delivered`, `Asking`, `Unruled`, `Opening` |
+| Wiring             | `crates/app/src/main.rs` → `main`, `take_waiting`, `held_open`, `answer`; `crates/app/src/link.rs` → `Opened`, `BARE_START_GRACE`; `crates/app/src/picker.rs` → `answer`, `Answer`, `may_close`, `quit`, `release` |
+| Tests              | `crates/core/src/instance/tests.rs`, `crates/core/src/session/tests.rs`, `crates/platform/src/unix.rs`, `crates/app/src/link/tests.rs`                                            |
 
 ## Rules
 
 - **The claim is made before the session exists**, so a second start ends before it opens the launcher's database or reads any profile (`main`).
-- **The claim is a file in the launcher's folder, `instance.port`, naming a port on the loopback address that the running launcher listens on** (`CLAIM_FILE`).
+- **The claim is a file in the launcher's folder, `instance.port`, of one line: the port on the loopback address the running launcher listens on, a space and a token** (`CLAIM_FILE`).
   - It is plain `std::net`, the same on every system, so it lives in `core`.
+- **A request counts only when its line starts with the claim's token**, so another user of the machine, who can reach the loopback port but not read the claim, cannot make the launcher start, show or raise anything.
+  - The token is 16 bytes from the operating system's secure random source through the `getrandom` crate (`Token::new`); it is compared without branching on its bytes and never written into a message, an error or a log.
+  - When no randomness can be had, no token can be made, and the launcher runs unclaimed with that reason (`ClaimError::NoRandomness`).
+  - A line with another token, none, or the old format of a port alone is ignored like any line that is no request: no reply, nothing reached.
+  - A claim file naming no token is stale, as one naming no port is, and the claimant takes it over.
+  - A process running as the same person can read the claim and so can always hand the launcher a link; that is how links arrive, and it is no boundary.
+- **The launcher's folder, which holds the claim and the database, is readable by this person alone** (`Privacy`, which `platform` provides).
+  - On Linux and macOS the folder is set to mode 0700 at every claim, narrowing one that already exists, and the claim file to 0600 before it holds the token; a failure is its own case (`LauncherDirUnprotected`) and leaves the launcher unclaimed.
+  - On Windows the folder sits under the per-user local application data folder, whose access control already admits only this person, the system and administrators; that is what is relied on there.
 - **A second start sends one request line and must read the launcher's fixed reply** (`REPLY`) within `REPLY_WAIT`; only then does it exit, with status 0.
   - Anything else (no file, a number that is no port, nothing listening, a program that is not the launcher on a reused port, no reply) and it takes the claim over and opens its own window.
 - **The holder serves each connection on a thread of its own**, so one idle connection cannot make a live holder look stale.
 - **A request is `show`, `open <link>` or `refused <case>`** (`Request`); a refused one carries a fixed case (`Refusal`) and no text from the command line or the connection.
   - The holder parses an `open` line through `Link` again; a line it does not read gets no reply.
   - A request line longer than `LONGEST_REQUEST` is replaced by the too-long refusal before it is sent; a reply is read up to `LONGEST_REPLY`.
-- **Requests reach the window through `Requests`**, a queue under a `Mutex` with the waker of the app's `answer` loop; each request is shown, and the window is raised and activated.
+- **Requests reach the window through `Requests`**, a queue under a `Mutex` with the waker of the app's `answer` loop; a request the window must show raises and activates it (`Picker::answer` says which).
   - The kit's own channel is `#[doc(hidden)]`, so the queue is plain `std` and polled with `future::poll_fn`.
-- **Closing the window drops no accepted link.** Before the window closes, whether the person closes it or a start closes it, the holder stops answering, and a request already waiting is shown instead of closing (`closing`, `may_close`); otherwise the claim is released before the window is removed.
+- **Closing the window drops no accepted link.** Before the window closes, whether the person closes it or a start closes it, the holder stops answering and answers each request already waiting (`may_close`); one the window must show keeps it open, and otherwise the claim is released before the window is removed.
   - `Holder::release` deletes the file only while it still names this launcher's port.
+- **Quitting the application drops no accepted link either** (`Picker::quit`, through `on_app_quit`): the holder stops answering, then each waiting link is started and the claim is released.
+  - A link whose site has a rule starts in that profile; any other starts in the profile the window would have selected for it, the profile last used for its site or else the first of the quick row (`Session::start_unasked`), because no window is left to ask and a link the person clicked should open.
+  - A start that fails there, or a link with no profile to open in, is written to standard error; a waiting `show` or refusal ends with the application.
+- **What to do with an arriving link is decided by one pure function, `arriving`**: start it by its site's rule when the rule's profile is in the catalog, ask when the site has none, and ask with the reason when the rule names a profile the catalog lacks (`Session::arriving`).
+  - A rule a refresh dropped, its folder read whole without that profile, counts as one naming a profile the catalog lacks.
+  - A rule whose profile is missing because its browser's profiles could not be read this time is a case of its own (`Arriving::RuleUnread`), told apart from a profile no longer there.
+  - All three entrances go through `Session::deliver`, which starts the profile with the link through `Session::launch` as an ordinary open does, so the use and the site's last profile are recorded; a rule is never removed by a failed start.
+  - **At start** the link given and every request already waiting are folded into one `Opening` (`Session::arrive`); a window opens only when one of them needs it, and when none does the holder stops answering, takes what slipped in, and the program ends with no window, before the application runs.
+  - A start with no argument opens its window and keeps it (`Opening::started_plainly`), except where the system delivers links by callback (`links_by_callback`, which `platform` states: macOS alone).
+  - **From a second start or the system's callback** the open window refreshes, decides, and on a start by the rule stays as it is and does not come forward.
+  - When the rule's profile is gone, unread or fails to start, the window opens or comes forward with the link pending and a card saying why (`Unruled`); a new link without a rule leaves earlier cards as they are.
 - **A launcher that cannot make the claim opens its window and says why** (`Claim::Unclaimed`); a second start then opens a second window.
-- **The command line takes one optional link** (`Arguments`, through `clap`): a link that parses becomes the pending link; text that does not, or more than one argument, opens the window with a line saying why, and reaches no browser (`arrival`).
-  - A second start hands its link over as `open`, and a refused argument as the not-a-link case, which the open window shows as a fixed line (`handed_over`, `handed_refusal_line`).
-- **A pending link is named in a banner above the grid, carried by every way of starting a profile, replaced by a newer one and dismissible**; after the start that delivered it, the window closes whatever the setting says (`closes_after_start`).
+- **The command line takes one optional link** (`Arguments`, through `clap`): a link that parses arrives as above; text that does not, or more than one argument, opens the window with a card saying why, and reaches no browser (`arrival`).
+  - A second start hands its link over as `open`, and a refused argument as the not-a-link case, which the open window shows as a fixed card (`handed_over`, `handed_refusal`).
+- **A pending link is shown in its card ([window.md](window.md)), carried by every way of starting a profile, replaced by a newer one and dropped by dismissing its card**; after the start that delivered it, the window closes whatever the setting says (`closes_after_start`).
 - **A link the system hands over by callback takes the same path**: `on_open_urls` pushes each URL that parses as a link into `Requests`. In the pinned GPUI only macOS calls it; it is registered on every system, and Linux and Windows pass a link on the command line.
+  - On a system that delivers links by callback, a start with no argument may be the system starting the launcher for a link. The pinned macOS platform calls the launch closure from `applicationDidFinishLaunching:` and the callback from `application:openURLs:`, and AppKit orders the two, so that start decides both ways.
+  - A link already waiting when the launch closure runs is folded in before any window opens (`main`); when its rule started it, the session is dropped, the claim released and the process ends through `process::exit`.
+  - A window opened with nothing to show that, within `BARE_START_GRACE` and before any key or press in it, receives a link its rule starts, closes (`Answer::Close`); it was opened only for that link.
 
 ## Deliberate limits
 
@@ -39,5 +64,7 @@ What a link may be is in [launch.md](launch.md), the window that shows it in [wi
 - **A launcher killed without closing leaves `instance.port` naming a dead port**, and the next start takes it over.
 - **A URL the system's callback hands over that is not a link is dropped without a line.**
 - **An argument that is not UTF-8 is refused by the command-line parser**, which ends with status 2 and opens no window.
-- **Quitting the application without closing the window first (`on_app_quit` in `crates/app/src/main.rs`) releases the claim without showing the requests still waiting**, so a link handed over at that moment is accepted and dropped.
+- **The callback at a cold start and the quit path are driven by the system on macOS only**, and only CI's macOS job runs that build; neither is confirmed on a machine.
+- **On macOS a launcher started from the Dock and left untouched closes when, within `BARE_START_GRACE`, a link its rule starts arrives**, since it cannot be told from one the system started for that link.
+- **A start by a rule at start that succeeded but whose use was not kept says so on standard error only**, since no window opens.
 - **Whether a minimised window comes back when a second start raises it is unconfirmed on Linux and macOS.**
