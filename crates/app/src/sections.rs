@@ -1,9 +1,9 @@
-use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, div,
 };
 
 use crate::controls::TextButton;

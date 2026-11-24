@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::ActiveTheme;
 use gpui_kit::{App, BoxShadow, Hsla, Pixels, point, rgb};
 
 use crate::metrics::{HAIRLINE, SHADOW_FAR, SHADOW_NEAR};

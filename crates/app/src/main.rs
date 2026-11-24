@@ -52,8 +52,8 @@ use browser_launcher_core::session::{Opening, Session};
 use browser_launcher_platform::{
     directories, installed_browsers, links_by_callback, privacy, starter,
 };
-use clap::Parser as _;
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, TitlebarOptions, WindowOptions};
+use clap::Parser;
+use gpui_kit::{AnyWindowHandle, App, AppContext, Entity, TitlebarOptions, WindowOptions};
 
 use crate::assets::AppAssets;
 use crate::link::{Arguments, Arrival, Opened, arrival, handed_over};

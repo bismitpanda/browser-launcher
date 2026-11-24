@@ -2,10 +2,9 @@ use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, Div, FontWeight, IntoElement, ParentElement as _, RenderImage, Styled as _,
-    div, img,
+    AnyElement, App, Div, FontWeight, IntoElement, ParentElement, RenderImage, Styled, div, img,
 };
 
 use crate::action::Hint;

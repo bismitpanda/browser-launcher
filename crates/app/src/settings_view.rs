@@ -6,12 +6,12 @@ use browser_launcher_core::settings::{BrowserId, Theme};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ElementExt as _, FocusableExt as _, Icon, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{ElementExt, FocusableExt, Icon, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EntityId, FocusHandle,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, RenderImage, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, img,
+    AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, EntityId, FocusHandle,
+    FontWeight, InteractiveElement, IntoElement, ParentElement, RenderImage, Role, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, img,
 };
 
 use crate::controls::{

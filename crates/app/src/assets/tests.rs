@@ -1,5 +1,5 @@
 use browser_launcher_core::layout::FolderIcon;
-use gpui_kit::AssetSource as _;
+use gpui_kit::AssetSource;
 
 use super::{AppAssets, folder_icon};
 

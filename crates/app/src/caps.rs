@@ -1,6 +1,6 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex};
-use gpui_kit::{App, Div, FontWeight, ParentElement as _, Styled as _};
+use gpui_kit::{App, Div, FontWeight, ParentElement, Styled};
 
 use crate::action::Hint;
 use crate::keys::cap;

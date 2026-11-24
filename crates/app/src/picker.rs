@@ -18,15 +18,14 @@ use browser_launcher_platform::{SystemBrowsers, SystemDirectories, SystemStarter
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme as _, FocusableExt as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::{ActiveTheme, FocusableExt, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, EntityId,
-    FocusHandle, Focusable as _, FontWeight, InteractiveElement as _, IntoElement, MouseDownEvent,
-    MouseMoveEvent, ParentElement as _, Pixels, PlatformInput, Point, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
-    point,
+    AnyElement, App, AppContext, Bounds, ClickEvent, Context, Div, Entity, EntityId, FocusHandle,
+    Focusable, FontWeight, InteractiveElement, IntoElement, MouseDownEvent, MouseMoveEvent,
+    ParentElement, Pixels, PlatformInput, Point, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Task, Window, div, point,
 };
 
 use crate::action::{Hint, OPEN};

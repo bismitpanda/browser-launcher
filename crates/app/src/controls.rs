@@ -2,12 +2,12 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ElementExt as _, Icon, h_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{ElementExt, Icon, h_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    App, Bounds, ClickEvent, Div, Entity, FocusHandle, Focusable as _, FontWeight, Global, Hsla,
-    InteractiveElement, IntoElement, ParentElement as _, Pixels, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled, Toggled, ViewElement, Window, div,
+    App, Bounds, ClickEvent, Div, Entity, FocusHandle, Focusable, FontWeight, Global, Hsla,
+    InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement, Styled, Toggled, ViewElement, Window, div,
 };
 
 use crate::caps::{CapFace, boxed};

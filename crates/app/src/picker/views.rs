@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::path::PathBuf;
 
-use browser_launcher_core::launch::{FolderOpener as _, Host};
+use browser_launcher_core::launch::{FolderOpener, Host};
 use browser_launcher_core::layout::{Edit, FolderIcon, FolderId};
 use browser_launcher_core::session::Step;
 use browser_launcher_core::settings::{BrowserId, SettingsEdit, Theme};

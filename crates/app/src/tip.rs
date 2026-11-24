@@ -2,10 +2,10 @@ use std::time::Duration;
 
 use browser_launcher_core::catalog::ProfileId;
 use gpui_kit::component::h_flex;
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Anchor, AnyElement, Bounds, FontWeight, IntoElement, ParentElement as _, Pixels, SharedString,
-    Styled as _, anchored, deferred, div, point,
+    Anchor, AnyElement, Bounds, FontWeight, IntoElement, ParentElement, Pixels, SharedString,
+    Styled, anchored, deferred, div, point,
 };
 
 use crate::metrics::{

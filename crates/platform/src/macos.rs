@@ -4,7 +4,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 
 use browser_launcher_core::installed::Identifier;
-use browser_launcher_core::launch::{FolderOpener, OpenFolderError, Starter as _};
+use browser_launcher_core::launch::{FolderOpener, OpenFolderError, Starter};
 use browser_launcher_core::locate::{Directories, LAUNCHER_DIR, existing_dirs};
 use browser_launcher_core::table::{BrowserEntry, MacosBase};
 

@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::fs::{self, Permissions};
 use std::io;
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 
@@ -45,7 +45,7 @@ mod tests {
     use std::path::Path;
 
     use browser_launcher_core::launch::{StartError, Starter};
-    use browser_launcher_core::locate::Privacy as _;
+    use browser_launcher_core::locate::Privacy;
 
     use super::{UnixPrivacy, UnixStarter};
     use crate::fixture::{

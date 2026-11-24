@@ -1,6 +1,6 @@
 use browser_launcher_core::instance::{Refusal, Request};
 use browser_launcher_core::launch::{LaunchRequest, Link};
-use clap::Parser as _;
+use clap::Parser;
 
 use super::{Arguments, Arrival, arrival, closes_after_start, handed_over};
 

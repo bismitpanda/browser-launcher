@@ -1,6 +1,6 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, v_flex};
-use gpui_kit::{Div, ParentElement as _, Styled as _, div};
+use gpui_kit::{Div, ParentElement, Styled, div};
 
 use crate::controls::{OnClick, TextButton, Tone};
 use crate::metrics::{GLYPH, GLYPH_ICON, HEADING, HEADING_LINE, SPACE_2XL, SPACE_3XL, SPACE_XS};

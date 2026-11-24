@@ -3,11 +3,11 @@ use std::rc::Rc;
 use browser_launcher_core::catalog::ProfileId;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, Div, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Pixels, Point, Role, Size, StatefulInteractiveElement as _, Styled as _, Toggled, Window,
-    anchored, deferred, div, point,
+    AnyElement, App, Div, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
+    Point, Role, Size, StatefulInteractiveElement, Styled, Toggled, Window, anchored, deferred,
+    div, point,
 };
 
 use crate::action::{Cursor, Line, Spot, sublines};

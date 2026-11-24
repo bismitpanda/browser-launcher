@@ -4,13 +4,12 @@ use std::rc::Rc;
 use browser_launcher_core::layout::{DeletedFolder, FolderIcon, FolderId};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::{ElementExt as _, Icon, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{ElementExt, Icon, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels,
-    Point, Role, Size, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred,
-    div,
+    AnyElement, App, AppContext, Bounds, ClickEvent, Context, Div, Entity, FontWeight,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
+    Role, Size, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
 };
 
 use crate::action::Hint;

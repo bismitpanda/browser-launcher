@@ -1,13 +1,12 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use gpui_kit::component::{ElementExt as _, Icon, IconName};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{ElementExt, Icon, IconName};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, ElementId, FontWeight, HighlightStyle,
-    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels,
-    RenderImage, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    StyledText, Window, div, img,
+    AnyElement, App, Bounds, ClickEvent, ElementId, FontWeight, HighlightStyle, InteractiveElement,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, RenderImage, Role,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, Window, div, img,
 };
 
 use crate::measure;

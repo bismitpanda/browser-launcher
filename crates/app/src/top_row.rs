@@ -4,11 +4,11 @@ use browser_launcher_core::session::Filter;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Icon, h_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    App, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Toggled, ViewElement, Window, div,
+    App, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Toggled, ViewElement,
+    Window, div,
 };
 
 use crate::controls::{keyed, press_keeps_focus, ring, tab_stop};

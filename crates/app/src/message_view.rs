@@ -1,11 +1,11 @@
 use browser_launcher_core::launch::Link;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ElementExt as _, Icon, h_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{ElementExt, Icon, h_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, Bounds, BoxShadow, ClickEvent, FocusHandle, FontWeight, HighlightStyle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Toggled, Window, div, point,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Role, SharedString,
+    StatefulInteractiveElement, Styled, StyledText, Toggled, Window, div, point,
 };
 
 use crate::address::{Address, fitted, fitted_middle};
