@@ -7,7 +7,7 @@ use browser_launcher_core::session::{Browser, Filter, View};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Remedy {
-    OpenSettings,
+    AddBrowser,
     ClearSearch,
     ShowEvery,
 }
@@ -22,7 +22,7 @@ impl Remedy {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::OpenSettings => "Open settings",
+            Self::AddBrowser => "Add a browser by hand…",
             Self::ClearSearch => "Clear the search",
             Self::ShowEvery => "Show every profile",
         }
@@ -43,10 +43,8 @@ pub fn empty_state(
     }
     if browsers.is_empty() {
         return Some(EmptyState {
-            sentence:
-                "No browser was found on this computer, and one can be added in the settings."
-                    .to_owned(),
-            remedy: Some(Remedy::OpenSettings),
+            sentence: "No browser was found in the usual places on this computer.".to_owned(),
+            remedy: Some(Remedy::AddBrowser),
         });
     }
     if profiles.is_empty() {

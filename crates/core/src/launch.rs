@@ -44,6 +44,18 @@ pub trait Starter {
     fn start(&self, program: &Path, arguments: &[OsString]) -> Result<(), StartError>;
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum OpenFolderError {
+    #[error("{program} is not found, and this system shows a folder through it")]
+    NoOpener { program: &'static str },
+    #[error(transparent)]
+    Start(#[from] StartError),
+}
+
+pub trait FolderOpener {
+    fn open_folder(&self, folder: &Path) -> Result<(), OpenFolderError>;
+}
+
 #[must_use]
 pub fn arguments(profile: &Profile, request: &LaunchRequest) -> Vec<OsString> {
     let mut arguments: Vec<OsString> = profile

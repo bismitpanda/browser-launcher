@@ -1,5 +1,5 @@
 mod commands;
-mod dialogs;
+mod views;
 
 use std::cell::Cell;
 use std::mem;
@@ -10,6 +10,7 @@ use std::time::{Instant, SystemTime};
 
 use browser_launcher_core::catalog::{Profile, ProfileId};
 use browser_launcher_core::instance::{ClaimError, Holder, Request, Requests};
+use browser_launcher_core::layout::FolderIcon;
 use browser_launcher_core::session::{Asking, Delivered, Filter, Session, Shown, View, kept, view};
 use browser_launcher_core::settings::{SettingsEdit, Theme};
 use browser_launcher_core::window::{Activations, Frame, SETTLING, Settle, settle};
@@ -18,32 +19,38 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, Pixels, Point,
-    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, Window, div,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, FocusHandle,
+    Focusable as _, FontWeight, InteractiveElement as _, IntoElement, MouseDownEvent,
+    ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, point,
 };
 
 use crate::action::{Hint, OPEN};
 use crate::avatar::{Avatar, avatar, initials, swatch};
+use crate::controls::{IconButton, Look as ButtonLook, OnClick, OnTip, TextButton, Tone};
 use crate::empty::{Remedy, empty_state};
 use crate::filter_row::{entries, surviving};
-use crate::folders_view::{self, FolderForm};
+use crate::first_run::first_run;
+use crate::folders::{Room, chooser_top, filed_count};
+use crate::folders_view::{
+    self, Chooser, FolderForm, IconFor, Placed as ChooserPlace, Shelf, chooser_height,
+    chooser_layer,
+};
 use crate::fonts::{FAMILY, FontError};
-use crate::footer::{ALWAYS, Detail, IconButton, MORE, PRIVATE, footer, icon_button};
+use crate::footer::{ALWAYS, Detail, MORE, PRIVATE, footer};
 use crate::images::Images;
-use crate::keys::{self, FOLDERS, MENU, SETTINGS, cap};
+use crate::keys::{self, MENU, Place, SETTINGS, cap};
 use crate::link::{BARE_START_GRACE, Opened, Pending};
 use crate::message::{Body, Card, Events, Held, Message, Slot, stacked};
 use crate::message_view::{
     CardHandlers, CardLook, Content, DISMISS, card, fitted_address, fitted_message,
 };
 use crate::metrics::{
-    AVATAR, BADGE, GUTTER, HAIRLINE, ICON, LINE, NAME_TILE_LIFT, SMALL, SPACE_2XL, SPACE_3XL,
-    SPACE_M, SPACE_XL, SPACE_XS, columns as columns_for,
+    AVATAR, BADGE, GUTTER, HAIRLINE, ICON, LINE, MINI_AVATAR, NAME_TILE_LIFT, ROW_ICON, SMALL,
+    SPACE_2XL, SPACE_2XS, SPACE_3XL, SPACE_M, SPACE_XL, SPACE_XS, columns as columns_for,
 };
 use crate::name::NameLines;
 use crate::notice::{
@@ -51,20 +58,41 @@ use crate::notice::{
 };
 use crate::palette::{self, Palette};
 use crate::placement::{frame, framing};
-use crate::settings_view::{self, SettingsForm};
-use crate::theme;
+use crate::preferences::data_folder_line;
+use crate::settings_view::{self, Added, Draw, Facts, Rule, SettingsForm, settings_view};
 use crate::tile::{Face, Handlers, Look, Name, name_lines, tile};
 use crate::tile_menu::{MenuEvent, OnMenu, TileMenu, menu_layer};
 use crate::tip::{Tip, TipOwner, tip_layer};
 use crate::top_row::{Select, search_field, top_row};
+use crate::{sections, theme};
 
 pub type SystemSession = Session<SystemDirectories, SystemBrowsers, SystemStarter>;
 
 const KEY_CONTEXT: &str = "Picker";
 const QUICK_ROW_TITLE: &str = "Pinned and recent";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Grid,
+    Settings,
+    Folders,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Drawn {
+    Grid,
+    FirstRun,
+    Settings,
+    Folders,
+}
+
 pub struct Picker {
     session: SystemSession,
+    page: Page,
+    focused_page: Option<Drawn>,
+    focus: FocusHandle,
+    view_scroll: ScrollHandle,
+    chooser: Option<Chooser>,
     images: Images,
     events: Events,
     link: Option<Pending>,
@@ -90,7 +118,7 @@ pub struct Picker {
     tip: Option<Tip>,
     tip_wait: Option<(TipOwner, Task<()>)>,
     selected_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    _subscriptions: [Subscription; 10],
+    _subscriptions: [Subscription; 12],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,7 +173,6 @@ impl Picker {
             }
         });
         let search = cx.new(|cx| search_field(window, cx));
-        search.update(cx, |state, cx| state.focus(window, cx));
         let searching = cx.subscribe_in(&search, window, |picker, state, event, _, cx| {
             if matches!(event, InputEvent::Change) {
                 picker.query = state.read(cx).value().to_string();
@@ -162,7 +189,7 @@ impl Picker {
                 .context_stack
                 .iter()
                 .any(|context| context.contains(KEY_CONTEXT));
-            if ours && !window.has_active_dialog(cx) {
+            if ours {
                 routing
                     .update(cx, |picker, cx| picker.key(&event.keystroke, window, cx))
                     .ok();
@@ -180,6 +207,22 @@ impl Picker {
                     picker.save_rename(window, cx);
                 }
             });
+        let settings = SettingsForm::new(window, cx);
+        let programs =
+            cx.subscribe_in(&settings.program, window, |picker, _, event, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    picker.add_browser(window, cx);
+                }
+            });
+        let folders_of_data = cx.subscribe_in(
+            &settings.data_folder,
+            window,
+            |picker, _, event, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    picker.add_browser(window, cx);
+                }
+            },
+        );
         let moved = cx.observe_window_bounds(window, |picker, window, cx| picker.moved(window, cx));
         let activated = cx.observe_window_activation(window, |picker, window, cx| {
             if picker.activations.refreshes(window.is_window_active()) {
@@ -195,6 +238,11 @@ impl Picker {
         });
         Self {
             session,
+            page: Page::Grid,
+            focused_page: None,
+            focus: cx.focus_handle(),
+            view_scroll: ScrollHandle::new(),
+            chooser: None,
             images: Images::default(),
             events,
             link,
@@ -207,7 +255,7 @@ impl Picker {
             scroll: ScrollHandle::new(),
             drawn: None,
             folders,
-            settings: SettingsForm::new(window, cx),
+            settings,
             setbacks,
             seen: frame(window),
             pending: None,
@@ -221,7 +269,17 @@ impl Picker {
             tip_wait: None,
             selected_bounds: Rc::new(Cell::new(None)),
             _subscriptions: [
-                appearance, searching, composing, keys, adding, renaming, moved, activated, closed,
+                appearance,
+                searching,
+                composing,
+                keys,
+                adding,
+                renaming,
+                programs,
+                folders_of_data,
+                moved,
+                activated,
+                closed,
                 quitting,
             ],
         }
@@ -251,6 +309,7 @@ impl Picker {
                         self.link = Some(asked(&mut self.events, asking, self.session.profiles()));
                         self.selected = None;
                         self.menu = None;
+                        self.page_back(cx);
                         Answer::Forward
                     }
                 }
@@ -318,13 +377,14 @@ impl Picker {
         release(holder);
     }
 
-    fn dismiss(&mut self, slot: Slot, cx: &mut Context<Self>) {
+    fn dismiss(&mut self, slot: Slot, window: &mut Window, cx: &mut Context<Self>) {
         if slot == Slot::Link {
             self.link = None;
         } else {
             self.events.dismiss(slot);
         }
         self.hide_tip(cx);
+        self.search.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
     }
 
@@ -392,7 +452,7 @@ impl Picker {
 
     fn remedy(&mut self, remedy: Remedy, window: &mut Window, cx: &mut Context<Self>) {
         match remedy {
-            Remedy::OpenSettings => self.open_settings(window, cx),
+            Remedy::AddBrowser => self.start_adding(window, cx),
             Remedy::ClearSearch => self.clear_query(window, cx),
             Remedy::ShowEvery => self.filter = Filter::Every,
         }
@@ -521,6 +581,298 @@ struct Drawing<'a> {
 impl Render for Picker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette::current(cx);
+        let tip: OnTip = {
+            let picker = cx.weak_entity();
+            Rc::new(move |hovered, tip, _, cx| {
+                picker
+                    .update(cx, |picker, cx| {
+                        picker.hide_tip(cx);
+                        picker.hover_tip(hovered, tip, cx);
+                    })
+                    .ok();
+            })
+        };
+        let alone = self.page == Page::Grid && self.session.browsers().is_empty();
+        let drawn = self.drawn_page();
+        if self.focused_page.replace(drawn) != Some(drawn) {
+            let picker = cx.weak_entity();
+            window.defer(cx, move |window, cx| {
+                picker
+                    .update(cx, |picker, cx| picker.refocus(window, cx))
+                    .ok();
+            });
+        }
+        let body: Vec<AnyElement> = match self.page {
+            Page::Grid if alone => self.first_run_page(&palette, &tip, window, cx),
+            Page::Grid => self.grid(&palette, &tip, window, cx),
+            Page::Settings => vec![self.settings_page(&palette, &tip, window, cx)],
+            Page::Folders => self.folders_page(&palette, &tip, window, cx),
+        };
+        let shown_tip = self.tip.as_ref().map(|tip| tip_layer(tip, &palette));
+        v_flex()
+            .key_context(KEY_CONTEXT)
+            .when(self.page != Page::Grid || alone, |this| {
+                this.track_focus(&self.focus)
+            })
+            .capture_any_mouse_down(cx.listener(|picker, _: &MouseDownEvent, _, _| {
+                picker.touched();
+            }))
+            .size_full()
+            .bg(palette.window)
+            .text_color(palette.text)
+            .children(body)
+            .children(shown_tip)
+    }
+}
+
+pub fn clicked(
+    cx: &Context<Picker>,
+    run: impl Fn(&mut Picker, &mut Window, &mut Context<Picker>) + 'static,
+) -> OnClick {
+    Rc::new(cx.listener(move |picker, _: &ClickEvent, window, cx| {
+        picker.hide_tip(cx);
+        run(picker, window, cx);
+    }))
+}
+
+impl Picker {
+    fn place(&self, window: &Window, cx: &App) -> Place {
+        match self.page {
+            Page::Grid if self.session.browsers().is_empty() => Place::Alone,
+            Page::Grid if self.search.focus_handle(cx).is_focused(window) => Place::Search,
+            Page::Grid => Place::Grid,
+            Page::Settings | Page::Folders if self.chooser.is_some() => Place::Choosing,
+            Page::Settings | Page::Folders
+                if self.folders.renaming.is_some() || self.settings.adding =>
+            {
+                Place::Editing
+            }
+            Page::Settings | Page::Folders => Place::View,
+        }
+    }
+
+    fn drawn_page(&self) -> Drawn {
+        match self.page {
+            Page::Grid if self.session.browsers().is_empty() => Drawn::FirstRun,
+            Page::Grid => Drawn::Grid,
+            Page::Settings => Drawn::Settings,
+            Page::Folders => Drawn::Folders,
+        }
+    }
+
+    fn refocus(&self, window: &mut Window, cx: &mut App) {
+        if self.drawn_page() == Drawn::Grid {
+            if !self.search.focus_handle(cx).is_focused(window) {
+                self.search.update(cx, |state, cx| state.focus(window, cx));
+            }
+        } else if !self.focus.contains_focused(window, cx) {
+            self.focus.focus(window, cx);
+        }
+    }
+
+    fn back_button(palette: &Palette, cx: &Context<Self>) -> TextButton {
+        TextButton {
+            id: "back".into(),
+            label: "Profiles".into(),
+            icon: Some(IconName::ChevronLeft),
+            cap: Some("Esc".to_owned()),
+            tone: Tone::Quiet,
+            palette: *palette,
+            click: clicked(cx, Self::show_grid),
+        }
+    }
+
+    fn first_run_page(
+        &self,
+        palette: &Palette,
+        tip: &OnTip,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let family = cx.theme().font_family.clone();
+        let cards = self.cards(palette, &family, tip, window, cx);
+        let mut shown: Vec<AnyElement> = Vec::new();
+        if !cards.is_empty() {
+            shown.push(
+                v_flex()
+                    .flex_shrink_0()
+                    .px(GUTTER)
+                    .pt(SPACE_XL)
+                    .gap(SPACE_M)
+                    .children(cards)
+                    .into_any_element(),
+            );
+        }
+        let empty = empty_state(
+            self.session.browsers(),
+            self.session.profiles(),
+            &View::Matches(Vec::new()),
+            "",
+            Filter::Every,
+            self.session.layout(),
+        );
+        if let Some(empty) = empty {
+            let label = empty.remedy.map_or("", Remedy::label);
+            shown.push(
+                first_run(
+                    empty.sentence,
+                    label,
+                    clicked(cx, Self::start_adding),
+                    palette,
+                )
+                .into_any_element(),
+            );
+        }
+        shown
+    }
+
+    fn settings_page(
+        &mut self,
+        palette: &Palette,
+        tip: &OnTip,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let mono = cx.theme().mono_font_family.clone();
+        let session = &self.session;
+        let images = &mut self.images;
+        let added = session
+            .settings()
+            .added
+            .iter()
+            .map(|browser| Added {
+                id: browser.id,
+                name: browser.name.clone(),
+                program: browser.executable.display().to_string(),
+                icon: session
+                    .profiles()
+                    .iter()
+                    .find(|profile| profile.id.data_dir == browser.data_dir)
+                    .and_then(|profile| images.icon(profile, ROW_ICON, window, cx)),
+            })
+            .collect();
+        let rules = session
+            .layout()
+            .rules
+            .iter()
+            .map(|rule| Rule {
+                host: rule.host.clone(),
+                profile: session
+                    .profiles()
+                    .iter()
+                    .find(|profile| profile.id == rule.profile)
+                    .map(|profile| {
+                        (
+                            profile.name.clone(),
+                            face_of(profile, images, MINI_AVATAR, palette, window),
+                        )
+                    }),
+            })
+            .collect();
+        let launcher_dir = session.launcher_dir();
+        let facts = Facts {
+            theme: session.settings().theme,
+            close: session.settings().close_after_launch,
+            added,
+            rules,
+            data_folder: launcher_dir.map(|dir| dir.display().to_string()),
+            unknown_folder: data_folder_line(launcher_dir),
+            form: &self.settings,
+            mono,
+        };
+        let draw = Draw { palette, tip };
+        let column = settings_view(&facts, &draw, window, cx);
+        sections::view(
+            settings_view::TITLE,
+            Self::back_button(palette, cx),
+            column,
+            &self.view_scroll,
+            palette,
+        )
+        .into_any_element()
+    }
+
+    fn folders_page(
+        &self,
+        palette: &Palette,
+        tip: &OnTip,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let layout = self.session.layout();
+        let shelves: Vec<Shelf> = layout
+            .folders
+            .iter()
+            .map(|folder| Shelf {
+                id: folder.id,
+                name: folder.name.clone(),
+                icon: folder.icon,
+                count: filed_count(layout, folder.id),
+            })
+            .collect();
+        let chooser = self.chooser.as_ref().map(|chooser| {
+            let (title, current) = match chooser.target {
+                IconFor::Folder(id) => shelves.iter().find(|shelf| shelf.id == id).map_or_else(
+                    || (String::new(), FolderIcon::default()),
+                    |shelf| (format!("Icon for {}", shelf.name), shelf.icon),
+                ),
+                IconFor::New => ("Icon for the new folder".to_owned(), self.folders.new_icon),
+            };
+            let list = self.folders.list.get();
+            let row = self
+                .folders
+                .rows
+                .borrow()
+                .iter()
+                .find(|(target, _)| *target == chooser.target)
+                .map_or(list, |(_, bounds)| *bounds);
+            let viewport = window.viewport_size();
+            let top = chooser_top(Room {
+                row_top: row.top(),
+                row_bottom: row.bottom(),
+                list_bottom: list.bottom(),
+                height: chooser_height(),
+                window: viewport.height,
+            });
+            let placed = ChooserPlace {
+                at: point(list.left() + SPACE_2XS, top),
+                title,
+                current,
+            };
+            chooser_layer(chooser, &placed, viewport, palette, cx)
+        });
+        let draw = Draw { palette, tip };
+        let column = folders_view::folders_view(
+            &shelves,
+            &self.folders,
+            self.chooser.as_ref(),
+            &cap(MENU, cx),
+            &draw,
+            window,
+            cx,
+        );
+        let mut shown = vec![
+            sections::view(
+                folders_view::TITLE,
+                Self::back_button(palette, cx),
+                column,
+                &self.view_scroll,
+                palette,
+            )
+            .into_any_element(),
+        ];
+        shown.extend(chooser);
+        shown
+    }
+
+    fn grid(
+        &mut self,
+        palette: &Palette,
+        tip: &OnTip,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let palette = *palette;
         let columns = columns_for(window.viewport_size().width);
         self.columns = columns;
         let select: Select = Rc::new(cx.listener(|picker, filter: &Filter, _, cx| {
@@ -530,9 +882,13 @@ impl Render for Picker {
             picker.menu_event(event, window, cx);
         }));
         let family = cx.theme().font_family.clone();
-        let cards = self.cards(&palette, &family, window, cx);
+        let cards = self.cards(&palette, &family, tip, window, cx);
         let tight = !cards.is_empty();
         let mut children: Vec<AnyElement> = Vec::new();
+        let buttons = vec![
+            Self::footer_button(FOLDERS_BUTTON, None, &palette, tip, cx),
+            Self::footer_button(SETTINGS_BUTTON, Some(cap(SETTINGS, cx)), &palette, tip, cx),
+        ];
         let Self {
             session,
             images,
@@ -545,7 +901,6 @@ impl Render for Picker {
             selected,
             reveal,
             menu,
-            tip,
             selected_bounds,
             ..
         } = self;
@@ -638,10 +993,6 @@ impl Render for Picker {
             browser: profile.browser.clone(),
             account: profile.account.clone(),
         });
-        let buttons = vec![
-            Self::footer_button(FOLDERS_BUTTON, cap(FOLDERS, cx), &palette, cx),
-            Self::footer_button(SETTINGS_BUTTON, cap(SETTINGS, cx), &palette, cx),
-        ];
         let hints = [
             Some((Hint::Enter, OPEN)),
             Some((Hint::ShiftEnter, PRIVATE)),
@@ -654,7 +1005,6 @@ impl Render for Picker {
         let menu = menu
             .as_ref()
             .map(|menu| menu_layer(menu, window.viewport_size(), &palette, &on_menu, cx));
-        let tip = tip.as_ref().map(|tip| tip_layer(tip, &palette));
         let muted = palette.secondary;
         let top = top_row(
             search,
@@ -665,56 +1015,68 @@ impl Render for Picker {
             &palette,
         )
         .when(tight, |this| this.pt(SPACE_XL));
-        v_flex()
-            .key_context(KEY_CONTEXT)
-            .capture_any_mouse_down(cx.listener(|picker, _: &MouseDownEvent, _, _| {
-                picker.touched();
-            }))
-            .size_full()
-            .bg(palette.window)
-            .text_color(palette.text)
-            .child(top)
-            .when(tight, |this| {
-                this.child(
-                    v_flex()
-                        .flex_shrink_0()
+        let mut shown_children = vec![top.into_any_element()];
+        if tight {
+            shown_children.push(
+                v_flex()
+                    .flex_shrink_0()
+                    .px(GUTTER)
+                    .pt(SPACE_XL)
+                    .gap(SPACE_M)
+                    .children(cards)
+                    .into_any_element(),
+            );
+        }
+        shown_children.push(
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    div()
+                        .id("profiles")
+                        .size_full()
+                        .track_scroll(scroll)
+                        .overflow_y_scroll()
                         .px(GUTTER)
-                        .pt(SPACE_XL)
-                        .gap(SPACE_M)
-                        .children(cards),
+                        .pt(if tight { SPACE_XL } else { SPACE_3XL })
+                        .pb(SPACE_2XL)
+                        .children(children)
+                        .when_some(empty, |this, empty| {
+                            this.child(
+                                v_flex()
+                                    .pt_16()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(div().text_color(muted).child(empty.sentence))
+                                    .children(remedy),
+                            )
+                        }),
                 )
-            })
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .id("profiles")
-                            .size_full()
-                            .track_scroll(scroll)
-                            .overflow_y_scroll()
-                            .px(GUTTER)
-                            .pt(if tight { SPACE_XL } else { SPACE_3XL })
-                            .pb(SPACE_2XL)
-                            .children(children)
-                            .when_some(empty, |this, empty| {
-                                this.child(
-                                    v_flex()
-                                        .pt_16()
-                                        .items_center()
-                                        .gap_3()
-                                        .child(div().text_color(muted).child(empty.sentence))
-                                        .children(remedy),
-                                )
-                            }),
-                    )
-                    .vertical_scrollbar(scroll),
-            )
-            .child(footer(detail, hints, buttons, &palette, cx))
-            .children(menu)
-            .children(tip)
+                .vertical_scrollbar(scroll)
+                .into_any_element(),
+        );
+        shown_children.push(footer(detail, hints, buttons, &palette, cx).into_any_element());
+        shown_children.extend(menu);
+        shown_children
+    }
+}
+
+fn face_of(
+    profile: &Profile,
+    images: &mut Images,
+    drawn: Pixels,
+    palette: &Palette,
+    window: &Window,
+) -> Face {
+    match avatar(profile) {
+        Avatar::Picture(bytes) => images
+            .picture(profile, bytes, drawn, window)
+            .map_or_else(|| initials_of(profile, palette), Face::Picture),
+        Avatar::Initials { letters, swatch } => Face::Initials {
+            letters,
+            colours: palette.swatches[swatch],
+        },
     }
 }
 
@@ -738,16 +1100,7 @@ fn tile_element(
     } = *placed;
     let palette = drawing.palette;
     let selected = drawing.selected == Some(&profile.id);
-    let face = match avatar(profile) {
-        Avatar::Picture(bytes) => drawing
-            .images
-            .picture(profile, bytes, AVATAR, window)
-            .map_or_else(|| initials_of(profile, palette), Face::Picture),
-        Avatar::Initials { letters, swatch } => Face::Initials {
-            letters,
-            colours: palette.swatches[swatch],
-        },
-    };
+    let face = face_of(profile, drawing.images, AVATAR, palette, window);
     let NameLines { text, kept, cut } = name_lines(&profile.name, window, drawing.family);
     let emphasis = emphasis
         .iter()
@@ -811,6 +1164,7 @@ impl Picker {
         &self,
         palette: &Palette,
         family: &SharedString,
+        tip: &OnTip,
         window: &Window,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
@@ -861,9 +1215,24 @@ impl Picker {
                     bounds: Box::new(move |card: Bounds<Pixels>, _: &mut Window, _: &mut App| {
                         bounds.set(card);
                     }),
-                    dismiss: slot
-                        .dismissible()
-                        .then(|| Self::dismiss_button(slot, palette, cx)),
+                    dismiss: slot.dismissible().then(|| {
+                        IconButton {
+                            id: slot.id().into(),
+                            icon: IconName::X,
+                            label: DISMISS.into(),
+                            key: None,
+                            look: ButtonLook::Plain {
+                                fill: palette.hover_popover,
+                            },
+                            danger: false,
+                            palette: *palette,
+                            click: clicked(cx, move |picker, window, cx| {
+                                picker.dismiss(slot, window, cx);
+                            }),
+                            tip: Rc::clone(tip),
+                        }
+                        .into_any_element()
+                    }),
                 };
                 card(
                     CardLook {
@@ -878,34 +1247,11 @@ impl Picker {
             .collect()
     }
 
-    fn dismiss_button(slot: Slot, palette: &Palette, cx: &Context<Self>) -> AnyElement {
-        let bounds = Rc::new(Cell::new(Bounds::default()));
-        let hovered_bounds = Rc::clone(&bounds);
-        let id = slot.id();
-        icon_button(
-            IconButton {
-                id,
-                icon: IconName::X,
-                label: DISMISS,
-                fill: palette.hover_popover,
-                click: cx.listener(move |picker, _: &ClickEvent, _, cx| picker.dismiss(slot, cx)),
-                hover: cx.listener(move |picker, hovered: &bool, _, cx| {
-                    let tip = Tip::above(TipOwner::Button(id), DISMISS, hovered_bounds.get());
-                    picker.hide_tip(cx);
-                    picker.hover_tip(*hovered, tip, cx);
-                }),
-                bounds: move |button: Bounds<Pixels>, _: &mut Window, _: &mut App| {
-                    bounds.set(button);
-                },
-            },
-            palette,
-        )
-    }
-
     fn footer_button(
         place: FooterPlace,
-        key: String,
+        key: Option<String>,
         palette: &Palette,
+        tip: &OnTip,
         cx: &Context<Self>,
     ) -> AnyElement {
         let FooterPlace {
@@ -914,30 +1260,20 @@ impl Picker {
             label,
             open,
         } = place;
-        let bounds = Rc::new(Cell::new(Bounds::default()));
-        let hovered_bounds = Rc::clone(&bounds);
-        icon_button(
-            IconButton {
-                id,
-                icon,
-                label,
+        IconButton {
+            id: id.into(),
+            icon,
+            label: label.into(),
+            key,
+            look: ButtonLook::Plain {
                 fill: palette.hover,
-                click: cx.listener(move |picker, _: &ClickEvent, window, cx| {
-                    picker.hide_tip(cx);
-                    open(picker, window, cx);
-                }),
-                hover: cx.listener(move |picker, hovered: &bool, _, cx| {
-                    let mut tip = Tip::above(TipOwner::Button(id), label, hovered_bounds.get());
-                    tip.key = Some(key.clone());
-                    picker.hide_tip(cx);
-                    picker.hover_tip(*hovered, tip, cx);
-                }),
-                bounds: move |button: Bounds<Pixels>, _: &mut Window, _: &mut App| {
-                    bounds.set(button);
-                },
             },
-            palette,
-        )
+            danger: false,
+            palette: *palette,
+            click: clicked(cx, open),
+            tip: Rc::clone(tip),
+        }
+        .into_any_element()
     }
 }
 
@@ -983,8 +1319,4 @@ pub fn release(holder: Option<&Holder>) {
     if let Some(Err(error)) = holder.map(Holder::release) {
         eprintln!("The note telling a second start where to reach this one stays behind: {error}");
     }
-}
-
-pub fn text_line(line: String, colour: Hsla) -> Div {
-    div().text_sm().text_color(colour).child(line)
 }

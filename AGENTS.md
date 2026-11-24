@@ -115,7 +115,7 @@ Where new code goes, in order:
 | [session.md](agent-docs/session.md)     | refresh, edits and launches through the session, the view                               |
 | [launch.md](agent-docs/launch.md)       | the argument list, the link type, the detached start                                    |
 | [instance.md](agent-docs/instance.md)   | the single-instance claim, requests, closing, links arriving                            |
-| [window.md](agent-docs/window.md)       | the app's modules, UI library traps, dialogs, geometry, running the launcher off-screen |
+| [window.md](agent-docs/window.md)       | the app's modules, UI library traps, the views, geometry, running the launcher off-screen |
 | [packaging.md](agent-docs/packaging.md) | formats, registration and identifiers, Linux dependencies, icons, the release workflow  |
 
 ### Writing AGENTS.md and agent-docs

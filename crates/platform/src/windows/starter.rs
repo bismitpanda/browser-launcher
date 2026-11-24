@@ -2,12 +2,14 @@ use std::ffi::OsString;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 
-use browser_launcher_core::launch::{StartError, Starter};
+use browser_launcher_core::launch::{FolderOpener, OpenFolderError, StartError, Starter};
+use known_folders::{KnownFolder, get_known_folder_path};
 
 use crate::start::start_detached;
 
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+const EXPLORER: &str = "explorer.exe";
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WindowsStarter;
@@ -17,6 +19,18 @@ impl Starter for WindowsStarter {
         start_detached(program, arguments, |command| {
             command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
         })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WindowsOpener;
+
+impl FolderOpener for WindowsOpener {
+    fn open_folder(&self, folder: &Path) -> Result<(), OpenFolderError> {
+        let program = get_known_folder_path(KnownFolder::Windows)
+            .map(|windows| windows.join(EXPLORER))
+            .ok_or(OpenFolderError::NoOpener { program: EXPLORER })?;
+        Ok(WindowsStarter.start(&program, &[folder.into()])?)
     }
 }
 

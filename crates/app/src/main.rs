@@ -8,8 +8,10 @@ mod address;
 mod assets;
 mod avatar;
 mod caps;
+mod controls;
 mod empty;
 mod filter_row;
+mod first_run;
 #[cfg(test)]
 mod fixture;
 mod folders;
@@ -29,6 +31,7 @@ mod palette;
 mod picker;
 mod placement;
 mod preferences;
+mod sections;
 mod settings_view;
 mod theme;
 mod tile;

@@ -10,7 +10,7 @@ use browser_launcher_core::table::{BrowserEntry, WindowsBase};
 use known_folders::{KnownFolder, get_known_folder_path};
 
 pub use self::browsers::WindowsBrowsers;
-pub use self::starter::WindowsStarter;
+pub use self::starter::{WindowsOpener, WindowsStarter};
 
 pub const LINKS_BY_CALLBACK: bool = false;
 

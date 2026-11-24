@@ -6,7 +6,7 @@ use std::iter;
 
 use browser_launcher_core::catalog::Profile;
 use browser_launcher_core::instance::{ClaimError, Refusal};
-use browser_launcher_core::launch::{Link, LinkError, printable, shortened};
+use browser_launcher_core::launch::{Link, LinkError, OpenFolderError, printable, shortened};
 use browser_launcher_core::session::{RefreshFailure, SessionError, Unruled};
 use browser_launcher_core::store::{EditError, StoreError};
 
@@ -24,11 +24,8 @@ pub fn explained(error: &(dyn Error + 'static)) -> String {
 }
 
 #[must_use]
-pub fn unchangeable_line(error: &StoreError) -> String {
-    format!(
-        "{} Nothing can be changed until this is fixed.",
-        explained(error)
-    )
+pub fn unopened_line(error: &OpenFolderError) -> String {
+    format!("The folder did not open. {}", explained(error))
 }
 
 #[must_use]

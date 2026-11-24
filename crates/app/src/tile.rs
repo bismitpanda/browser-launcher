@@ -22,6 +22,7 @@ const NAME_LINES: usize = 2;
 
 const GROUP: &str = "tile";
 
+#[derive(Clone)]
 pub enum Face {
     Picture(Arc<RenderImage>),
     Initials { letters: String, colours: Swatch },

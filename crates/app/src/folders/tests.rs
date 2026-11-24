@@ -1,66 +1,12 @@
-use std::collections::BTreeMap;
-use std::path::PathBuf;
-
-use browser_launcher_core::catalog::ProfileId;
-use browser_launcher_core::layout::{Folder, FolderIcon, FolderId, Layout, LayoutError};
-use browser_launcher_core::session::SessionError;
+use browser_launcher_core::layout::{FolderId, LayoutError};
+use browser_launcher_core::session::{SessionError, Step};
 use browser_launcher_core::store::EditError;
+use gpui_kit::px;
 
-use super::{delete_label, folder_refusal};
-
-fn in_quillmere(selector: &str) -> ProfileId {
-    ProfileId {
-        data_dir: PathBuf::from("/srv/wren/.quillmere"),
-        selector: selector.into(),
-    }
-}
-
-fn filed(folders: &[u64]) -> Layout {
-    Layout {
-        folders: vec![
-            Folder {
-                id: FolderId(3),
-                name: "Tidewater".to_owned(),
-                icon: FolderIcon::Leaf,
-            },
-            Folder {
-                id: FolderId(8),
-                name: "Kiln".to_owned(),
-                icon: FolderIcon::Leaf,
-            },
-        ],
-        filed: folders
-            .iter()
-            .enumerate()
-            .map(|(index, folder)| (in_quillmere(&format!("Profile {index}")), FolderId(*folder)))
-            .collect::<BTreeMap<_, _>>(),
-        ..Layout::default()
-    }
-}
+use super::{Room, chooser_top, folder_refusal, stepped_icon};
 
 fn refused(error: LayoutError) -> SessionError {
     SessionError::Edit(EditError::Layout(error))
-}
-
-#[test]
-fn deleting_a_folder_holding_no_profile_names_no_count() {
-    assert_eq!(delete_label(&filed(&[8, 8]), FolderId(3)), "Delete");
-}
-
-#[test]
-fn deleting_a_folder_holding_one_profile_names_one_profile() {
-    assert_eq!(
-        delete_label(&filed(&[8, 3, 8]), FolderId(3)),
-        "Delete and unfile 1 profile"
-    );
-}
-
-#[test]
-fn deleting_a_folder_holding_several_profiles_names_how_many_only_of_that_folder() {
-    assert_eq!(
-        delete_label(&filed(&[8, 3, 8, 8]), FolderId(8)),
-        "Delete and unfile 3 profiles"
-    );
 }
 
 #[test]
@@ -89,4 +35,41 @@ fn any_other_refused_folder_change_says_the_change_was_not_kept_and_why() {
         })),
         "The change was not kept. There is no folder with the id 12."
     );
+}
+
+#[test]
+fn the_icon_cursor_moves_over_six_columns_and_stays_put_at_an_edge() {
+    let cases = [
+        (7, Step::Right, 8),
+        (6, Step::Left, 5),
+        (8, Step::Up, 2),
+        (8, Step::Down, 14),
+        (0, Step::Left, 0),
+        (3, Step::Up, 3),
+        (29, Step::Right, 29),
+        (26, Step::Down, 26),
+    ];
+    for (at, step, expected) in cases {
+        assert_eq!(stepped_icon(at, step), expected, "{step:?} from {at}");
+    }
+}
+
+#[test]
+fn the_icon_chooser_opens_below_the_list_then_above_its_row_then_over_what_follows() {
+    let room = |row_top: f32, list_bottom: f32| Room {
+        row_top: px(row_top),
+        row_bottom: px(row_top + 40.),
+        list_bottom: px(list_bottom),
+        height: px(250.),
+        window: px(580.),
+    };
+    let cases = [
+        (room(104., 224.), px(228.)),
+        (room(424., 504.), px(170.)),
+        (room(184., 504.), px(228.)),
+        (room(104., 544.), px(148.)),
+    ];
+    for (room, expected) in cases {
+        assert_eq!(chooser_top(room), expected, "{room:?}");
+    }
 }

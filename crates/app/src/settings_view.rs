@@ -1,36 +1,40 @@
-use std::path::Path;
+use std::rc::Rc;
+use std::sync::Arc;
 
-use browser_launcher_core::identity::PRODUCT;
-use browser_launcher_core::settings::{AddedBrowser, Settings};
-use browser_launcher_core::store::StoreError;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::Dialog;
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::radio::RadioGroup;
+use browser_launcher_core::launch::Host;
+use browser_launcher_core::settings::{BrowserId, Theme};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Div, Entity, FontWeight, Hsla, IntoElement,
-    ParentElement as _, Pixels, Styled as _, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, RenderImage, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, img,
 };
 
-use crate::notice::unchangeable_line;
-use crate::picker::{Picker, text_line};
-use crate::preferences::data_folder_line;
+use crate::controls::{Field, IconButton, Look, OnClick, OnTip, TextButton, Tone, field};
+use crate::metrics::{
+    DOMAIN, FIELD_LABEL, ICON, ICON_SEGMENTS, LINE, MINI_AVATAR, RADIUS, ROW_ICON, SMALL,
+    SPACE_2XS, SPACE_M, SPACE_S, SPACE_XL,
+};
+use crate::palette::Palette;
+use crate::picker::{Picker, clicked};
+use crate::sections::{boxed, group, quiet_line, refusal_line, row};
 use crate::theme::{THEMES, label};
+use crate::tile::Face;
 
 pub const TITLE: &str = "Settings";
 const PROGRAM: &str = "Program";
 const DATA_FOLDER: &str = "Data folder";
-const CHOOSE: &str = "Choose…";
-const NAME_WIDTH: Pixels = px(96.);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
-    Behaviour,
-    Appearance,
+    General,
     Browsers,
+    Sites,
+    Data,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,24 +46,16 @@ pub enum PathField {
 pub struct SettingsForm {
     pub program: Entity<InputState>,
     pub data_folder: Entity<InputState>,
+    pub adding: bool,
     pub refusal: Option<(Group, String)>,
-}
-
-pub struct Facts<'a> {
-    pub settings: &'a Settings,
-    pub launcher_dir: Option<&'a Path>,
-    pub store_failure: Option<&'a StoreError>,
 }
 
 impl SettingsForm {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
-            program: cx.new(|cx| {
-                InputState::new(window, cx).placeholder("Full path to the browser’s program")
-            }),
-            data_folder: cx.new(|cx| {
-                InputState::new(window, cx).placeholder("Folder the browser keeps its profiles in")
-            }),
+            program: cx.new(|cx| InputState::new(window, cx)),
+            data_folder: cx.new(|cx| InputState::new(window, cx)),
+            adding: false,
             refusal: None,
         }
     }
@@ -79,213 +75,457 @@ impl SettingsForm {
     }
 }
 
-pub fn settings_dialog(
-    dialog: Dialog,
+pub struct Added {
+    pub id: BrowserId,
+    pub name: String,
+    pub program: String,
+    pub icon: Option<Arc<RenderImage>>,
+}
+
+pub struct Rule {
+    pub host: Host,
+    pub profile: Option<(String, Face)>,
+}
+
+pub struct Facts<'a> {
+    pub theme: Theme,
+    pub close: bool,
+    pub added: Vec<Added>,
+    pub rules: Vec<Rule>,
+    pub data_folder: Option<String>,
+    pub unknown_folder: String,
+    pub form: &'a SettingsForm,
+    pub mono: SharedString,
+}
+
+pub struct Draw<'a> {
+    pub palette: &'a Palette,
+    pub tip: &'a OnTip,
+}
+
+pub fn settings_view(
     facts: &Facts<'_>,
-    form: &SettingsForm,
-    picker: &Entity<Picker>,
+    draw: &Draw<'_>,
     window: &Window,
-    cx: &App,
-) -> Dialog {
-    let danger = cx.theme().danger;
-    let muted = cx.theme().muted_foreground;
-    let close = window.listener_for(picker, |picker: &mut Picker, close: &bool, _, cx| {
+    cx: &Context<Picker>,
+) -> Vec<AnyElement> {
+    vec![
+        general(facts, draw, cx),
+        browsers(facts, draw, window, cx),
+        sites(facts, draw, cx),
+        data(facts, draw, cx),
+    ]
+}
+
+fn with_refusal(body: Div, refusal: Option<String>, palette: &Palette) -> Div {
+    v_flex()
+        .gap(SPACE_M)
+        .child(body)
+        .when_some(refusal, |this, line| {
+            this.child(div().px(SPACE_XL).child(refusal_line(line, palette)))
+        })
+}
+
+fn icon_button(
+    id: impl Into<SharedString>,
+    icon: IconName,
+    label: impl Into<SharedString>,
+    danger: bool,
+    draw: &Draw<'_>,
+    click: OnClick,
+) -> IconButton {
+    IconButton {
+        id: id.into(),
+        icon,
+        label: label.into(),
+        key: None,
+        look: Look::Plain {
+            fill: draw.palette.hover_popover,
+        },
+        danger,
+        palette: *draw.palette,
+        click,
+        tip: Rc::clone(draw.tip),
+    }
+}
+
+fn general(facts: &Facts<'_>, draw: &Draw<'_>, cx: &Context<Picker>) -> AnyElement {
+    let palette = draw.palette;
+    let close = cx.listener(|picker, close: &bool, _, cx| {
         picker.set_close_after_launch(*close, cx);
     });
-    let theme = window.listener_for(picker, |picker: &mut Picker, index: &usize, window, cx| {
-        if let Some(theme) = THEMES.get(*index) {
-            picker.choose_theme(*theme, window, cx);
+    let segments = THEMES.map(|theme| {
+        let (id, icon) = match theme {
+            Theme::System => ("theme-system", IconName::Monitor),
+            Theme::Light => ("theme-light", IconName::Sun),
+            Theme::Dark => ("theme-dark", IconName::Moon),
+        };
+        IconButton {
+            look: Look::Segment {
+                chosen: theme == facts.theme,
+            },
+            ..icon_button(
+                id,
+                icon,
+                label(theme),
+                false,
+                draw,
+                clicked(cx, move |picker, window, cx| {
+                    picker.choose_theme(theme, window, cx);
+                }),
+            )
         }
     });
-    let chosen = THEMES
-        .iter()
-        .position(|theme| *theme == facts.settings.theme);
-    dialog.w(px(600.)).title(TITLE).child(
-        v_flex()
-            .gap_5()
-            .pb_1()
-            .child(section(
-                "Behaviour",
-                v_flex().child(
+    let rows = vec![
+        row(false)
+            .child(div().flex_1().child("Close after opening a profile"))
+            .child(
+                div().mr(SPACE_S).child(
                     Switch::new("close-after-launch")
-                        .label("Close the window after starting a browser")
-                        .checked(facts.settings.close_after_launch)
-                        .on_change(close),
+                        .checked(facts.close)
+                        .accessibility_label("Close after opening a profile")
+                        .on_click(close),
                 ),
-                form.refusal_for(Group::Behaviour),
-                danger,
-            ))
-            .child(section(
-                "Appearance",
-                v_flex().child(
-                    RadioGroup::horizontal("theme")
-                        .children(THEMES.map(label))
-                        .selected_index(chosen)
-                        .on_change(theme),
-                ),
-                form.refusal_for(Group::Appearance),
-                danger,
-            ))
-            .child(section(
-                "Browsers",
-                browsers(&facts.settings.added, form, picker, window, muted),
-                form.refusal_for(Group::Browsers),
-                danger,
-            ))
-            .child(section(
-                "Files",
-                v_flex()
-                    .gap_1()
-                    .child(fact(
-                        DATA_FOLDER,
-                        data_folder_line(facts.launcher_dir),
-                        muted,
-                    ))
-                    .when_some(facts.store_failure, |this, failure| {
-                        this.child(text_line(unchangeable_line(failure), danger))
-                    }),
-                None,
-                danger,
-            ))
-            .child(section(
-                "About",
-                v_flex()
-                    .gap_1()
-                    .text_sm()
-                    .child(format!("{PRODUCT} {}", env!("CARGO_PKG_VERSION")))
-                    .child(format!(
-                        "Free software under the {} licence.",
-                        env!("CARGO_PKG_LICENSE")
-                    ))
-                    .child(
-                        "A browser’s files are only ever read: the launcher never changes them.",
-                    ),
-                None,
-                danger,
-            )),
+            )
+            .into_any_element(),
+        row(false)
+            .child(div().flex_1().child("Appearance"))
+            .child(
+                h_flex()
+                    .id("appearance")
+                    .role(Role::RadioGroup)
+                    .aria_label("Appearance")
+                    .h(ICON_SEGMENTS)
+                    .p(SPACE_2XS)
+                    .gap(SPACE_2XS)
+                    .rounded(RADIUS)
+                    .bg(palette.track)
+                    .children(segments),
+            )
+            .into_any_element(),
+    ];
+    group(
+        "General",
+        None,
+        with_refusal(
+            boxed(rows, palette),
+            facts.form.refusal_for(Group::General),
+            palette,
+        ),
+        palette,
     )
 }
 
-fn section(title: &'static str, body: Div, refusal: Option<String>, danger: Hsla) -> Div {
-    v_flex()
-        .gap_2()
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-        .child(body)
-        .when_some(refusal, |this, line| this.child(text_line(line, danger)))
-}
-
-fn fact(name: &'static str, value: String, muted: Hsla) -> Div {
-    h_flex()
-        .gap_2()
-        .text_sm()
-        .child(
-            div()
-                .w(NAME_WIDTH)
-                .flex_shrink_0()
-                .text_color(muted)
-                .child(name),
-        )
-        .child(div().flex_1().min_w_0().child(value))
+fn browser_icon(icon: Option<Arc<RenderImage>>, palette: &Palette) -> AnyElement {
+    icon.map_or_else(
+        || {
+            Icon::new(IconName::Globe)
+                .size(ROW_ICON)
+                .text_color(palette.secondary)
+                .into_any_element()
+        },
+        |image| img(image).size(ROW_ICON).flex_shrink_0().into_any_element(),
+    )
 }
 
 fn browsers(
-    added: &[AddedBrowser],
-    form: &SettingsForm,
-    picker: &Entity<Picker>,
+    facts: &Facts<'_>,
+    draw: &Draw<'_>,
     window: &Window,
-    muted: Hsla,
-) -> Div {
-    let rows: Vec<AnyElement> = added
+    cx: &Context<Picker>,
+) -> AnyElement {
+    let palette = draw.palette;
+    let mut rows: Vec<AnyElement> = facts
+        .added
         .iter()
-        .map(|browser| {
-            let id = browser.id;
-            let remove =
-                window.listener_for(picker, move |picker: &mut Picker, _: &ClickEvent, _, cx| {
-                    picker.remove_browser(id, cx);
-                });
-            h_flex()
-                .gap_2()
-                .items_start()
+        .map(|added| {
+            let id = added.id;
+            row(false)
+                .child(browser_icon(added.icon.clone(), palette))
                 .child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .gap_1()
+                        .child(div().truncate().child(added.name.clone()))
                         .child(
                             div()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(browser.name.clone()),
-                        )
-                        .child(fact(
-                            PROGRAM,
-                            browser.executable.display().to_string(),
-                            muted,
-                        ))
-                        .child(fact(
-                            DATA_FOLDER,
-                            browser.data_dir.display().to_string(),
-                            muted,
-                        )),
+                                .truncate()
+                                .font_family(facts.mono.clone())
+                                .text_size(SMALL)
+                                .text_color(palette.secondary)
+                                .child(added.program.clone()),
+                        ),
                 )
-                .child(
-                    Button::new(("remove-browser", id.0))
-                        .ghost()
-                        .small()
-                        .label("Remove")
-                        .accessibility_label(format!("Remove {}", browser.name))
-                        .on_click(remove),
-                )
+                .child(icon_button(
+                    format!("remove-browser-{}", id.0),
+                    IconName::Trash,
+                    format!("Remove {}", added.name),
+                    true,
+                    draw,
+                    clicked(cx, move |picker, window, cx| {
+                        picker.remove_browser(id, window, cx);
+                    }),
+                ))
                 .into_any_element()
         })
         .collect();
-    let add = window.listener_for(picker, |picker: &mut Picker, _: &ClickEvent, window, cx| {
-        picker.add_browser(window, cx);
-    });
-    v_flex()
-        .gap_3()
-        .when(rows.is_empty(), |this| {
-            this.child(
-                div()
-                    .text_sm()
-                    .text_color(muted)
-                    .child("No browser is added by hand. Add one the launcher did not find."),
-            )
-        })
-        .children(rows)
-        .child(path_row(PathField::Program, form, picker, window))
-        .child(path_row(PathField::DataFolder, form, picker, window))
-        .child(
-            h_flex().justify_end().child(
-                Button::new("add-browser")
-                    .primary()
-                    .label("Add browser")
-                    .on_click(add),
-            ),
-        )
+    if facts.form.adding {
+        rows.extend(adding(facts, draw, window, cx));
+    } else if rows.is_empty() {
+        rows.push(quiet_line("No browser is added by hand.", palette));
+    }
+    let refusal = (!facts.form.adding)
+        .then(|| facts.form.refusal_for(Group::Browsers))
+        .flatten();
+    let plus = icon_button(
+        "add-browser",
+        IconName::Plus,
+        "Add a browser",
+        false,
+        draw,
+        clicked(cx, Picker::start_adding),
+    );
+    group(
+        "Browsers added by hand",
+        Some(
+            IconButton {
+                look: Look::Plain {
+                    fill: palette.hover,
+                },
+                ..plus
+            }
+            .into_any_element(),
+        ),
+        with_refusal(boxed(rows, palette), refusal, palette),
+        palette,
+    )
 }
 
-fn path_row(
-    field: PathField,
-    form: &SettingsForm,
-    picker: &Entity<Picker>,
+fn adding(
+    facts: &Facts<'_>,
+    draw: &Draw<'_>,
     window: &Window,
-) -> Div {
-    let (id, name, chooser) = match field {
-        PathField::Program => ("choose-program", PROGRAM, "Choose the browser’s program"),
-        PathField::DataFolder => ("choose-data-folder", DATA_FOLDER, "Choose the data folder"),
+    cx: &Context<Picker>,
+) -> Vec<AnyElement> {
+    let palette = draw.palette;
+    let path_row = |path: PathField| {
+        let (name, placeholder, chooser, id) = match path {
+            PathField::Program => (
+                PROGRAM,
+                "Full path to the browser’s program",
+                "Choose the program",
+                "choose-program",
+            ),
+            PathField::DataFolder => (
+                DATA_FOLDER,
+                "Folder the browser keeps its profiles in",
+                "Choose the data folder",
+                "choose-data-folder",
+            ),
+        };
+        row(false)
+            .child(
+                div()
+                    .w(FIELD_LABEL)
+                    .flex_shrink_0()
+                    .text_color(palette.secondary)
+                    .child(name),
+            )
+            .child(field(
+                Field {
+                    state: facts.form.field(path),
+                    label: name,
+                    placeholder,
+                    mono: Some(facts.mono.clone()),
+                },
+                palette,
+                window,
+                cx,
+            ))
+            .child(icon_button(
+                id,
+                IconName::FolderOpen,
+                chooser,
+                false,
+                draw,
+                clicked(cx, move |_, window, cx| {
+                    Picker::choose_path(path, window, cx);
+                }),
+            ))
+            .into_any_element()
     };
-    let choose = window.listener_for(picker, move |_: &mut Picker, _: &ClickEvent, window, cx| {
-        Picker::choose_path(field, window, cx);
-    });
-    h_flex()
-        .gap_2()
-        .child(div().w(NAME_WIDTH).flex_shrink_0().text_sm().child(name))
-        .child(Input::new(form.field(field)).flex_1().aria_label(name))
+    let refusal = facts.form.refusal_for(Group::Browsers);
+    vec![
+        path_row(PathField::Program),
+        path_row(PathField::DataFolder),
+        row(false)
+            .child(div().flex_1().min_w_0().when_some(refusal, |this, line| {
+                this.child(refusal_line(line, palette))
+            }))
+            .child(TextButton {
+                id: "cancel-adding".into(),
+                label: "Cancel".into(),
+                icon: None,
+                cap: None,
+                tone: Tone::Edge,
+                palette: *palette,
+                click: clicked(cx, Picker::cancel_adding),
+            })
+            .child(TextButton {
+                id: "add-the-browser".into(),
+                label: "Add".into(),
+                icon: None,
+                cap: None,
+                tone: Tone::PrimarySmall,
+                palette: *palette,
+                click: clicked(cx, Picker::add_browser),
+            })
+            .into_any_element(),
+    ]
+}
+
+pub fn mini_face(face: Face) -> AnyElement {
+    match face {
+        Face::Picture(image) => img(image)
+            .size(MINI_AVATAR)
+            .flex_shrink_0()
+            .rounded_full()
+            .into_any_element(),
+        Face::Initials { letters, colours } => div()
+            .size(MINI_AVATAR)
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(colours.fill)
+            .text_color(colours.ink)
+            .text_size(SMALL)
+            .font_weight(FontWeight::MEDIUM)
+            .child(letters)
+            .into_any_element(),
+    }
+}
+
+fn gone(palette: &Palette) -> AnyElement {
+    div()
+        .size(MINI_AVATAR)
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(palette.track)
         .child(
-            Button::new(id)
-                .outline()
-                .label(CHOOSE)
-                .accessibility_label(chooser)
-                .on_click(choose),
+            Icon::new(IconName::User)
+                .size(SMALL)
+                .text_color(palette.secondary),
         )
+        .into_any_element()
+}
+
+fn sites(facts: &Facts<'_>, draw: &Draw<'_>, cx: &Context<Picker>) -> AnyElement {
+    let palette = draw.palette;
+    let mut rows: Vec<AnyElement> = facts
+        .rules
+        .iter()
+        .enumerate()
+        .map(|(index, rule)| {
+            let host = rule.host.clone();
+            let shown = rule.host.as_str().to_owned();
+            let (face, name, colour) = match &rule.profile {
+                Some((name, face)) => (mini_face(face.clone()), name.clone(), palette.text),
+                None => (
+                    gone(palette),
+                    "A profile no longer found".to_owned(),
+                    palette.secondary,
+                ),
+            };
+            row(false)
+                .child(
+                    div()
+                        .w(DOMAIN)
+                        .flex_shrink_0()
+                        .truncate()
+                        .child(shown.clone()),
+                )
+                .child(
+                    Icon::new(IconName::ArrowRight)
+                        .size(ICON)
+                        .text_color(palette.secondary),
+                )
+                .child(face)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(colour)
+                        .child(name),
+                )
+                .child(icon_button(
+                    format!("remove-rule-{index}"),
+                    IconName::Trash,
+                    format!("Stop always opening {shown} here"),
+                    true,
+                    draw,
+                    clicked(cx, move |picker, window, cx| {
+                        picker.remove_rule(host.clone(), window, cx);
+                    }),
+                ))
+                .into_any_element()
+        })
+        .collect();
+    if rows.is_empty() {
+        rows.push(quiet_line("No site always opens in a profile.", palette));
+    }
+    group(
+        "Sites that always open in a profile",
+        None,
+        with_refusal(
+            boxed(rows, palette),
+            facts.form.refusal_for(Group::Sites),
+            palette,
+        ),
+        palette,
+    )
+}
+
+fn data(facts: &Facts<'_>, draw: &Draw<'_>, cx: &Context<Picker>) -> AnyElement {
+    let palette = draw.palette;
+    let line = facts.data_folder.as_ref().map_or_else(
+        || quiet_line(facts.unknown_folder.clone(), palette),
+        |path| {
+            row(false)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(facts.mono.clone())
+                        .text_size(SMALL)
+                        .line_height(LINE)
+                        .child(path.clone()),
+                )
+                .child(icon_button(
+                    "open-data-folder",
+                    IconName::FolderOpen,
+                    "Open the data folder",
+                    false,
+                    draw,
+                    clicked(cx, |picker, _, cx| picker.open_data_folder(cx)),
+                ))
+                .into_any_element()
+        },
+    );
+    group(
+        "Where the data is kept",
+        None,
+        with_refusal(
+            boxed(vec![line], palette),
+            facts.form.refusal_for(Group::Data),
+            palette,
+        ),
+        palette,
+    )
 }

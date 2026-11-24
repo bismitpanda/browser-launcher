@@ -20,7 +20,7 @@ const LAYER: usize = 3;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TipOwner {
     Tile(ProfileId),
-    Button(&'static str),
+    Button(SharedString),
     Card(usize),
 }
 

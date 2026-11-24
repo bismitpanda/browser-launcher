@@ -85,14 +85,12 @@ fn a_quick_row_showing_a_profile_has_no_empty_state() {
 }
 
 #[test]
-fn a_machine_where_no_browser_was_found_says_so_and_offers_the_settings() {
+fn a_machine_where_no_browser_was_found_says_so_and_offers_to_add_one_by_hand() {
     assert_eq!(
         empty_state(&[], &[], &nothing(), "", Filter::Every, &filed()),
         Some(EmptyState {
-            sentence:
-                "No browser was found on this computer, and one can be added in the settings."
-                    .to_owned(),
-            remedy: Some(Remedy::OpenSettings),
+            sentence: "No browser was found in the usual places on this computer.".to_owned(),
+            remedy: Some(Remedy::AddBrowser),
         })
     );
 }
@@ -155,7 +153,11 @@ fn nothing_shown_under_a_blank_query_and_no_folder_says_so_and_offers_nothing() 
 #[test]
 fn each_remedy_is_offered_under_its_own_label() {
     assert_eq!(
-        [Remedy::OpenSettings, Remedy::ClearSearch, Remedy::ShowEvery].map(Remedy::label),
-        ["Open settings", "Clear the search", "Show every profile"]
+        [Remedy::AddBrowser, Remedy::ClearSearch, Remedy::ShowEvery].map(Remedy::label),
+        [
+            "Add a browser by hand…",
+            "Clear the search",
+            "Show every profile"
+        ]
     );
 }

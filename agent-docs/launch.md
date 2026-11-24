@@ -1,6 +1,6 @@
 # Launch
 
-How a browser is started in a profile: the argument list, the link type that guards what reaches it, and the detached start on each system. Paths are relative to the repository root.
+How a browser is started in a profile: the argument list, the link type that guards what reaches it, and the detached start on each system, which also opens the launcher's data folder in the system's file manager. Paths are relative to the repository root.
 Where a profile's command and arguments come from is in [browsers.md](browsers.md) and [catalog.md](catalog.md), how a link arrives in [instance.md](instance.md); the invariants these follow are in [AGENTS.md](../AGENTS.md).
 
 ## Code map
@@ -11,6 +11,7 @@ Where a profile's command and arguments come from is in [browsers.md](browsers.m
 | Launch arguments | `crates/core/src/table/entry.rs` → `launch_arguments`, `LaunchArguments`, `ProfileSelector`; each entry's `launch` in `crates/core/src/table/known.rs`        |
 | Link             | `crates/core/src/launch/link.rs` → `Link`, `LinkParts`, `LinkError`, `shortened`, `printable`; `crates/core/src/launch.rs` → `Host`                                        |
 | Detached start   | `crates/platform/src/start.rs` → `start_detached`; `crates/platform/src/unix.rs` → `UnixStarter`; `crates/platform/src/windows/starter.rs` → `WindowsStarter` |
+| Opening a folder | `crates/core/src/launch.rs` → `FolderOpener`, `OpenFolderError`; `crates/platform/src/linux.rs` → `LinuxOpener`; `crates/platform/src/macos.rs` → `MacosOpener`; `crates/platform/src/windows/starter.rs` → `WindowsOpener` |
 | Tests            | `crates/core/tests/launch.rs`, and the stand-in tests in `crates/platform/src/unix.rs` and `crates/platform/src/windows/starter.rs`                           |
 
 ## Rules
@@ -26,10 +27,13 @@ Where a profile's command and arguments come from is in [browsers.md](browsers.m
 - **A link's site is its exact host as the parser gives it** (`Link::host`): lower case, international names in their ASCII form, an IPv6 address in brackets, and no scheme, user, port or path, so `mail.google.com` and `docs.google.com` are two sites.
   - A `Host` is built only from a link or read back from the launcher's database, where site rules and the last profile for a site are kept by it ([store.md](store.md)).
 - **`start_detached` carries the detach invariant of [AGENTS.md](../AGENTS.md) on each system**: on Linux and macOS the browser leads a process group of its own (`process_group(0)`); on Windows it gets `DETACHED_PROCESS` and `CREATE_NEW_PROCESS_GROUP`, so it opens no console.
+- **A folder is opened by starting the system's own opener detached, with the folder as its one argument** (`FolderOpener`): `xdg-open` found on `PATH` on Linux, `/usr/bin/open` on macOS, `explorer.exe` in the Windows folder on Windows.
+  - A Linux with no `xdg-open` on `PATH` is refused as `NoOpener`, naming the program, and the window shows the reason in place.
 - **A missing program and a refused start are told apart** (`StartError`): no file, or a folder where the program should be, is `NoProgram`; anything the system refuses, a folder that cannot be searched included, is `Refused` with the system's reason.
 - **Tests start a stand-in that records its arguments, never a browser**: `/bin/sh -c` on Linux and macOS, PowerShell on Windows.
 
 ## Deliberate limits
 
 - **A started browser is never reaped**: on Linux and macOS one that exits stays a zombie until the launcher exits, which the launcher's short life bounds.
+- **Opening a folder has no automated test**, because what it proves is a window of the system's file manager; it is checked by driving the launcher off-screen with a stand-in `xdg-open` ([window.md](window.md)).
 - **The Windows starter and the macOS check of discarded streams are run by CI only** ([toolchain.md](toolchain.md)).

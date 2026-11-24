@@ -25,15 +25,19 @@ impl Picker {
         cx: &mut Context<Self>,
     ) {
         self.touched();
+        self.hide_tip(cx);
+        let place = self.place(window, cx);
         let mut filter = self.filter;
         let state = match shown(&self.session, &self.query, &mut filter) {
             View::Zones { quick, .. } => State {
+                place,
                 blank: true,
                 menu: self.menu.is_some(),
                 quick: quick.len(),
                 link: self.link.is_some(),
             },
             View::Matches(_) => State {
+                place,
                 blank: false,
                 menu: self.menu.is_some(),
                 quick: 0,
@@ -122,6 +126,10 @@ impl Picker {
                 }
                 cx.notify();
             }
+            Command::Back => self.show_grid(window, cx),
+            Command::Cancel => self.cancel(window, cx),
+            Command::IconStep(step) => self.step_icon(step, cx),
+            Command::IconChoose => self.choose_at_cursor(cx),
         }
     }
 
@@ -177,7 +185,7 @@ impl Picker {
         match action.choice(id, self.link.as_ref().map(|pending| &pending.link)) {
             Choice::Launch(request) => self.start(id, &request, window, cx),
             Choice::Edit(edit) => self.edit(&edit, cx),
-            Choice::Folders => self.open_folders(window, cx),
+            Choice::Folders => self.open_new_folder(window, cx),
         }
     }
 

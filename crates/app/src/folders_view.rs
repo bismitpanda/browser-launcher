@@ -1,159 +1,470 @@
-use browser_launcher_core::layout::{Folder, FolderId, Layout};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::Dialog;
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use browser_launcher_core::layout::{DeletedFolder, FolderIcon, FolderId};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::InputState;
+use gpui_kit::component::{ElementExt as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Div, Entity, Hsla, IntoElement,
-    ParentElement as _, Styled as _, Window, div,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels,
+    Point, Role, Size, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred,
+    div,
 };
 
-use crate::folders::delete_label;
-use crate::picker::{Picker, text_line};
+use crate::action::Hint;
+use crate::assets::folder_icon;
+use crate::caps::{CapFace, boxed as cap, face};
+use crate::controls::{Field, IconButton, Look, OnClick, TextButton, Tone, field};
+use crate::folders::profile_count;
+use crate::metrics::{
+    BOX_RADIUS, CHOOSER_CELL, CHOOSER_COLUMNS, CHOOSER_WIDTH, GROUP_LABEL, HAIRLINE, ICON,
+    ICON_BUTTON, LINE, POPOVER_RADIUS, RADIUS, RING, SMALL, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS,
+};
+use crate::palette::Palette;
+use crate::picker::{Picker, clicked};
+use crate::sections::{boxed, group, refusal_line, row};
+use crate::settings_view::Draw;
 
 pub const TITLE: &str = "Folders";
-const NEW_FOLDER: &str = "New folder";
-const NO_FOLDER: &str = "There is no folder yet.";
+const NEW_FOLDER: &str = "New folder name";
+const LAYER: usize = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IconFor {
+    Folder(FolderId),
+    New,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Chooser {
+    pub target: IconFor,
+    pub cursor: usize,
+}
+
+pub struct Offer {
+    pub line: String,
+    pub folder: DeletedFolder,
+}
 
 pub struct FolderForm {
     pub name: Entity<InputState>,
     pub new_name: Entity<InputState>,
+    pub new_icon: FolderIcon,
     pub renaming: Option<FolderId>,
     pub refusal: Option<String>,
     pub rename_refusal: Option<String>,
+    pub undo: Option<Offer>,
+    pub rows: Rows,
+    pub list: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl FolderForm {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
-            name: cx.new(|cx| InputState::new(window, cx).placeholder(NEW_FOLDER)),
+            name: cx.new(|cx| InputState::new(window, cx)),
             new_name: cx.new(|cx| InputState::new(window, cx)),
+            new_icon: FolderIcon::default(),
             renaming: None,
             refusal: None,
             rename_refusal: None,
+            undo: None,
+            rows: Rc::default(),
+            list: Rc::default(),
         }
     }
 }
 
-pub fn folders_dialog(
-    dialog: Dialog,
-    layout: &Layout,
-    form: &FolderForm,
-    picker: &Entity<Picker>,
-    window: &Window,
-    cx: &App,
-) -> Dialog {
-    let danger = cx.theme().danger;
-    let muted = cx.theme().muted_foreground;
-    let rows: Vec<AnyElement> = layout
-        .folders
-        .iter()
-        .map(|folder| {
-            if form.renaming == Some(folder.id) {
-                renaming_row(form, danger, picker, window).into_any_element()
-            } else {
-                folder_row(folder, layout, picker, window).into_any_element()
-            }
-        })
-        .collect();
-    let add = window.listener_for(picker, |picker: &mut Picker, _: &ClickEvent, window, cx| {
-        picker.add_folder(window, cx);
-    });
-    dialog.w(gpui_kit::px(480.)).title(TITLE).child(
-        v_flex()
-            .gap_3()
-            .pb_1()
-            .when(rows.is_empty(), |this| {
-                this.child(div().text_sm().text_color(muted).child(NO_FOLDER))
-            })
-            .child(v_flex().gap_1().children(rows))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(Input::new(&form.name).flex_1().aria_label(NEW_FOLDER))
-                    .child(
-                        Button::new("add-folder")
-                            .primary()
-                            .label("Add")
-                            .on_click(add),
-                    ),
-            )
-            .when_some(form.refusal.clone(), |this, line| {
-                this.child(text_line(line, danger))
-            }),
+pub struct Shelf {
+    pub id: FolderId,
+    pub name: String,
+    pub icon: FolderIcon,
+    pub count: usize,
+}
+
+fn button(
+    id: String,
+    icon: IconName,
+    label: String,
+    look: Look,
+    draw: &Draw<'_>,
+    click: OnClick,
+) -> IconButton {
+    IconButton {
+        id: id.into(),
+        icon,
+        label: label.into(),
+        key: None,
+        look,
+        danger: false,
+        palette: *draw.palette,
+        click,
+        tip: Rc::clone(draw.tip),
+    }
+}
+
+fn chooser_button(
+    target: IconFor,
+    icon: FolderIcon,
+    label: String,
+    chooser: Option<&Chooser>,
+    draw: &Draw<'_>,
+    cx: &Context<Picker>,
+) -> IconButton {
+    let id = match target {
+        IconFor::Folder(folder) => format!("folder-icon-{}", folder.0),
+        IconFor::New => "new-folder-icon".to_owned(),
+    };
+    button(
+        id,
+        folder_icon(icon),
+        label,
+        Look::Boxed {
+            open: chooser.is_some_and(|open| open.target == target),
+        },
+        draw,
+        clicked(cx, move |picker, _, cx| picker.toggle_chooser(target, cx)),
     )
 }
 
-fn folder_row(folder: &Folder, layout: &Layout, picker: &Entity<Picker>, window: &Window) -> Div {
-    let id = folder.id;
-    let delete_label = delete_label(layout, id);
-    let rename = window.listener_for(
-        picker,
-        move |picker: &mut Picker, _: &ClickEvent, window, cx| {
-            picker.start_renaming(id, window, cx);
-        },
-    );
-    let delete = window.listener_for(
-        picker,
-        move |picker: &mut Picker, _: &ClickEvent, window, cx| {
-            picker.delete_folder(id, window, cx);
-        },
-    );
-    h_flex()
-        .gap_2()
-        .child(div().flex_1().truncate().child(folder.name.clone()))
-        .child(
-            Button::new(("rename", id.0))
-                .ghost()
-                .small()
-                .label("Rename")
-                .accessibility_label(format!("Rename {}", folder.name))
-                .on_click(rename),
-        )
-        .child(
-            Button::new(("delete", id.0))
-                .ghost()
-                .small()
-                .accessibility_label(format!("{delete_label}: {}", folder.name))
-                .label(delete_label)
-                .on_click(delete),
-        )
+type Rows = Rc<RefCell<Vec<(IconFor, Bounds<Pixels>)>>>;
+
+fn recorded(
+    target: IconFor,
+    rows: &Rows,
+) -> impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static {
+    let rows = Rc::clone(rows);
+    move |bounds, _, _| rows.borrow_mut().push((target, bounds))
 }
 
-fn renaming_row(form: &FolderForm, danger: Hsla, picker: &Entity<Picker>, window: &Window) -> Div {
-    let save = window.listener_for(picker, |picker: &mut Picker, _: &ClickEvent, window, cx| {
-        picker.save_rename(window, cx);
-    });
-    let cancel = window.listener_for(picker, |picker: &mut Picker, _: &ClickEvent, window, cx| {
-        picker.stop_renaming(window, cx);
-    });
+pub fn folders_view(
+    shelves: &[Shelf],
+    form: &FolderForm,
+    chooser: Option<&Chooser>,
+    menu_cap: &str,
+    draw: &Draw<'_>,
+    window: &Window,
+    cx: &Context<Picker>,
+) -> Vec<AnyElement> {
+    let palette = draw.palette;
+    let hover = palette.hover_popover;
+    form.rows.borrow_mut().clear();
+    let mut rows: Vec<AnyElement> = shelves
+        .iter()
+        .map(|shelf| {
+            let id = shelf.id;
+            let target = IconFor::Folder(id);
+            let icon = chooser_button(
+                target,
+                shelf.icon,
+                format!("Icon for {}", shelf.name),
+                chooser,
+                draw,
+                cx,
+            );
+            let main = row(true)
+                .child(icon)
+                .on_prepaint(recorded(target, &form.rows));
+            if form.renaming == Some(id) {
+                let main = main
+                    .child(field(
+                        Field {
+                            state: &form.new_name,
+                            label: "Folder name",
+                            placeholder: "Folder name",
+                            mono: None,
+                        },
+                        palette,
+                        window,
+                        cx,
+                    ))
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .gap(SPACE_XS)
+                            .child(IconButton {
+                                key: Some("Enter".to_owned()),
+                                ..button(
+                                    format!("save-name-{}", id.0),
+                                    IconName::Check,
+                                    "Save the name".to_owned(),
+                                    Look::Plain { fill: hover },
+                                    draw,
+                                    clicked(cx, Picker::save_rename),
+                                )
+                            })
+                            .child(IconButton {
+                                key: Some("Esc".to_owned()),
+                                ..button(
+                                    format!("cancel-name-{}", id.0),
+                                    IconName::X,
+                                    "Keep the old name".to_owned(),
+                                    Look::Plain { fill: hover },
+                                    draw,
+                                    clicked(cx, |picker, window, cx| {
+                                        picker.stop_renaming(window, cx);
+                                    }),
+                                )
+                            }),
+                    );
+                beneath(main, form.rename_refusal.clone(), palette)
+            } else {
+                main.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(shelf.name.clone()),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .text_size(SMALL)
+                        .text_color(palette.secondary)
+                        .child(profile_count(shelf.count)),
+                )
+                .child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .gap(SPACE_XS)
+                        .child(button(
+                            format!("rename-{}", id.0),
+                            IconName::Pencil,
+                            format!("Rename {}", shelf.name),
+                            Look::Plain { fill: hover },
+                            draw,
+                            clicked(cx, move |picker, window, cx| {
+                                picker.start_renaming(id, window, cx);
+                            }),
+                        ))
+                        .child(IconButton {
+                            danger: true,
+                            ..button(
+                                format!("delete-{}", id.0),
+                                IconName::Trash,
+                                format!("Delete {}", shelf.name),
+                                Look::Plain { fill: hover },
+                                draw,
+                                clicked(cx, move |picker, window, cx| {
+                                    picker.delete_folder(id, window, cx);
+                                }),
+                            )
+                        }),
+                )
+                .into_any_element()
+            }
+        })
+        .collect();
+    let adding = row(true)
+        .on_prepaint(recorded(IconFor::New, &form.rows))
+        .child(chooser_button(
+            IconFor::New,
+            form.new_icon,
+            "Icon for the new folder".to_owned(),
+            chooser,
+            draw,
+            cx,
+        ))
+        .child(field(
+            Field {
+                state: &form.name,
+                label: NEW_FOLDER,
+                placeholder: NEW_FOLDER,
+                mono: None,
+            },
+            palette,
+            window,
+            cx,
+        ))
+        .child(IconButton {
+            key: Some("Enter".to_owned()),
+            ..button(
+                "add-folder".to_owned(),
+                IconName::Plus,
+                "Add folder".to_owned(),
+                Look::Plain { fill: hover },
+                draw,
+                clicked(cx, Picker::add_folder),
+            )
+        });
+    rows.push(beneath(adding, form.refusal.clone(), palette));
+    let list = Rc::clone(&form.list);
+    let mut column = vec![group(
+        "Your folders",
+        None,
+        boxed(rows, palette).on_prepaint(move |bounds, _, _| list.set(bounds)),
+        palette,
+    )];
+    if let Some(offer) = &form.undo {
+        column.push(
+            h_flex()
+                .id("undo")
+                .gap(SPACE_XL)
+                .py(SPACE_S)
+                .pr(SPACE_S)
+                .pl(SPACE_XL)
+                .rounded(BOX_RADIUS)
+                .bg(palette.track)
+                .text_size(SMALL)
+                .line_height(LINE)
+                .role(Role::Status)
+                .child(
+                    Icon::new(IconName::Check)
+                        .size(ICON)
+                        .text_color(palette.secondary),
+                )
+                .child(div().flex_1().min_w_0().child(offer.line.clone()))
+                .child(TextButton {
+                    id: "undo-delete".into(),
+                    label: "Undo".into(),
+                    icon: None,
+                    cap: None,
+                    tone: Tone::Edge,
+                    palette: *palette,
+                    click: clicked(cx, Picker::undo_delete),
+                })
+                .into_any_element(),
+        );
+    }
+    column.push(
+        div()
+            .px(SPACE_XL)
+            .text_size(SMALL)
+            .line_height(LINE)
+            .text_color(palette.secondary)
+            .child(format!(
+                "Put a profile in a folder from its menu: select it and press {menu_cap}."
+            ))
+            .into_any_element(),
+    );
+    column
+}
+
+fn beneath(main: Div, refusal: Option<String>, palette: &Palette) -> AnyElement {
     v_flex()
-        .gap_1()
+        .child(main)
+        .when_some(refusal, |this, line| {
+            this.child(
+                div()
+                    .pl(SPACE_S + ICON_BUTTON + SPACE_XL)
+                    .pr(SPACE_XL)
+                    .pb(SPACE_S)
+                    .child(refusal_line(line, palette)),
+            )
+        })
+        .into_any_element()
+}
+
+#[must_use]
+pub fn chooser_height() -> Pixels {
+    let rows = FolderIcon::ALL.len().div_ceil(CHOOSER_COLUMNS);
+    let grid = (0..rows).fold(Pixels::ZERO, |height, row| {
+        height + CHOOSER_CELL + if row > 0 { SPACE_XS } else { Pixels::ZERO }
+    });
+    SPACE_M * 2. + GROUP_LABEL + grid + SPACE_M * 2. + HAIRLINE + GROUP_LABEL
+}
+
+pub struct Placed {
+    pub at: Point<Pixels>,
+    pub title: String,
+    pub current: FolderIcon,
+}
+
+pub fn chooser_layer(
+    chooser: &Chooser,
+    placed: &Placed,
+    viewport: Size<Pixels>,
+    palette: &Palette,
+    cx: &Context<Picker>,
+) -> AnyElement {
+    let cells = FolderIcon::ALL.iter().enumerate().map(|(index, icon)| {
+        let icon = *icon;
+        let current = icon == placed.current;
+        let hover = palette.hover_popover;
+        div()
+            .id(("icon-choice", index))
+            .size(CHOOSER_CELL)
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(RADIUS)
+            .role(Role::ListBoxOption)
+            .aria_label(icon.name())
+            .aria_selected(current)
+            .text_color(palette.text)
+            .when(current, |this| this.bg(palette.selected))
+            .when(!current, |this| this.hover(move |style| style.bg(hover)))
+            .when(index == chooser.cursor, |this| {
+                this.border(RING).border_color(palette.accent)
+            })
+            .on_click(cx.listener(move |picker, _: &ClickEvent, _, cx| {
+                picker.choose_icon(icon, cx);
+            }))
+            .child(Icon::new(folder_icon(icon)).size(ICON))
+    });
+    let mut shadow = palette.shadow();
+    shadow.insert(0, palette.outline());
+    let panel = v_flex()
+        .id("icon-chooser")
+        .role(Role::ListBox)
+        .aria_label(placed.title.clone())
+        .w(CHOOSER_WIDTH)
+        .p(SPACE_M)
+        .rounded(POPOVER_RADIUS)
+        .bg(palette.raised)
+        .shadow(shadow)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .h(GROUP_LABEL)
+                .px(SPACE_XS)
+                .pb(SPACE_XS)
+                .text_size(SMALL)
+                .line_height(LINE)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.secondary)
+                .child(placed.title.clone()),
+        )
+        .child(h_flex().flex_wrap().gap(SPACE_XS).children(cells))
         .child(
             h_flex()
-                .gap_2()
+                .mt(SPACE_M)
+                .pt(SPACE_M)
+                .px(SPACE_XS)
+                .gap(SPACE_XL)
+                .border_t(HAIRLINE)
+                .border_color(palette.line_popover)
+                .text_size(SMALL)
+                .text_color(palette.secondary)
                 .child(
-                    Input::new(&form.new_name)
-                        .flex_1()
-                        .aria_label("Folder name"),
+                    h_flex()
+                        .gap(SPACE_XS)
+                        .child(cap(face(Hint::Enter, cx), palette))
+                        .child("Choose"),
                 )
                 .child(
-                    Button::new("save-name")
-                        .primary()
-                        .small()
-                        .label("Save")
-                        .on_click(save),
-                )
-                .child(
-                    Button::new("cancel-name")
-                        .ghost()
-                        .small()
-                        .label("Cancel")
-                        .on_click(cancel),
+                    h_flex()
+                        .gap(SPACE_XS)
+                        .child(cap(CapFace::Text("Esc".to_owned()), palette))
+                        .child("Close"),
                 ),
-        )
-        .when_some(form.rename_refusal.clone(), |this, line| {
-            this.child(text_line(line, danger))
-        })
+        );
+    deferred(
+        anchored().child(
+            div()
+                .id("icon-chooser-layer")
+                .w(viewport.width)
+                .h(viewport.height)
+                .block_mouse_except_scroll()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|picker, _: &MouseDownEvent, _, cx| picker.close_chooser(cx)),
+                )
+                .child(anchored().position(placed.at).child(panel)),
+        ),
+    )
+    .with_priority(LAYER)
+    .into_any_element()
 }

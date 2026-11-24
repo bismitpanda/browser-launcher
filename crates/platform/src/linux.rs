@@ -7,12 +7,16 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use browser_launcher_core::installed::Identifier;
+use browser_launcher_core::launch::{FolderOpener, OpenFolderError, Starter as _};
 use browser_launcher_core::locate::{Directories, LAUNCHER_DIR, existing_dirs, linux_data_dirs};
 use browser_launcher_core::table::{BrowserEntry, LinuxBase};
 
 pub use self::browsers::LinuxBrowsers;
+use crate::unix::UnixStarter;
 
 pub const LINKS_BY_CALLBACK: bool = false;
+
+const XDG_OPEN: &str = "xdg-open";
 
 #[derive(Debug, thiserror::Error)]
 pub enum LauncherDirError {
@@ -75,6 +79,21 @@ impl Directories for LinuxDirectories {
         self.data_home()
             .map(|data_home| data_home.join(LAUNCHER_DIR))
             .ok_or(LauncherDirError::NoDataHome)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LinuxOpener;
+
+impl FolderOpener for LinuxOpener {
+    fn open_folder(&self, folder: &Path) -> Result<(), OpenFolderError> {
+        let program = env::var_os("PATH")
+            .iter()
+            .flat_map(env::split_paths)
+            .map(|dir| dir.join(XDG_OPEN))
+            .find(|program| program.is_absolute() && program.is_file())
+            .ok_or(OpenFolderError::NoOpener { program: XDG_OPEN })?;
+        Ok(UnixStarter.start(&program, &[folder.into()])?)
     }
 }
 

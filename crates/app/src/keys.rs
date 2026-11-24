@@ -63,7 +63,18 @@ pub struct Press<'a> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Search,
+    Grid,
+    Alone,
+    View,
+    Editing,
+    Choosing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct State {
+    pub place: Place,
     pub blank: bool,
     pub menu: bool,
     pub quick: usize,
@@ -86,6 +97,10 @@ pub enum Command {
     MenuStep(Step),
     MenuChoose,
     MenuBack,
+    Back,
+    Cancel,
+    IconStep(Step),
+    IconChoose,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +112,43 @@ pub enum Routing {
 
 #[must_use]
 pub fn route(press: Press<'_>, state: State) -> Routing {
+    let shortcut = |shortcut: Shortcut| {
+        press.lead == shortcut.lead && press.shift == shortcut.shift && press.key == shortcut.key
+    };
+    if shortcut(SETTINGS) {
+        return Routing::Run(Command::Settings);
+    }
+    if shortcut(FOLDERS) {
+        return Routing::Run(Command::Folders);
+    }
+    let plain = press.lead == Lead::Bare && !press.shift;
+    let escape = plain && press.key == "escape";
+    match state.place {
+        Place::Search | Place::Grid => in_grid(press, state),
+        Place::Alone if escape => Routing::Run(Command::Close),
+        Place::View if escape => Routing::Run(Command::Back),
+        Place::Editing if escape => Routing::Run(Command::Cancel),
+        Place::Alone | Place::View | Place::Editing => Routing::Field,
+        Place::Choosing => match (plain, step(press.key), press.key) {
+            (true, Some(step), _) => Routing::Run(Command::IconStep(step)),
+            (true, None, "enter") => Routing::Run(Command::IconChoose),
+            (true, None, "escape") => Routing::Run(Command::Cancel),
+            _ => Routing::Drop,
+        },
+    }
+}
+
+fn step(key: &str) -> Option<Step> {
+    match key {
+        "up" => Some(Step::Up),
+        "down" => Some(Step::Down),
+        "left" => Some(Step::Left),
+        "right" => Some(Step::Right),
+        _ => None,
+    }
+}
+
+fn in_grid(press: Press<'_>, state: State) -> Routing {
     let shortcut = |shortcut: Shortcut| {
         press.lead == shortcut.lead && press.shift == shortcut.shift && press.key == shortcut.key
     };
@@ -112,13 +164,7 @@ pub fn route(press: Press<'_>, state: State) -> Routing {
     }
     let primary = press.lead == Lead::Primary;
     let plain = !primary && !press.shift;
-    let step = match press.key {
-        "up" => Some(Step::Up),
-        "down" => Some(Step::Down),
-        "left" => Some(Step::Left),
-        "right" => Some(Step::Right),
-        _ => None,
-    };
+    let step = step(press.key);
     let command = if shortcut(MENU)
         || (plain && press.key == MENU_KEY)
         || (!primary && press.shift && press.key == MENU_KEY_WITH_SHIFT)
@@ -128,10 +174,6 @@ pub fn route(press: Press<'_>, state: State) -> Routing {
         Some(Command::Pin)
     } else if shortcut(MOVE) {
         Some(Command::Move)
-    } else if shortcut(SETTINGS) {
-        Some(Command::Settings)
-    } else if shortcut(FOLDERS) {
-        Some(Command::Folders)
     } else if !plain {
         (press.shift && !primary && press.key == "enter" && !state.menu)
             .then_some(Command::Open { private: true })
@@ -145,6 +187,7 @@ pub fn route(press: Press<'_>, state: State) -> Routing {
     } else {
         match (step, press.key) {
             (Some(step), _) => Some(Command::Step(step)),
+            (None, "enter") if state.place == Place::Grid => None,
             (None, "enter") => Some(Command::Open { private: false }),
             (None, "escape") if state.blank => Some(Command::Close),
             (None, "escape") => Some(Command::Clear),

@@ -67,6 +67,27 @@ pub const TIP_GAP: Pixels = SPACE_S;
 pub const TIP_MARGIN: Pixels = SPACE_XL;
 pub const TIP_WIDE: Pixels = px(480.);
 pub const NAME_TILE_LIFT: Pixels = px(-4.);
+pub const FOCUS_RING: Pixels = SPACE_2XS;
+
+pub const HEADING: Pixels = px(16.);
+pub const HEADING_LINE: Pixels = px(20.);
+pub const VIEW_HEADER: Pixels = px(56.);
+pub const VIEW_COLUMN: Pixels = px(584.);
+pub const BOX_RADIUS: Pixels = TILE_RADIUS;
+pub const ROW: Pixels = px(40.);
+pub const GROUP_LABEL: Pixels = px(20.);
+pub const FIELD: Pixels = px(28.);
+pub const FIELD_LABEL: Pixels = px(96.);
+pub const PRIMARY: Pixels = px(32.);
+pub const ICON_SEGMENTS: Pixels = px(32.);
+pub const DOMAIN: Pixels = px(160.);
+pub const MINI_AVATAR: Pixels = px(24.);
+pub const ROW_ICON: Pixels = px(20.);
+pub const GLYPH: Pixels = px(56.);
+pub const GLYPH_ICON: Pixels = px(24.);
+pub const CHOOSER_WIDTH: Pixels = px(228.);
+pub const CHOOSER_CELL: Pixels = px(32.);
+pub const CHOOSER_COLUMNS: usize = 6;
 pub const SHADOW_FAR: (Pixels, Pixels) = (px(8.), px(24.));
 pub const SHADOW_NEAR: (Pixels, Pixels) = (px(1.), px(3.));
 

@@ -4,12 +4,16 @@ use std::env;
 use std::path::{Path, PathBuf};
 
 use browser_launcher_core::installed::Identifier;
+use browser_launcher_core::launch::{FolderOpener, OpenFolderError, Starter as _};
 use browser_launcher_core::locate::{Directories, LAUNCHER_DIR, existing_dirs};
 use browser_launcher_core::table::{BrowserEntry, MacosBase};
 
 pub use self::browsers::MacosBrowsers;
+use crate::unix::UnixStarter;
 
 pub const LINKS_BY_CALLBACK: bool = true;
+
+const OPEN: &str = "/usr/bin/open";
 
 #[derive(Debug, thiserror::Error)]
 pub enum LauncherDirError {
@@ -55,6 +59,15 @@ impl Directories for MacosDirectories {
         self.base(MacosBase::ApplicationSupport)
             .map(|support| support.join(LAUNCHER_DIR))
             .ok_or(LauncherDirError::NoHome)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MacosOpener;
+
+impl FolderOpener for MacosOpener {
+    fn open_folder(&self, folder: &Path) -> Result<(), OpenFolderError> {
+        Ok(UnixStarter.start(Path::new(OPEN), &[folder.into()])?)
     }
 }
 

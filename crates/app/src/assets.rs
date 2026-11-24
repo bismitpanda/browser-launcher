@@ -10,6 +10,7 @@ use gpui_kit::{AssetSource, SharedString};
 icon_assets!(
     Drawn,
     [
+        AppWindow,
         ArrowBigUp,
         Baby,
         Book,
@@ -40,8 +41,10 @@ icon_assets!(
         LayoutGrid,
         Leaf,
         Link,
+        Monitor,
         Music,
         Palette,
+        Pencil,
         Pin,
         PinOff,
         Plane,
@@ -51,6 +54,7 @@ icon_assets!(
         Shield,
         ShoppingBag,
         Star,
+        Trash,
         User,
         Users,
         Wallet,
