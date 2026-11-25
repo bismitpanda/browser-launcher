@@ -1,8 +1,10 @@
 mod layout_tables;
+mod migration;
 mod settings_tables;
 #[cfg(test)]
 mod tests;
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -24,6 +26,7 @@ use crate::locate::Directories;
 use crate::order::Order;
 use crate::settings::{BrowserId, RemovedBrowser, Settings, SettingsEdit, SettingsError};
 use crate::store::layout_tables::Unknown;
+use crate::store::migration::{Line, MIGRATIONS, Migration, steps};
 use crate::store::settings_tables::UnknownSetting;
 
 const DATABASE_FILE: &str = "launcher.redb";
@@ -54,13 +57,42 @@ pub enum StoreError {
     #[error("{} is not a database of the launcher", path.display())]
     NotADatabase { path: PathBuf },
     #[error(
-        "{} was written by version {written} of the launcher, which this version, {running}, cannot open. Start version {written} to use it",
+        "{} was written by version {written} of the launcher, newer than this version, {running}. Start version {written} or a later one to use it",
         path.display()
     )]
-    IncompatibleVersion {
+    NewerVersion {
         path: PathBuf,
         written: Version,
         running: Version,
+    },
+    #[error(
+        "{} was written by version {written} of the launcher, older than this version, {running}, which cannot bring it up to date. Start version {written} to use it",
+        path.display()
+    )]
+    NoMigration {
+        path: PathBuf,
+        written: Version,
+        running: Version,
+    },
+    #[error(
+        "{} was written by version {written} of the launcher and could not be brought up to date for this version, {running}, so it is left as it was. Start version {written} to use it",
+        path.display()
+    )]
+    MigrationFailed {
+        path: PathBuf,
+        written: Version,
+        running: Version,
+        #[source]
+        source: Box<redb::Error>,
+    },
+    #[error(
+        "{} could not be replaced by its copy brought up to date for this version, so it is left as it was",
+        path.display()
+    )]
+    Unswappable {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
     },
     #[error(
         "{} is marked as written by a launcher version “{stamp}”, which is not a version number",
@@ -175,13 +207,13 @@ pub struct Store {
 
 impl Store {
     pub fn open(directories: &impl Directories) -> Self {
-        Self::open_as(directories, env!("CARGO_PKG_VERSION"))
+        Self::open_as(directories, env!("CARGO_PKG_VERSION"), MIGRATIONS)
     }
 
-    fn open_as(directories: &impl Directories, running: &str) -> Self {
+    fn open_as(directories: &impl Directories, running: &str, migrations: &[Migration]) -> Self {
         let (launcher_dir, opened) = match directories.launcher_dir() {
             Ok(launcher_dir) => {
-                let opened = open_database(&launcher_dir, running);
+                let opened = open_database(&launcher_dir, running, migrations);
                 (Some(launcher_dir), opened)
             }
             Err(source) => (
@@ -332,7 +364,38 @@ struct Kept {
     settings: Settings,
 }
 
-fn open_database(launcher_dir: &Path, running: &str) -> Result<(Opened, Kept), StoreError> {
+struct Upgrade<'a> {
+    written: Version,
+    steps: Vec<&'a Migration>,
+}
+
+impl Upgrade<'_> {
+    fn apply(&self, database: &Database, path: &Path, running: &Version) -> Result<(), StoreError> {
+        let migrate = || -> Result<(), redb::Error> {
+            let transaction = database.begin_write()?;
+            for step in &self.steps {
+                step.run(&transaction)?;
+            }
+            transaction
+                .open_table(VERSION)?
+                .insert((), running.to_string().as_str())?;
+            transaction.commit()?;
+            Ok(())
+        };
+        migrate().map_err(|source| StoreError::MigrationFailed {
+            path: path.to_path_buf(),
+            written: self.written.clone(),
+            running: running.clone(),
+            source: Box::new(source),
+        })
+    }
+}
+
+fn open_database(
+    launcher_dir: &Path,
+    running: &str,
+    migrations: &[Migration],
+) -> Result<(Opened, Kept), StoreError> {
     let running = Version::parse(running).map_err(|source| StoreError::LauncherVersion {
         version: running.to_owned(),
         source,
@@ -345,13 +408,19 @@ fn open_database(launcher_dir: &Path, running: &str) -> Result<(Opened, Kept), S
     let scratch = scratch_in(launcher_dir)?;
     let copy = scratch.path().join(DATABASE_FILE);
     // NOTE: An open writes to the file and can panic on damaged pages, so a checked copy goes first.
-    match fs::copy(&path, &copy) {
-        Ok(_) => drop(check(&copy, &path, &running)?),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+    let migrated = match fs::copy(&path, &copy) {
+        Ok(_) => check(&copy, &path, &running, migrations)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
         Err(error) => return Err(uncopyable(&path, error)),
+    };
+    if migrated {
+        fs::rename(&copy, &path).map_err(|source| StoreError::Unswappable {
+            path: path.clone(),
+            source,
+        })?;
     }
     let database = Database::create(&path).map_err(|error| open_failure(&path, error))?;
-    let kept = load(&database, &path, &running)?;
+    let kept = load(&database, &path)?;
     Ok((
         Opened {
             database,
@@ -372,24 +441,70 @@ fn scratch_in(launcher_dir: &Path) -> Result<TempDir, StoreError> {
         })
 }
 
-fn check(copy: &Path, path: &Path, running: &Version) -> Result<Kept, StoreError> {
+fn check(
+    copy: &Path,
+    path: &Path,
+    running: &Version,
+    migrations: &[Migration],
+) -> Result<bool, StoreError> {
     let database = Builder::new()
         .set_check_integrity_on_open(true)
         .open(copy)
         .map_err(|error| open_failure(path, error))?;
-    load(&database, path, running)
+    let stamp = database
+        .begin_read()
+        .map_err(redb::Error::from)
+        .and_then(|transaction| stamp(&transaction))
+        .map_err(|source| StoreError::Unreadable {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    let upgrade = upgrade(stamp.as_deref(), path, running, migrations)?;
+    if let Some(upgrade) = &upgrade {
+        upgrade.apply(&database, path, running)?;
+    }
+    load(&database, path)?;
+    Ok(upgrade.is_some())
 }
 
-fn compatible(stamp: Option<&str>, path: &Path, running: &Version) -> Result<(), StoreError> {
+fn upgrade<'a>(
+    stamp: Option<&str>,
+    path: &Path,
+    running: &Version,
+    migrations: &'a [Migration],
+) -> Result<Option<Upgrade<'a>>, StoreError> {
     let Some(stamp) = stamp else {
-        return Ok(());
+        return Ok(None);
     };
     let written = Version::parse(stamp).map_err(|source| StoreError::UnknownVersion {
         path: path.to_path_buf(),
         stamp: stamp.to_owned(),
         source,
     })?;
-    let requirement = VersionReq {
+    if compatible(&written, running) {
+        return Ok(None);
+    }
+    let path = path.to_path_buf();
+    let running = running.clone();
+    if written.cmp_precedence(&running) != Ordering::Less {
+        return Err(StoreError::NewerVersion {
+            path,
+            written,
+            running,
+        });
+    }
+    match steps(migrations, Line::of(&written), Line::of(&running)) {
+        Some(steps) => Ok(Some(Upgrade { written, steps })),
+        None => Err(StoreError::NoMigration {
+            path,
+            written,
+            running,
+        }),
+    }
+}
+
+fn compatible(written: &Version, running: &Version) -> bool {
+    VersionReq {
         comparators: vec![Comparator {
             op: Op::Caret,
             major: written.major,
@@ -397,16 +512,8 @@ fn compatible(stamp: Option<&str>, path: &Path, running: &Version) -> Result<(),
             patch: Some(written.patch),
             pre: written.pre.clone(),
         }],
-    };
-    if requirement.matches(running) {
-        Ok(())
-    } else {
-        Err(StoreError::IncompatibleVersion {
-            path: path.to_path_buf(),
-            written,
-            running: running.clone(),
-        })
     }
+    .matches(running)
 }
 
 fn uncopyable(path: &Path, error: io::Error) -> StoreError {
@@ -438,7 +545,7 @@ fn open_failure(path: &Path, error: DatabaseError) -> StoreError {
     }
 }
 
-fn load(database: &Database, path: &Path, running: &Version) -> Result<Kept, StoreError> {
+fn load(database: &Database, path: &Path) -> Result<Kept, StoreError> {
     let unreadable = |source| StoreError::Unreadable {
         path: path.to_path_buf(),
         source,
@@ -446,8 +553,6 @@ fn load(database: &Database, path: &Path, running: &Version) -> Result<Kept, Sto
     let transaction = database
         .begin_read()
         .map_err(|error| unreadable(error.into()))?;
-    let stamp = stamp(&transaction).map_err(unreadable)?;
-    compatible(stamp.as_deref(), path, running)?;
     let layout = layout_tables::read(&transaction)
         .map_err(unreadable)?
         .map_err(|unknown| match unknown {

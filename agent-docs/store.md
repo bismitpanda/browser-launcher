@@ -1,20 +1,21 @@
 # Store
 
-The launcher's one database: what it holds, how it is opened without ever being written over, the version it is stamped with, the failure it keeps, its tables, the layout and the settings with their edits, the record of use and of sites, and reconciling. Paths are relative to the repository root.
+The launcher's one database: what it holds, how it is opened without ever being written over, the version it is stamped with and how an older one is migrated, the failure it keeps, its tables, the layout and the settings with their edits, the record of use and of sites, and reconciling. Paths are relative to the repository root.
 Where the launcher's folder is lies in [browsers.md](browsers.md), the other file in that folder in [instance.md](instance.md), how edits and launches reach the store in [session.md](session.md), what a link's host is in [launch.md](launch.md); see also [AGENTS.md](../AGENTS.md).
 
 ## Code map
 
-| Concern            | Where                                                                                                                                                                                                 |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Opening and saving | `crates/core/src/store.rs` → `Store`, `StoreError`, `EditError`, `open_database`, `check`, `compatible`, `uncopyable`, `load`, `change_layout`, `save`, `VERSION`, `DATABASE_FILE`                     |
-| Layout tables      | `crates/core/src/store/layout_tables.rs` → `FOLDERS`, `FILED`, `PINNED`, `USES`, `RULES`, `LAST_OPENED`, `encode`, `write_folders`, `key`                                                             |
-| Settings tables    | `crates/core/src/store/settings_tables.rs` → `THEME`, `CLOSE_AFTER_LAUNCH`, `WINDOW`, `ADDED`, `ADDED_ICONS`, `WORK_MARK`, `encode`                                                                    |
+| Concern            | Where                                                                                                                                                                                                                                 |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Opening and saving | `crates/core/src/store.rs` → `Store`, `StoreError`, `EditError`, `open_database`, `check`, `upgrade`, `Upgrade`, `compatible`, `uncopyable`, `load`, `change_layout`, `save`, `VERSION`, `DATABASE_FILE`                              |
+| Migrations         | `crates/core/src/store/migration.rs` → `MIGRATIONS`, `Migration`, `Line`, `steps`                                                                                                                                                     |
+| Layout tables      | `crates/core/src/store/layout_tables.rs` → `FOLDERS`, `FILED`, `PINNED`, `USES`, `RULES`, `LAST_OPENED`, `encode`, `write_folders`, `key`                                                                                             |
+| Settings tables    | `crates/core/src/store/settings_tables.rs` → `THEME`, `CLOSE_AFTER_LAUNCH`, `WINDOW`, `ADDED`, `ADDED_ICONS`, `WORK_MARK`, `encode`                                                                                                   |
 | Layout             | `crates/core/src/layout/model.rs` → `Layout`, `Folder`, `FolderId`, `Use`, `Site`, `HOSTS_REMEMBERED`; `crates/core/src/layout/edit.rs` → `Edit`, `DeletedFolder`, `RemovedRule`, `LayoutError`, `apply`, `deleting`, `removing_rule` |
-| Folder icons       | `crates/core/src/layout/folder_icon.rs` → `FolderIcon`                                                                                                                                                |
-| Reconcile          | `crates/core/src/layout/reconcile.rs` → `reconcile`                                                                                                                                                   |
-| Settings           | `crates/core/src/settings/model.rs` → `Settings`, `Theme`, `WorkMark`, `Geometry`, `Size`, `AddedBrowser`, `RemovedBrowser`; `crates/core/src/settings/edit.rs` → `SettingsEdit`, `SettingsError`, `removing` |
-| Tests              | `crates/core/src/store/tests.rs`, `crates/core/src/layout/tests.rs`, `crates/core/src/settings/tests.rs`                                                                                              |
+| Folder icons       | `crates/core/src/layout/folder_icon.rs` → `FolderIcon`                                                                                                                                                                                |
+| Reconcile          | `crates/core/src/layout/reconcile.rs` → `reconcile`                                                                                                                                                                                   |
+| Settings           | `crates/core/src/settings/model.rs` → `Settings`, `Theme`, `WorkMark`, `Geometry`, `Size`, `AddedBrowser`, `RemovedBrowser`; `crates/core/src/settings/edit.rs` → `SettingsEdit`, `SettingsError`, `removing`                         |
+| Tests              | `crates/core/src/store/tests.rs`, `crates/core/src/layout/tests.rs`, `crates/core/src/settings/tests.rs`                                                                                                                              |
 
 ## Rules
 
@@ -22,12 +23,24 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
   - No TOML or JSON file holds launcher state, and no configuration file is read; the only other file kept in that folder is the single-instance claim ([instance.md](instance.md)).
 - **The real file is opened only after a copy of it is accepted**, which is how a database that fails to open stays untouched ([AGENTS.md](../AGENTS.md) invariants). Opening a `redb` file writes to it and can panic on damaged pages, so `open_database` checks a copy first:
   - the file is copied into a scratch folder named `.checking…` inside the launcher's own private folder ([instance.md](instance.md)), never the system's temporary folder, so the copy is as private as the file and lives only while the database is opened;
-  - the copy is opened with redb's integrity check and read whole (`check`), and the real file is opened only once its version and contents are accepted;
+  - the copy is opened with redb's integrity check, its version is judged once (`upgrade`), any migration runs on it, and it is read whole (`check`); the real file is opened only once its version and contents are accepted;
   - a database left unclean by a crash is repaired by that real open, after it was accepted;
   - a launcher folder that cannot hold the scratch folder is its own failure (`Uncheckable`), and the scratch folder is removed whatever happens (`scratch_in`);
   - a missing file is a fresh database; a file that cannot be copied is told apart as held open by another launcher (`InUse`) or as the file system's refusal (`uncopyable`).
 - **The database's version follows semantic versioning** (`compatible`); each write stamps it with the running launcher's version, the workspace's.
   - A database with no stamp is one no edit ever wrote, and is read as the current layout.
+- **A database the version check refuses is migrated only when it is older than the running launcher** (`upgrade`): one written by a newer launcher is refused (`NewerVersion`), and which of two versions is older is the `semver` crate's order.
+  - The walk (`steps`) starts at the database's `Line`, the part of its version the caret rule holds fixed, takes the migration whose `from` is that line, moves to its `to`, and stops at the running launcher's line; a migration before the database's line never runs.
+  - A missing step, migrations that lead back to a line already walked, or a database on the running launcher's own line is refused (`NoMigration`): zero steps never turn the check's refusal into an open.
+- **A migration runs once, on the checked copy, and the migrated copy replaces the real file**: its steps and the new stamp run in one write transaction (`Upgrade::apply`), the copy is read whole and closed, then renamed over the real file, which is opened only after that.
+  - The scratch folder is inside the launcher's folder, so the rename is one atomic step on one file system: a launcher stopped at any point leaves the old file or the migrated one, never part of each.
+  - A step that fails (`MigrationFailed`), a result this version cannot read, or a rename that fails (`Unswappable`) leaves the real file's bytes as they were.
+  - The migrated file keeps the permissions `fs::copy` carried from the real file to the copy; the copy is closed before the rename because Windows renames no open file.
+  - The swap relies on one launcher having the database, which the single-instance claim provides; [instance.md](instance.md) holds the two ways that can fail.
+- **A migration is a module under `crates/core/src/store/migration/` named for the line it starts from, such as `from_0_4`**, exporting one constant `MIGRATION` built with `Migration::new`.
+  - It reads the old tables through table definitions of its own, since `layout_tables` and `settings_tables` describe the running version's tables only.
+  - `MIGRATIONS` lists every such constant and is the record of them; it is empty, since no released version has broken the database.
+  - A migration has no reverse: an older launcher never opens a newer database.
 - **Each way an open fails is its own case of `StoreError`**, because the person fixes each differently.
 - **A value this version does not know fails the open**: a stamp that is not a version, a folder icon or theme code with no case, or a time of use this system cannot hold is refused rather than read as a default and later written over.
 - **A failure is kept, and the launcher still runs**: the layout and settings read as their defaults, the window shows the failure, and every edit is refused with it (`EditError::Unavailable`).
@@ -66,5 +79,5 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
 
 ## Deliberate limits
 
-- **No test makes a write fail**, so a failed write leaving the file as it was rests on reading `save` and the edit functions.
+- **No test makes a write or the rename of a migrated copy fail**, so a failed write or rename leaving the file as it was rests on reading `save`, the edit functions and `open_database`.
 - **The `InUse` case after a failed copy happens on Windows**, where an open file cannot be copied; it is run by CI only.

@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 98e3c947c255c84aa0aee6499b17ec6dfdb629f6aa2b39a92c413eabe7097469 # shrinks to first = Version { major: 0, minor: 0, patch: 2 }, second = Version { major: 0, minor: 0, patch: 0 }
+cc 96d43b9ced1413c77da623e32b2bee60f40688bce2889b148afe9b26af71ad4a # shrinks to listed = [(Minor(1), Minor(2)), (Major(1), Minor(1)), (Major(2), Minor(1))], from = Major(1), to = Minor(1)

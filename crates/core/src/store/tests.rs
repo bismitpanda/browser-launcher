@@ -5,7 +5,9 @@ use std::time::{Duration, UNIX_EPOCH};
 use std::{fs, io};
 
 use proptest::prelude::*;
-use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, TableHandle};
+use redb::{
+    Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition, TableHandle,
+};
 use tempfile::TempDir;
 
 use crate::catalog::ProfileId;
@@ -22,6 +24,7 @@ use crate::settings::{
     Theme, WorkMark,
 };
 use crate::store::layout_tables::{FOLDERS, USES};
+use crate::store::migration::{Line, MIGRATIONS, Migration};
 use crate::store::settings_tables::{THEME, WINDOW, WORK_MARK};
 use crate::store::{DATABASE_FILE, EditError, Store, StoreError, VERSION, scratch_in};
 use crate::table::BrowserEntry;
@@ -49,7 +52,11 @@ fn open(launcher_dir: &Path) -> Store {
 }
 
 fn open_as(launcher_dir: &Path, running: &str) -> Store {
-    Store::open_as(&launcher_at(launcher_dir), running)
+    Store::open_as(&launcher_at(launcher_dir), running, MIGRATIONS)
+}
+
+fn open_migrating(launcher_dir: &Path, running: &str, migrations: &[Migration]) -> Store {
+    Store::open_as(&launcher_at(launcher_dir), running, migrations)
 }
 
 fn database_path(launcher_dir: &Path) -> PathBuf {
@@ -761,26 +768,33 @@ fn an_edit_stamps_the_database_with_the_version_of_the_launcher_that_made_it() {
     );
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Opening {
+    Opens,
+    Newer,
+    Older,
+}
+
 #[test]
 fn a_database_opens_only_in_a_launcher_whose_version_is_compatible_with_the_one_that_wrote_it() {
-    for (written, running, opens) in [
-        ("0.1.0", "0.1.0", true),
-        ("0.1.2", "0.1.5", true),
-        ("0.1.5", "0.1.2", false),
-        ("0.4.0", "0.5.0", false),
-        ("0.5.0", "0.4.0", false),
-        ("1.2.0", "1.9.0", true),
-        ("1.9.0", "1.2.0", false),
-        ("1.4.0", "2.0.0", false),
-        ("2.0.0", "1.4.0", false),
-        ("1.4.0-beta.2", "1.4.0", true),
-        ("1.4.0-beta.2", "1.4.0-beta.2", true),
-        ("1.4.0-beta.1", "1.4.0-beta.2", true),
-        ("1.4.0", "1.4.0-beta.2", false),
+    for (written, running, opening) in [
+        ("0.1.0", "0.1.0", Opening::Opens),
+        ("0.1.2", "0.1.5", Opening::Opens),
+        ("0.1.5", "0.1.2", Opening::Newer),
+        ("0.4.0", "0.5.0", Opening::Older),
+        ("0.5.0", "0.4.0", Opening::Newer),
+        ("1.2.0", "1.9.0", Opening::Opens),
+        ("1.9.0", "1.2.0", Opening::Newer),
+        ("1.4.0", "2.0.0", Opening::Older),
+        ("2.0.0", "1.4.0", Opening::Newer),
+        ("1.4.0-beta.2", "1.4.0", Opening::Opens),
+        ("1.4.0-beta.2", "1.4.0-beta.2", Opening::Opens),
+        ("1.4.0-beta.1", "1.4.0-beta.2", Opening::Opens),
+        ("1.4.0", "1.4.0-beta.2", Opening::Newer),
     ] {
         let launcher_dir = written_at(written);
 
-        if opens {
+        if opening == Opening::Opens {
             let store = open_as(launcher_dir.path(), running);
             assert!(
                 store.failure().is_none(),
@@ -800,14 +814,32 @@ fn a_database_opens_only_in_a_launcher_whose_version_is_compatible_with_the_one_
             let failure = refusal_leaving_the_file_as_it_was(launcher_dir.path(), |launcher_dir| {
                 open_as(launcher_dir, running)
             });
-            assert!(
-                matches!(
-                    &*failure,
-                    StoreError::IncompatibleVersion { path, written: by, running: at }
-                        if *path == database_path(launcher_dir.path())
-                            && by.to_string() == written
-                            && at.to_string() == running
-                ),
+            let refused = match (&*failure, opening) {
+                (
+                    StoreError::NewerVersion {
+                        path,
+                        written,
+                        running,
+                    },
+                    Opening::Newer,
+                )
+                | (
+                    StoreError::NoMigration {
+                        path,
+                        written,
+                        running,
+                    },
+                    Opening::Older,
+                ) => Some((path.clone(), written.to_string(), running.to_string())),
+                _ => None,
+            };
+            assert_eq!(
+                refused,
+                Some((
+                    database_path(launcher_dir.path()),
+                    written.to_owned(),
+                    running.to_owned()
+                )),
                 "{written} in {running}: {failure:?}"
             );
         }
@@ -824,7 +856,7 @@ fn an_unclean_database_written_by_an_incompatible_version_is_refused_and_left_as
     });
 
     assert!(
-        matches!(&*failure, StoreError::IncompatibleVersion { .. }),
+        matches!(&*failure, StoreError::NewerVersion { .. }),
         "{failure:?}"
     );
 }
@@ -1372,6 +1404,226 @@ fn a_stored_window_of_no_height_reads_back_as_no_geometry() {
 
     assert!(store.failure().is_none(), "{:?}", store.failure());
     assert_eq!(store.settings().geometry, None);
+}
+
+const RAN: TableDefinition<u64, &str> = TableDefinition::new("migrations_ran");
+
+fn ran(transaction: &redb::WriteTransaction, step: &str) -> Result<(), redb::Error> {
+    let mut table = transaction.open_table(RAN)?;
+    let next = table.len()?;
+    table.insert(next, step)?;
+    Ok(())
+}
+
+fn from_0_1(transaction: &redb::WriteTransaction) -> Result<(), redb::Error> {
+    ran(transaction, "0.1 to 0.2")
+}
+
+fn from_0_2(transaction: &redb::WriteTransaction) -> Result<(), redb::Error> {
+    ran(transaction, "0.2 to 0.3")
+}
+
+fn from_0_3(transaction: &redb::WriteTransaction) -> Result<(), redb::Error> {
+    ran(transaction, "0.3 to 0.4")
+}
+
+fn from_0_4(transaction: &redb::WriteTransaction) -> Result<(), redb::Error> {
+    ran(transaction, "0.4 to 0.5")
+}
+
+fn darkening(transaction: &redb::WriteTransaction) -> Result<(), redb::Error> {
+    transaction.open_table(THEME)?.insert((), 2)?;
+    Ok(())
+}
+
+fn writing_a_theme_this_version_does_not_know(
+    transaction: &redb::WriteTransaction,
+) -> Result<(), redb::Error> {
+    transaction.open_table(THEME)?.insert((), 99)?;
+    Ok(())
+}
+
+fn reading_folders_as_another_shape(
+    transaction: &redb::WriteTransaction,
+) -> Result<(), redb::Error> {
+    let reshaped: TableDefinition<u64, u64> = TableDefinition::new(FOLDERS.name());
+    transaction.open_table(reshaped)?;
+    Ok(())
+}
+
+fn steps_ran(launcher_dir: &Path) -> Vec<String> {
+    let database = Database::create(database_path(launcher_dir)).unwrap();
+    let transaction = database.begin_read().unwrap();
+    transaction
+        .open_table(RAN)
+        .unwrap()
+        .iter()
+        .unwrap()
+        .map(|entry| entry.unwrap().1.value().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_database_from_the_line_before_is_migrated_read_and_stamped_with_the_running_version() {
+    let launcher_dir = written_at("0.4.2");
+
+    let store = open_migrating(
+        launcher_dir.path(),
+        "0.5.1",
+        &[Migration::new(Line::Minor(4), Line::Minor(5), darkening)],
+    );
+
+    assert!(store.failure().is_none(), "{:?}", store.failure());
+    assert_eq!(
+        (store.settings().theme, store.layout().folders.len()),
+        (Theme::Dark, 1)
+    );
+    drop(store);
+    assert_eq!(
+        (
+            stamp_of(launcher_dir.path()),
+            fs::read_dir(launcher_dir.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect::<Vec<_>>()
+        ),
+        (Some("0.5.1".to_owned()), vec!["launcher.redb".into()])
+    );
+}
+
+#[test]
+fn the_steps_from_the_databases_line_run_in_order_and_none_before_it_runs() {
+    let launcher_dir = written_at("0.3.0");
+
+    let store = open_migrating(
+        launcher_dir.path(),
+        "0.5.0",
+        &[
+            Migration::new(Line::Minor(4), Line::Minor(5), from_0_4),
+            Migration::new(Line::Minor(1), Line::Minor(2), from_0_1),
+            Migration::new(Line::Minor(3), Line::Minor(4), from_0_3),
+            Migration::new(Line::Minor(2), Line::Minor(3), from_0_2),
+        ],
+    );
+
+    assert!(store.failure().is_none(), "{:?}", store.failure());
+    drop(store);
+    assert_eq!(steps_ran(launcher_dir.path()), ["0.3 to 0.4", "0.4 to 0.5"]);
+}
+
+#[test]
+fn a_database_with_a_step_missing_on_its_way_is_refused_and_left_as_it_was() {
+    let launcher_dir = written_at("0.3.0");
+
+    let failure = refusal_leaving_the_file_as_it_was(launcher_dir.path(), |launcher_dir| {
+        open_migrating(
+            launcher_dir,
+            "0.6.0",
+            &[
+                Migration::new(Line::Minor(3), Line::Minor(4), from_0_3),
+                Migration::new(Line::Minor(5), Line::Minor(6), from_0_4),
+            ],
+        )
+    });
+
+    assert!(
+        matches!(
+            &*failure,
+            StoreError::NoMigration { written, running, .. }
+                if written.to_string() == "0.3.0" && running.to_string() == "0.6.0"
+        ),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn a_step_that_fails_refuses_the_database_and_leaves_it_as_it_was() {
+    let launcher_dir = written_at("0.3.0");
+
+    let failure = refusal_leaving_the_file_as_it_was(launcher_dir.path(), |launcher_dir| {
+        open_migrating(
+            launcher_dir,
+            "0.5.0",
+            &[
+                Migration::new(Line::Minor(3), Line::Minor(4), from_0_3),
+                Migration::new(
+                    Line::Minor(4),
+                    Line::Minor(5),
+                    reading_folders_as_another_shape,
+                ),
+            ],
+        )
+    });
+
+    assert!(
+        matches!(
+            &*failure,
+            StoreError::MigrationFailed { written, running, .. }
+                if written.to_string() == "0.3.0" && running.to_string() == "0.5.0"
+        ),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn a_migration_whose_result_this_version_cannot_read_is_refused_and_leaves_the_file_as_it_was() {
+    let launcher_dir = written_at("0.3.0");
+
+    let failure = refusal_leaving_the_file_as_it_was(launcher_dir.path(), |launcher_dir| {
+        open_migrating(
+            launcher_dir,
+            "0.4.0",
+            &[Migration::new(
+                Line::Minor(3),
+                Line::Minor(4),
+                writing_a_theme_this_version_does_not_know,
+            )],
+        )
+    });
+
+    assert!(
+        matches!(
+            &*failure,
+            StoreError::UnknownTheme { path, code: 99 } if *path == database_path(launcher_dir.path())
+        ),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn a_database_from_a_newer_launcher_is_refused_and_no_migration_runs() {
+    let launcher_dir = written_at("0.5.0");
+
+    let failure = refusal_leaving_the_file_as_it_was(launcher_dir.path(), |launcher_dir| {
+        open_migrating(
+            launcher_dir,
+            "0.4.0",
+            &[Migration::new(Line::Minor(5), Line::Minor(4), from_0_4)],
+        )
+    });
+
+    assert!(
+        matches!(&*failure, StoreError::NewerVersion { .. }),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn a_database_on_the_launchers_own_line_that_it_refuses_is_not_migrated() {
+    let launcher_dir = written_at("1.4.0-beta.1");
+
+    let failure = refusal_leaving_the_file_as_it_was(launcher_dir.path(), |launcher_dir| {
+        open_migrating(
+            launcher_dir,
+            "1.5.0-beta.1",
+            &[Migration::new(Line::Major(1), Line::Major(1), from_0_4)],
+        )
+    });
+
+    assert!(
+        matches!(&*failure, StoreError::NoMigration { .. }),
+        "{failure:?}"
+    );
 }
 
 proptest! {
