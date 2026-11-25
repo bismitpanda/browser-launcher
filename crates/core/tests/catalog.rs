@@ -6,15 +6,18 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use browser_launcher_core::DirectoryError;
 use browser_launcher_core::catalog::{
-    Catalog, CatalogError, FirefoxPicture, Picture, Profile, ProfileId, Source, read_catalog,
+    Catalog, CatalogError, FirefoxPicture, LONGEST_NAME, Picture, Profile, ProfileId, Source,
+    cut_name, read_catalog,
 };
 use browser_launcher_core::chromium::{ArgbColor, Mark, ProfilePicture, UserDataError};
 use browser_launcher_core::firefox::{BrowserDirError, GroupDatabaseError, ProfileGroupsError};
 use browser_launcher_core::icon::{Icon, IconKind};
 use browser_launcher_core::installed::Command;
 use browser_launcher_core::table::{Family, LaunchArguments, ProfileSelector};
+use proptest::prelude::*;
 use rusqlite::Connection;
 use tempfile::TempDir;
+use unicode_segmentation::UnicodeSegmentation;
 
 const LOCAL_STATE: &str = r#"{
   "profile": {
@@ -107,6 +110,66 @@ fn kestrel_icon() -> Icon {
         kind: IconKind::Png,
         bytes: b"\x89PNG\r\n\x1a\nkestrel".as_slice().into(),
     }
+}
+
+fn any_name() -> impl Strategy<Value = String> {
+    let marked = format!("w{}", "\u{301}".repeat(40));
+    let swamped = format!("w{}", "\u{301}".repeat(600));
+    prop::collection::vec(
+        prop::sample::select(vec![
+            "w".to_owned(),
+            "é".to_owned(),
+            "e\u{301}".to_owned(),
+            "\u{1F468}\u{200D}\u{1F467}".to_owned(),
+            " ".to_owned(),
+            marked,
+            swamped,
+        ]),
+        0..700,
+    )
+    .prop_map(|pieces| pieces.concat())
+}
+
+proptest! {
+    #[test]
+    fn a_cut_name_is_the_longest_start_of_whole_letters_within_the_longest_code_point_count(
+        name in any_name()
+    ) {
+        let cut = cut_name(&name);
+        let next = name[cut.len()..].graphemes(true).next();
+
+        prop_assert!(name.starts_with(cut));
+        prop_assert!(cut.chars().count() <= LONGEST_NAME);
+        prop_assert!(
+            cut.len() == name.len()
+                || name.grapheme_indices(true).any(|(at, _)| at == cut.len())
+        );
+        prop_assert!(next.is_none_or(|next| cut.chars().count() + next.chars().count() > LONGEST_NAME));
+    }
+}
+
+#[test]
+fn a_name_starting_with_a_letter_longer_than_the_longest_is_cut_to_nothing() {
+    let name = format!("w{} Saltmarsh", "\u{301}".repeat(LONGEST_NAME));
+
+    assert_eq!(cut_name(&name), "");
+}
+
+#[test]
+fn a_profile_name_longer_than_the_longest_is_cut_when_read() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path().join("Tidewater");
+    fs::create_dir_all(&dir).unwrap();
+    let name = "Saltmarsh ".repeat(60);
+    fs::write(
+        dir.join("Local State"),
+        format!(r#"{{"profile":{{"info_cache":{{"Default":{{"name":"{name}"}}}}}}}}"#),
+    )
+    .unwrap();
+
+    let catalog = read_catalog(&[source("Tidewater", Family::Chromium, &dir)]);
+
+    assert_eq!(catalog.profiles[0].name, name[..LONGEST_NAME]);
 }
 
 #[test]

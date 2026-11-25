@@ -9,7 +9,7 @@ Where the sources come from is in [browsers.md](browsers.md), what each family's
 | -------- | ---------------------------------------------------------------------------------------------------------------------- |
 | Sources  | `crates/core/src/catalog/source.rs` → `Source`, `sources`; `crates/core/src/settings/sources.rs` → `added_sources`     |
 | Reading  | `crates/core/src/catalog/read.rs` → `read_catalog`, `Catalog`, `CatalogError`                                          |
-| Profiles | `crates/core/src/catalog/profile.rs` → `Profile`, `ProfileId`, `Picture`, `FirefoxPicture`                             |
+| Profiles | `crates/core/src/catalog/profile.rs` → `Profile`, `ProfileId`, `Picture`, `FirefoxPicture`, `cut_name`, `LONGEST_NAME`  |
 | Search   | `crates/core/src/catalog/search.rs` → `search`, `Found`                                                                |
 | Folding  | `crates/core/src/catalog/fold.rs` → `fold`                                                                             |
 | Sort     | `crates/core/src/catalog/sort.rs` → `sort_by_name`                                                                     |
@@ -23,6 +23,8 @@ Where the sources come from is in [browsers.md](browsers.md), what each family's
 - **A profile's id is its data folder and its selector** (`ProfileId`): the Chromium profile key, or the Firefox profile's folder.
   - It is the key the database keeps ([store.md](store.md)) and the id a launch names; a selector listed twice in one folder is listed once.
 - **A profile carries everything its start needs**: the browser's name, its family, its launch arguments and its command ([launch.md](launch.md)).
+- **A profile's name is cut at `LONGEST_NAME` characters as it is read** (`read_catalog`, `cut_name`), the length Chrome's own name field takes, whichever family and file it came from.
+  - Every cap counts Unicode code points, because one letter can carry any number of marks; the cut keeps the longest run of whole grapheme clusters that fits (`crates/core/src/limits.rs` → `characters`, `first_characters`), so it never splits a letter from its marks, and a cluster longer than the cap ends the name there.
 - **A profile carries its source's icon, sharing the source's bytes rather than copying them** ([browsers.md](browsers.md)).
 - **A source that cannot be read is a value, not an end**: it is kept as a `CatalogError` naming the browser and the folder, and the other sources are still read.
   - A folder that does not exist lists nothing and reports nothing.
@@ -31,7 +33,8 @@ Where the sources come from is in [browsers.md](browsers.md), what each family's
 - **Search is fuzzy, through `frizbee`** (`search`): every white-space-separated word of the query must appear, its letters in order with gaps allowed, in the name, the account, the account name or the browser's name.
   - Typo tolerance is off (`max_typos(Some(0))`) because among thirty profiles a tolerated typo matches names that hold none of the typed letter, which reads as a wrong result; a typed letter no field holds matches nothing.
   - A word is matched against one field at a time, never across two.
-  - A query longer than `LONGEST_QUERY` letters folded, or with a word longer than every field of every profile, matches nothing and builds no matcher (`words_to_match`): `frizbee` allocates about 4 KB per byte of each word, so a pasted blob cannot freeze the window.
+  - A query longer than `LONGEST_QUERY` code points as typed, or with a word longer than every field of every profile, matches nothing and builds no matcher (`words_to_match`): `frizbee` allocates about 4 KB per byte of each word, so a pasted blob cannot freeze the window.
+  - The bound counts the query before folding, the unit the search field stops at, so folding never refuses a query the field took.
 - **Matches rank by quality first** (`search`): each word takes its best score among the four fields, a profile's rank is the sum over its words, more words whose best field is the name win only a tie in that sum, then the name order; a blank query matches every profile and ranks none, which leaves the name order.
   - A score is frizbee's Smith-Waterman score for the word: a run of letters, the start of the field and the start of a word score higher; letters about 18 or more apart score 0 and still match.
 - **Each match carries the byte ranges of its name to emphasise** (`Found::emphasis`): the letters matched by each word whose best field is the name, each widened to its whole grapheme cluster and merged where they touch, on the name as written, also where folding changed the text's length.

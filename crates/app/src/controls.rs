@@ -10,6 +10,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, Toggled, ViewElement, Window, div,
 };
 
+use crate::bounded::{Bound, pasting};
 use crate::caps::{CapFace, boxed};
 use crate::metrics::{
     FIELD, FOCUS_RING, HAIRLINE, ICON, ICON_BUTTON, PRIMARY, RADIUS, RADIUS_M, SMALL, SPACE_2XS,
@@ -322,6 +323,7 @@ impl RenderOnce for TextButton {
 
 pub struct Field<'a> {
     pub state: &'a Entity<InputState>,
+    pub paste: Option<Bound>,
     pub label: &'static str,
     pub placeholder: &'static str,
     pub mono: Option<SharedString>,
@@ -333,6 +335,7 @@ pub struct Field<'a> {
 pub fn field(field: Field<'_>, palette: &Palette, window: &Window, cx: &App) -> Div {
     let Field {
         state,
+        paste,
         label,
         placeholder,
         mono,
@@ -371,6 +374,7 @@ pub fn field(field: Field<'_>, palette: &Palette, window: &Window, cx: &App) -> 
                         .px_0()
                         .text_size(size)
                         .when_some(mono.clone(), Styled::font_family)
+                        .when_some(paste, |input, paste| input.on_paste(pasting(state, paste)))
                         .aria_label(label),
                 )
                 .when(empty, |this| {

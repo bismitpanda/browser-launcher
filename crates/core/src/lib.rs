@@ -10,6 +10,7 @@ pub mod installed;
 pub mod instance;
 pub mod launch;
 pub mod layout;
+pub mod limits;
 pub mod locate;
 pub mod order;
 pub mod session;

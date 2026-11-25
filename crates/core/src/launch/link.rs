@@ -5,6 +5,8 @@ use url::{Position, Url};
 
 use crate::launch::Host;
 
+pub const LONGEST_LINK: usize = 32_000;
+
 const LONGEST_SHOWN: usize = 80;
 const SHOWN_START: usize = 56;
 const SHOWN_END: usize = 23;
@@ -22,6 +24,8 @@ pub enum LinkError {
     },
     #[error("{} is a {} address", quoted(.text), shortened(.scheme))]
     NotWeb { text: String, scheme: String },
+    #[error("The link is too long to give to a browser")]
+    TooLong,
 }
 
 impl Link {
@@ -63,6 +67,7 @@ impl FromStr for Link {
             source,
         })?;
         match url.scheme() {
+            "http" | "https" if url.as_str().len() > LONGEST_LINK => Err(LinkError::TooLong),
             "http" | "https" => Ok(Self(url)),
             scheme => Err(LinkError::NotWeb {
                 text: text.to_owned(),

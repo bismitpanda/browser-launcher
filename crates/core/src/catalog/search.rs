@@ -73,7 +73,7 @@ pub fn search<'a>(query: &str, profiles: impl IntoIterator<Item = &'a Profile>) 
 }
 
 fn words_to_match(query: &str, longest: usize) -> Option<Vec<String>> {
-    if fold(query).chars().count() > LONGEST_QUERY {
+    if query.chars().count() > LONGEST_QUERY {
         return None;
     }
     let words: Vec<String> = query.split_whitespace().map(fold).collect();

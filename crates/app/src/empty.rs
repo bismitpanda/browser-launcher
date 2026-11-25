@@ -2,13 +2,13 @@
 mod tests;
 
 use browser_launcher_core::catalog::Profile;
-use browser_launcher_core::layout::Layout;
+use browser_launcher_core::layout::{LONGEST_FOLDER_NAME, Layout};
+use browser_launcher_core::limits::first_characters;
 use browser_launcher_core::session::{Browser, Filter, View};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Remedy {
     AddBrowser,
-    ClearSearch,
     ShowEvery,
 }
 
@@ -23,7 +23,6 @@ impl Remedy {
     pub const fn label(self) -> &'static str {
         match self {
             Self::AddBrowser => "Add a browser by hand…",
-            Self::ClearSearch => "Clear the search",
             Self::ShowEvery => "Show every profile",
         }
     }
@@ -53,25 +52,23 @@ pub fn empty_state(
             remedy: None,
         });
     }
-    let query = query.trim();
+    if !query.trim().is_empty() {
+        return None;
+    }
     let folder = match selected {
-        Filter::Folder(folder) => layout.folder(folder).map(|folder| folder.name.as_str()),
+        Filter::Folder(folder) => layout
+            .folder(folder)
+            .map(|folder| first_characters(&folder.name, LONGEST_FOLDER_NAME)),
         Filter::Every => None,
     };
-    let (sentence, remedy) = match (query.is_empty(), folder) {
-        (false, Some(folder)) => (
-            format!("No profile in {folder} matches “{query}”."),
-            Some(Remedy::ClearSearch),
-        ),
-        (false, None) => (
-            format!("No profile matches “{query}”."),
-            Some(Remedy::ClearSearch),
-        ),
-        (true, Some(folder)) => (
-            format!("No profile is in {folder}."),
-            Some(Remedy::ShowEvery),
-        ),
-        (true, None) => ("No profile is shown.".to_owned(), None),
-    };
-    Some(EmptyState { sentence, remedy })
+    Some(folder.map_or_else(
+        || EmptyState {
+            sentence: "No profile is shown.".to_owned(),
+            remedy: None,
+        },
+        |folder| EmptyState {
+            sentence: format!("No profile is in {folder}."),
+            remedy: Some(Remedy::ShowEvery),
+        },
+    ))
 }

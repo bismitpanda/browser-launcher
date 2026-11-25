@@ -1,7 +1,9 @@
 #[cfg(test)]
 mod tests;
 
-use browser_launcher_core::layout::{FolderIcon, FolderId, Layout, LayoutError};
+use browser_launcher_core::layout::{
+    FolderIcon, FolderId, LONGEST_FOLDER_NAME, Layout, LayoutError,
+};
 use browser_launcher_core::session::{SessionError, Step};
 use browser_launcher_core::store::EditError;
 use gpui_kit::Pixels;
@@ -33,6 +35,9 @@ pub fn folder_refusal(error: &SessionError) -> String {
         SessionError::Edit(EditError::Layout(LayoutError::BlankName)) => {
             "Give the folder a name.".to_owned()
         }
+        SessionError::Edit(EditError::Layout(LayoutError::NameTooLong)) => format!(
+            "A folder name can be at most {LONGEST_FOLDER_NAME} characters. Choose a shorter name."
+        ),
         SessionError::Edit(EditError::Layout(LayoutError::NameTaken { name })) => {
             format!("There is already a folder named “{name}”. Choose a different name.")
         }

@@ -14,6 +14,7 @@ use gpui_kit::{
 
 use crate::action::Hint;
 use crate::assets::folder_icon;
+use crate::bounded::{Bound, bounded, folder_name_count};
 use crate::caps::{CapFace, boxed as cap, face};
 use crate::controls::{Field, IconButton, Look, OnClick, field};
 use crate::folders::profile_count;
@@ -68,8 +69,8 @@ pub struct FolderForm {
 impl FolderForm {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
-            name: cx.new(|cx| InputState::new(window, cx)),
-            new_name: cx.new(|cx| InputState::new(window, cx)),
+            name: cx.new(|cx| bounded(InputState::new(window, cx), Bound::FolderName)),
+            new_name: cx.new(|cx| bounded(InputState::new(window, cx), Bound::FolderName)),
             new_icon: FolderIcon::default(),
             renaming: None,
             refusal: None,
@@ -200,12 +201,13 @@ pub fn folders_view(
                     .child(field(
                         Field {
                             state: &form.new_name,
+                            paste: Some(Bound::FolderName),
                             label: "Folder name",
                             placeholder: "Folder name",
                             mono: None,
                             ringed: draw.rings(&form.new_name),
                             lead: None,
-                            trail: None,
+                            trail: counter(&form.new_name, palette, cx),
                         },
                         palette,
                         window,
@@ -294,12 +296,13 @@ pub fn folders_view(
         .child(field(
             Field {
                 state: &form.name,
+                paste: Some(Bound::FolderName),
                 label: NEW_FOLDER,
                 placeholder: NEW_FOLDER,
                 mono: None,
                 ringed: draw.rings(&form.name),
                 lead: None,
-                trail: None,
+                trail: counter(&form.name, palette, cx),
             },
             palette,
             window,
@@ -336,6 +339,20 @@ pub fn folders_view(
             .into_any_element(),
     );
     column
+}
+
+// NOTE: no gap before the count: the kit's input keeps 10 px after its text, the gap drawn.
+fn counter(state: &Entity<InputState>, palette: &Palette, cx: &App) -> Option<AnyElement> {
+    let count = folder_name_count(&state.read(cx).value())?;
+    Some(
+        div()
+            .flex_shrink_0()
+            .pr(SPACE_XS)
+            .text_size(SMALL)
+            .text_color(palette.secondary)
+            .child(count)
+            .into_any_element(),
+    )
 }
 
 fn beneath(main: Div, refusal: Option<String>, palette: &Palette) -> AnyElement {

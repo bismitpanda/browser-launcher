@@ -1,10 +1,13 @@
 mod browsers;
 mod starter;
 
+use std::ffi::OsStr;
 use std::io;
+use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use browser_launcher_core::installed::Identifier;
+use browser_launcher_core::limits::{Limits, SystemLimits};
 use browser_launcher_core::locate::{Directories, LAUNCHER_DIR, Privacy, existing_dirs};
 use browser_launcher_core::table::{BrowserEntry, WindowsBase};
 use known_folders::{KnownFolder, get_known_folder_path};
@@ -13,6 +16,10 @@ pub use self::browsers::WindowsBrowsers;
 pub use self::starter::{WindowsOpener, WindowsStarter};
 
 pub const LINKS_BY_CALLBACK: bool = false;
+
+const LONGEST_NAME: usize = 255;
+
+const LONGEST_PATH: usize = 260;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LauncherDirError {
@@ -77,16 +84,30 @@ impl Directories for WindowsDirectories {
     }
 }
 
+impl SystemLimits for WindowsStarter {
+    fn length(&self, text: &OsStr) -> usize {
+        text.encode_wide().count()
+    }
+
+    fn limits(&self) -> Limits {
+        Limits {
+            name: LONGEST_NAME,
+            path: LONGEST_PATH,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
     use browser_launcher_core::installed::Identifier;
+    use browser_launcher_core::limits::path_fits;
     use browser_launcher_core::locate::Directories;
     use browser_launcher_core::table::{BrowserEntry, Location, Windows, WindowsBase};
     use tempfile::TempDir;
 
-    use super::{LauncherDirError, WindowsDirectories};
+    use super::{LauncherDirError, WindowsDirectories, WindowsStarter};
     use crate::fixture::{self, folders};
 
     const THROUGH_NAME: Identifier = Identifier::ExecutableName("quillmere.exe");
@@ -247,5 +268,18 @@ mod tests {
             directories.launcher_dir(),
             Err(LauncherDirError::NoRoamingAppData)
         ));
+    }
+
+    #[test]
+    fn a_name_is_counted_in_utf16_units_so_letters_past_the_basic_plane_fill_it_at_half_the_count()
+    {
+        let fits = |letters| {
+            path_fits(
+                &WindowsStarter,
+                &Path::new(r"C:\").join("\u{1D11E}".repeat(letters)),
+            )
+        };
+
+        assert_eq!([fits(127).is_ok(), fits(128).is_ok()], [true, false]);
     }
 }

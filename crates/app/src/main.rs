@@ -7,6 +7,7 @@ mod action;
 mod address;
 mod assets;
 mod avatar;
+mod bounded;
 mod caps;
 mod controls;
 mod empty;

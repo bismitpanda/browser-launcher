@@ -12,6 +12,7 @@ use gpui_kit::{
     ViewElement, Window, div,
 };
 
+use crate::bounded::{Bound, bounded, pasting};
 use crate::controls::{keyed, press_keeps_focus, ring, tab_stop};
 use crate::filter_row::Entry;
 use crate::metrics::{
@@ -27,7 +28,7 @@ const SEARCH: &str = "Search profiles";
 const FILTER: &str = "Folder";
 
 pub fn search_field(window: &mut Window, cx: &mut Context<InputState>) -> InputState {
-    InputState::new(window, cx)
+    bounded(InputState::new(window, cx), Bound::Query)
 }
 
 pub struct More {
@@ -83,6 +84,8 @@ pub fn top_row(
                                 .size_full()
                                 .px_0()
                                 .text_size(SEARCH_TEXT)
+                                .cleanable(true)
+                                .on_paste(pasting(search, Bound::Query))
                                 .aria_label(SEARCH),
                         )
                         .when(empty, |this| {

@@ -5,12 +5,13 @@ use std::path::{Path, PathBuf};
 
 use browser_launcher_core::DirectoryError;
 use browser_launcher_core::installed::DataDirError;
+use browser_launcher_core::limits::PathError;
 use browser_launcher_core::session::SessionError;
 use browser_launcher_core::settings::{SettingsEdit, SettingsError};
 use browser_launcher_core::store::EditError;
 
 use crate::notice::edit_line;
-use crate::text::shown;
+use crate::text::{clipped, shown};
 
 const GIVE_PROGRAM: &str = "Give the full path to the browser’s program.";
 const GIVE_DATA_FOLDER: &str = "Give the folder the browser keeps its profiles in.";
@@ -41,8 +42,21 @@ pub fn browser_to_add(
     })
 }
 
+const NAME_IN_A_REFUSAL: usize = 40;
+
 #[must_use]
 pub fn browser_refusal(error: &SessionError) -> String {
+    if let SessionError::Path(refused) = error {
+        return match refused {
+            PathError::NameTooLong { name, .. } => format!(
+                "“{}” is longer than a file or folder name can be on this system. Check the path.",
+                clipped(&name.to_string_lossy(), NAME_IN_A_REFUSAL)
+            ),
+            PathError::PathTooLong { .. } => {
+                "That path is longer than this system allows. Check the path.".to_owned()
+            }
+        };
+    }
     let SessionError::Edit(EditError::Settings(refused)) = error else {
         return edit_line(error);
     };

@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{fs, io};
@@ -11,6 +12,7 @@ use crate::catalog::{FirefoxPicture, Picture, Profile, ProfileId};
 use crate::installed::{Command, Identifier};
 use crate::launch::{Host, Link};
 use crate::layout::{Edit, FolderIcon, FolderId, Site};
+use crate::limits::Limits;
 use crate::locate::{Directories, Privacy};
 use crate::settings::{BrowserId, Position, SettingsEdit, Theme, WorkMark};
 use crate::table::{BrowserEntry, Family};
@@ -78,6 +80,15 @@ pub fn read_whole(data_dirs: &[&str]) -> BTreeSet<PathBuf> {
 
 pub fn catalog(selectors: &[&str]) -> BTreeSet<ProfileId> {
     selectors.iter().map(|selector| profile(selector)).collect()
+}
+
+pub const ROOMY: Limits = Limits {
+    name: 255,
+    path: 4_096,
+};
+
+pub fn bytes_of(text: &OsStr) -> usize {
+    text.as_encoded_bytes().len()
 }
 
 pub struct Folders {

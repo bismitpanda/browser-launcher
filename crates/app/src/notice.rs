@@ -159,9 +159,18 @@ pub fn unplaced(error: &SessionError) -> Message {
     )
 }
 
+fn too_long() -> Message {
+    said(
+        "Not opened:",
+        "the link is too long to give to a browser.",
+        None,
+    )
+}
+
 #[must_use]
 pub fn refused_link(error: &LinkError) -> Message {
     let (text, what) = match error {
+        LinkError::TooLong => return too_long(),
         LinkError::NotAUrl { text, .. } => (text, "not a web address".to_owned()),
         LinkError::NotWeb { text, scheme } => {
             let separator = if text
@@ -202,12 +211,7 @@ pub fn handed_refusal(refusal: Refusal) -> Message {
             "several links came at once, so open them one at a time.",
             None,
         ),
-        Refusal::TooLong => said(
-            "Not opened:",
-            "a link given to the launcher is too long to pass to this window, so close the \
-             launcher and open the link again.",
-            None,
-        ),
+        Refusal::TooLong => too_long(),
     }
 }
 

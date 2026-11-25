@@ -1,6 +1,6 @@
 # Launch
 
-How a browser is started in a profile: the argument list, the link type that guards what reaches it, and the detached start on each system, which also opens the launcher's data folder in the system's file manager. Paths are relative to the repository root.
+How a browser is started in a profile: the argument list, the link type that guards what reaches it, the system's limits on what a path may hold, and the detached start on each system, which also opens the launcher's data folder in the system's file manager. Paths are relative to the repository root.
 Where a profile's command and arguments come from is in [browsers.md](browsers.md) and [catalog.md](catalog.md), how a link arrives in [instance.md](instance.md); the invariants these follow are in [AGENTS.md](../AGENTS.md).
 
 ## Code map
@@ -9,10 +9,11 @@ Where a profile's command and arguments come from is in [browsers.md](browsers.m
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Argument list    | `crates/core/src/launch.rs` → `arguments`, `launch`, `LaunchRequest`, `Starter`, `StartError`                                                                 |
 | Launch arguments | `crates/core/src/table/entry.rs` → `launch_arguments`, `LaunchArguments`, `ProfileSelector`; each entry's `launch` in `crates/core/src/table/known.rs`        |
-| Link             | `crates/core/src/launch/link.rs` → `Link`, `LinkParts`, `LinkError`, `shortened`, `printable`; `crates/core/src/launch.rs` → `Host`                                        |
+| Link             | `crates/core/src/launch/link.rs` → `Link`, `LinkParts`, `LinkError`, `LONGEST_LINK`, `shortened`, `printable`; `crates/core/src/launch.rs` → `Host`                                        |
+| System limits    | `crates/core/src/limits.rs` → `SystemLimits`, `Limits`, `path_fits`, `PathError`, `fitting`; each system's bounds beside its starter in `crates/platform/src/linux.rs`, `crates/platform/src/macos.rs` and `crates/platform/src/windows.rs` |
 | Detached start   | `crates/platform/src/start.rs` → `start_detached`; `crates/platform/src/unix.rs` → `UnixStarter`; `crates/platform/src/windows/starter.rs` → `WindowsStarter` |
 | Opening a folder | `crates/core/src/launch.rs` → `FolderOpener`, `OpenFolderError`; `crates/platform/src/linux.rs` → `LinuxOpener`; `crates/platform/src/macos.rs` → `MacosOpener`; `crates/platform/src/windows/starter.rs` → `WindowsOpener` |
-| Tests            | `crates/core/tests/launch.rs`, and the stand-in tests in `crates/platform/src/unix.rs` and `crates/platform/src/windows/starter.rs`                           |
+| Tests            | `crates/core/tests/launch.rs`, `crates/core/src/limits/tests.rs`, the stand-in tests in `crates/platform/src/unix.rs` and `crates/platform/src/windows/starter.rs`, and each system's limit tests in its own file |
 
 ## Rules
 
@@ -22,6 +23,10 @@ Where a profile's command and arguments come from is in [browsers.md](browsers.m
   - The arguments are handed to the system as a list; no shell splits or expands them.
 - **A `Link` is built only by parsing, and parses only as an `http` or `https` URL**; the argument is the parsed URL's own text, normalised by the `url` crate, never the text as given.
   - A refusal names the text quoted, escaped and shortened to 80 characters around an ellipsis (`LinkError`, `shortened`).
+- **A link is at most `LONGEST_LINK` characters, counted on the parsed text the browser receives**, which is ASCII with every other letter escaped, so a character is a byte; a longer one is refused as `LinkError::TooLong` at every entrance ([instance.md](instance.md)), with a card that names no number.
+- **A starter is also its system's `SystemLimits`: the bounds on a whole path and on each name in it, counted in the system's own unit** (`SystemLimits::length`): bytes on Linux and macOS, UTF-16 units on Windows.
+  - What a browser or the system bounds is never shown to the person; only the launcher's own bound, the folder name, is ([window.md](window.md)).
+- **A path the person gives for a browser added by hand fits the system's bound on a whole path and on each name in it** (`path_fits`, `PathError`), checked when the edit is made ([browsers.md](browsers.md)).
 - **A link splits into its scheme, its host, its port and the rest, leaving out any user name and password** (`Link::parts`), which the window draws apart ([window.md](window.md)); the browser receives the whole link.
 - **A refused text is escaped for showing, whole, by `printable`**, and the window quotes and cuts it to the room it has.
 - **A link's site is its exact host as the parser gives it** (`Link::host`): lower case, international names in their ASCII form, an IPv6 address in brackets, and no scheme, user, port or path, so `mail.google.com` and `docs.google.com` are two sites.

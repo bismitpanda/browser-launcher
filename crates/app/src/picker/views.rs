@@ -3,7 +3,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use browser_launcher_core::launch::{FolderOpener, Host};
-use browser_launcher_core::layout::{DeletedFolder, Edit, FolderIcon, FolderId, RemovedRule};
+use browser_launcher_core::layout::{
+    DeletedFolder, Edit, FolderIcon, FolderId, LONGEST_FOLDER_NAME, RemovedRule,
+};
+use browser_launcher_core::limits::first_characters;
 use browser_launcher_core::session::{SessionError, Step};
 use browser_launcher_core::settings::{
     BrowserId, RemovedBrowser, SettingsEdit, SettingsError, Theme, WorkMark,
@@ -217,7 +220,7 @@ impl Picker {
         self.folders.renaming = Some(folder);
         self.folders.rename_refusal = None;
         self.folders.new_name.update(cx, |state, cx| {
-            state.set_value(name, window, cx);
+            state.set_value(first_characters(&name, LONGEST_FOLDER_NAME), window, cx);
             state.focus(window, cx);
             state.select_all(window, cx);
         });

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use browser_launcher_core::identity::PROGRAM;
 use browser_launcher_core::instance::{Refusal, Request};
-use browser_launcher_core::launch::{LaunchRequest, Link};
+use browser_launcher_core::launch::{LaunchRequest, Link, LinkError};
 use browser_launcher_core::session::{Asking, Opening};
 use clap::Parser;
 
@@ -66,6 +66,9 @@ pub fn arrival(arguments: &[String]) -> Arrival {
         [] => Arrival::Nothing,
         [argument] => match argument.parse::<Link>() {
             Ok(link) => Arrival::Pending(link),
+            Err(LinkError::TooLong) => {
+                Arrival::Refused(handed_refusal(Refusal::TooLong), Refusal::TooLong)
+            }
             Err(error) => Arrival::Refused(refused_link(&error), Refusal::NotALink),
         },
         [_, _, ..] => {

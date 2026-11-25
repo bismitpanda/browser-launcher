@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,7 +11,8 @@ use tempfile::TempDir;
 use crate::catalog::{CatalogError, Profile, ProfileId};
 use crate::chromium::UserDataError;
 use crate::fixture::{
-    Folders, add, at, chromium_dir, executable, firefox_dir, host, launcher_at, write_local_state,
+    Folders, ROOMY, add, at, bytes_of, chromium_dir, executable, firefox_dir, host, launcher_at,
+    write_local_state,
 };
 use crate::icon::{Icon, IconKind};
 use crate::installed::{
@@ -21,6 +22,7 @@ use crate::installed::{
 use crate::instance::{Refusal, Request};
 use crate::launch::{LaunchRequest, Link, StartError, Starter};
 use crate::layout::{Edit, Folder, FolderIcon, FolderId, Layout, LayoutError, Site, Use};
+use crate::limits::{Limits, PathError, SystemLimits};
 use crate::session::{
     Arriving, Asking, Browser, Delivered, Opening, RefreshFailure, Session, SessionError, Shown,
     Unruled,
@@ -39,6 +41,16 @@ impl InstalledBrowsers for &Listed {
 
 #[derive(Default)]
 struct Recording(RefCell<Vec<(PathBuf, Vec<OsString>)>>);
+
+impl SystemLimits for &Recording {
+    fn length(&self, text: &OsStr) -> usize {
+        bytes_of(text)
+    }
+
+    fn limits(&self) -> Limits {
+        ROOMY
+    }
+}
 
 impl Starter for &Recording {
     fn start(&self, program: &Path, arguments: &[OsString]) -> Result<(), StartError> {
@@ -71,6 +83,16 @@ impl InstalledBrowsers for Registered {
 }
 
 struct NoProgram;
+
+impl SystemLimits for NoProgram {
+    fn length(&self, text: &OsStr) -> usize {
+        bytes_of(text)
+    }
+
+    fn limits(&self) -> Limits {
+        ROOMY
+    }
+}
 
 impl Starter for NoProgram {
     fn start(&self, program: &Path, _: &[OsString]) -> Result<(), StartError> {
@@ -431,6 +453,22 @@ fn a_browser_added_by_hand_whose_folder_cannot_be_read_is_listed_with_no_family(
             icon: None,
         }]
     );
+}
+
+#[test]
+fn a_browser_whose_path_holds_a_name_longer_than_the_system_allows_is_refused_and_not_added() {
+    let (desk, recording) = (desk(), Recording::default());
+    let listed = Listed(RefCell::new(Vec::new()));
+    let mut session = start(&desk, &listed, &recording);
+    let data_dir = desk.root.path().join("h".repeat(256));
+
+    let refused = session.edit_settings(&add(&desk.heronwick, &data_dir));
+
+    assert!(matches!(
+        refused,
+        Err(SessionError::Path(PathError::NameTooLong { .. }))
+    ));
+    assert_eq!(session.settings().added, []);
 }
 
 #[test]

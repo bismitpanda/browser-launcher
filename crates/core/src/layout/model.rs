@@ -7,6 +7,8 @@ use crate::layout::folder_icon::FolderIcon;
 
 pub const HOSTS_REMEMBERED: usize = 256;
 
+pub const LONGEST_FOLDER_NAME: usize = 64;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FolderId(pub u64);
 

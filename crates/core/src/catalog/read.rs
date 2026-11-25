@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::catalog::profile::{FirefoxPicture, Picture, Profile, ProfileId};
+use crate::catalog::profile::{FirefoxPicture, Picture, Profile, ProfileId, cut_name};
 use crate::catalog::source::Source;
 use crate::chromium::{UserDataError, read_user_data_dir, resolve_picture};
 use crate::directory::DirectoryError;
@@ -68,7 +68,8 @@ pub fn read_catalog(sources: &[Source]) -> Catalog {
         if catalog.failures.len() == failures_before {
             catalog.read_whole.insert(source.data_dir.clone());
         }
-        for listed in read {
+        for mut listed in read {
+            listed.name.truncate(cut_name(&listed.name).len());
             let id = ProfileId {
                 data_dir: source.data_dir.clone(),
                 selector: listed.selector,

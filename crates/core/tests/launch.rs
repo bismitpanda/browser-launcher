@@ -1,12 +1,13 @@
 use std::cell::RefCell;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use browser_launcher_core::catalog::{FirefoxPicture, Picture, Profile, ProfileId};
 use browser_launcher_core::installed::Command;
 use browser_launcher_core::launch::{
-    LaunchRequest, Link, LinkError, StartError, Starter, arguments, launch, shortened,
+    LONGEST_LINK, LaunchRequest, Link, LinkError, StartError, Starter, arguments, launch, shortened,
 };
+use browser_launcher_core::limits::{Limits, SystemLimits};
 use browser_launcher_core::table::{Family, LaunchArguments, ProfileSelector, browser};
 use proptest::prelude::*;
 
@@ -260,6 +261,30 @@ fn refusal(text: &str) -> LinkError {
 }
 
 #[test]
+fn a_link_is_taken_up_to_the_longest_length_and_refused_past_it() {
+    let start = "https://larchmere.example/";
+    let of_length = |length: usize| format!("{start}{}", "w".repeat(length - start.len()));
+    let parsed = |length| {
+        of_length(length)
+            .parse::<Link>()
+            .map(|link| link.as_str().len())
+    };
+
+    assert_eq!(
+        [
+            parsed(LONGEST_LINK - 1),
+            parsed(LONGEST_LINK),
+            parsed(LONGEST_LINK + 1)
+        ],
+        [
+            Ok(LONGEST_LINK - 1),
+            Ok(LONGEST_LINK),
+            Err(LinkError::TooLong)
+        ]
+    );
+}
+
+#[test]
 fn a_file_address_is_refused_as_another_scheme() {
     let refused = refusal("file:///srv/wren/ledger.html");
 
@@ -386,8 +411,23 @@ proptest! {
     }
 }
 
+const ROOMY: Limits = Limits {
+    name: 255,
+    path: 4_096,
+};
+
 #[derive(Default)]
 struct Recording(RefCell<Vec<(PathBuf, Vec<OsString>)>>);
+
+impl SystemLimits for Recording {
+    fn length(&self, text: &OsStr) -> usize {
+        text.as_encoded_bytes().len()
+    }
+
+    fn limits(&self) -> Limits {
+        ROOMY
+    }
+}
 
 impl Starter for Recording {
     fn start(&self, program: &Path, arguments: &[OsString]) -> Result<(), StartError> {
@@ -399,6 +439,16 @@ impl Starter for Recording {
 }
 
 struct Missing;
+
+impl SystemLimits for Missing {
+    fn length(&self, text: &OsStr) -> usize {
+        text.as_encoded_bytes().len()
+    }
+
+    fn limits(&self) -> Limits {
+        ROOMY
+    }
+}
 
 impl Starter for Missing {
     fn start(&self, program: &Path, _arguments: &[OsString]) -> Result<(), StartError> {

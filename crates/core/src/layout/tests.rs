@@ -267,6 +267,21 @@ fn creating_a_folder_with_a_blank_name_is_refused() {
 }
 
 #[test]
+fn a_folder_name_is_kept_up_to_the_longest_in_code_points_and_refused_past_it() {
+    let created = |letters: usize| {
+        let name = format!(" {} ", "é".repeat(letters));
+        Layout::default()
+            .apply(&create(&name), &catalog(&[]))
+            .map(|layout| layout.folders.len())
+    };
+
+    assert_eq!(
+        [created(63), created(64), created(65)],
+        [Ok(1), Ok(1), Err(LayoutError::NameTooLong)]
+    );
+}
+
+#[test]
 fn creating_a_folder_with_the_name_of_another_in_another_case_is_refused_naming_the_other() {
     let layout = applied(&[create("Tidewater")]);
 

@@ -5,7 +5,10 @@ use std::time::SystemTime;
 use crate::chromium::ProfilePicture;
 use crate::icon::Icon;
 use crate::installed::Command;
+use crate::limits::first_characters;
 use crate::table::{Family, LaunchArguments};
+
+pub const LONGEST_NAME: usize = 500;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ProfileId {
@@ -40,4 +43,9 @@ pub struct Profile {
     pub picture: Picture,
     pub last_used: Option<SystemTime>,
     pub is_managed: bool,
+}
+
+#[must_use]
+pub fn cut_name(name: &str) -> &str {
+    first_characters(name, LONGEST_NAME)
 }

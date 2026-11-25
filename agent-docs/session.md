@@ -11,7 +11,7 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 | View              | `crates/core/src/session/view.rs` → `view`, `View`, `Filter`, `QUICK_ROW`                                                                  |
 | Selection         | `crates/core/src/session/selection.rs` → `default_selection`, `kept`, `moved`, `Step`, `by_digit`, `arriving`, `Arriving`                  |
 | Arriving links    | `crates/core/src/session/arrival.rs` → `Session::deliver`, `Session::arrive`, `Session::start_unasked`, `Opening` ([instance.md](instance.md)) |
-| Capability traits | `crates/core/src/locate.rs` → `Directories`; `crates/core/src/installed.rs` → `InstalledBrowsers`; `crates/core/src/launch.rs` → `Starter` |
+| Capability traits | `crates/core/src/locate.rs` → `Directories`; `crates/core/src/installed.rs` → `InstalledBrowsers`; `crates/core/src/launch.rs` → `Starter`, with `crates/core/src/limits.rs` → `SystemLimits` |
 | System wiring     | `crates/platform/src/lib.rs` → `directories`, `installed_browsers`, `starter`; `crates/app/src/picker.rs` → `SystemSession`                |
 | Tests             | `crates/core/src/session/tests.rs`, `crates/core/src/session/view/tests.rs`, `crates/core/src/session/selection/tests.rs`                  |
 
@@ -25,6 +25,7 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 - **Every change goes through the session, and a refused change leaves it as it was.**
   - A layout edit is checked against the current catalog and the folders read whole.
   - A settings edit that changes the browsers added by hand refreshes at once.
+  - A settings edit naming a path is checked against the system's limits first, through the starter (`path_fits`, `SessionError::Path`, [launch.md](launch.md)).
 - **A launch names a profile by id**, and an id the catalog does not hold is refused (`SessionError::NoSuchProfile`); the profile's own command and arguments do the rest ([launch.md](launch.md)).
 - **A start that succeeded is recorded; one that failed records nothing** (`Session::launch`): the caller passes the time and whether "always use this profile" was chosen, and nothing in `core` reads a clock.
   - The record is one layout edit, `Edit::RecordLaunch`, under the store's rules ([store.md](store.md)).

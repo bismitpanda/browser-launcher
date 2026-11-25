@@ -584,7 +584,6 @@ impl Picker {
     fn remedy(&mut self, remedy: Remedy, window: &mut Window, cx: &mut Context<Self>) {
         match remedy {
             Remedy::AddBrowser => self.start_adding(window, cx),
-            Remedy::ClearSearch => self.clear_query(window, cx),
             Remedy::ShowEvery => self.filter = Filter::Every,
         }
         if remedy != Remedy::AddBrowser {
@@ -675,10 +674,7 @@ fn blocks<'a>(shown: &'a View<'a>, columns: usize) -> Vec<Block<'a>> {
             blocks
         }
         View::Matches(found) => {
-            let mut blocks: Vec<Block> = (!found.is_empty())
-                .then(|| Block::Label(matches_label(found.len())))
-                .into_iter()
-                .collect();
+            let mut blocks = vec![Block::Label(matches_label(found.len()))];
             blocks.extend(found.chunks(columns).map(|row| {
                 Block::Row(
                     row.iter()
@@ -696,10 +692,10 @@ fn blocks<'a>(shown: &'a View<'a>, columns: usize) -> Vec<Block<'a>> {
 }
 
 fn matches_label(count: usize) -> String {
-    if count == 1 {
-        "1 profile matches".to_owned()
-    } else {
-        format!("{count} profiles match")
+    match count {
+        0 => "No profile matches".to_owned(),
+        1 => "1 profile matches".to_owned(),
+        count => format!("{count} profiles match"),
     }
 }
 
@@ -1412,8 +1408,8 @@ fn face_of(
     window: &Window,
 ) -> Face {
     match avatar(profile) {
-        Avatar::Picture(bytes) => images
-            .picture(profile, bytes, drawn, window)
+        Avatar::Picture(file) => images
+            .picture(profile, file, drawn, window)
             .map_or_else(|| initials_of(profile, palette), Face::Picture),
         Avatar::Initials { letters, swatch } => Face::Initials {
             letters,

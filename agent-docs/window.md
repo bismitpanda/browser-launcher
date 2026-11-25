@@ -21,6 +21,7 @@ The session it holds is in [session.md](session.md), links and the single instan
 | Tile menu               | `crates/app/src/action.rs` → `menu`, `Line`, `TileAction`, `Choice`, `Cursor`, `stepped`, `opened`, `hovered`, `action_at`; `crates/app/src/tile_menu.rs` → `TileMenu`, `menu_layer`                           |
 | Footer, caps, tooltips  | `crates/app/src/footer.rs` → `footer`; `crates/app/src/caps.rs` → `face`, `boxed`, `bare`; `crates/app/src/tip.rs` → `Tip`, `tip_layer`, `DELAY`; `crates/app/src/measure.rs` → `width`                        |
 | Controls                | `crates/app/src/controls.rs` → `IconButton`, `Look`, `TextButton`, `Tone`, `field`, `ring`, `tab_stop`, `press_keeps_focus`, `Shown`; `crates/app/src/top_row.rs` → `Segment`; `crates/app/src/sections.rs` → `view`, `group`, `boxed`, `row` |
+| Bounded fields          | `crates/app/src/bounded.rs` → `Bound`, `bounded`, `pasting`, `folder_name_count`                                                                                                                                  |
 | Focus                   | `crates/app/src/focus.rs` → `after_removal`, `revealing`; `crates/app/src/picker/views.rs` → `reveal`; `crates/app/src/picker.rs` → `refocus`, `clicked`, `rehover`, `field_focus`, `Picker::claim`; `crates/app/src/picker/views.rs` → `claim_by_keyboard` |
 | Icons                   | `crates/app/src/assets.rs` → `AppAssets`, `folder_icon`; `crates/app/src/icon.rs` → `window_icon`                                                                                                              |
 | Messages                | `crates/app/src/message.rs` → `Message`, `Slot`, `Held`, `Events`, `stacked`; `crates/app/src/message_view.rs` → `card`, `fitted_address`, `ALWAYS_USE`; `crates/app/src/address.rs` → `fitted`, `Address`        |
@@ -36,6 +37,7 @@ The session it holds is in [session.md](session.md), links and the single instan
 - **Decisions are pure functions with tests; drawing code holds none.**
   - What a key does on each page, the tile menu's entries and moves, how a name, a path or an address is cut, the text drawn for a name, the messages' order, a tile's initials and fill, the mark on a managed profile, the columns for a width, the filter entries and how many stay beside "N more", the empty-state sentence, the icon chooser's cursor and place, each refusal's words and the command line are decided in modules with a `tests.rs`.
   - Which control takes the focus after a row is removed (`after_removal`) and how far a view scrolls to show the focused control (`revealing`) are decided the same way.
+  - So is what a bounded field keeps of a paste (`Bound::kept`).
   - `picker.rs`, `images.rs`, `tile.rs`, `tile_menu.rs`, `more_menu.rs`, `top_row.rs`, `footer.rs`, `caps.rs`, `tip.rs`, `toast.rs`, `controls.rs`, `sections.rs`, `message_view.rs`, `folders_view.rs`, `settings_view.rs`, `first_run.rs`, `measure.rs` and `placement.rs` draw, and are checked by looking at the window.
   - Nothing in `app` re-implements what `core` decides: the zones, the matches and their emphasis, the selection, the arrow moves, the digits and whether the query is blank come from `view`, `kept`, `moved` and `by_digit` ([session.md](session.md)).
 - **The window is one view, `Picker`, holding the session, and every render reads what it draws from the session.**
@@ -104,6 +106,7 @@ The session it holds is in [session.md](session.md), links and the single instan
   - The kit's switch and the empty state's outline button draw no ring of their own: a wrapper tracks a handle around each and draws ours (`SettingsForm::switch`, `Picker::remedy_focus`).
 - **Tab reaches every control in reading order, Enter or Space presses the focused one, and Escape always goes one level back** (`route`); the tiles are reached by the arrows, not by Tab.
   - On the grid: the search field, the filter's segments, the cards' checkbox and dismiss, the empty state's button, then the footer's buttons.
+  - The search field's clear cross is the one control Tab passes over, as the kit makes it; Escape clears the query from the keyboard.
   - A pointer press on a grid control keeps the focus in the search field (`press_keeps_focus`); Tab still reaches it.
 - **A removed row hands the focus to the same control on the row that takes its place, else the row above, else the group's next control** (`after_removal`, `Picker::claim`); leaving a rename or the add form returns it to the pencil or the plus, and an Undo to the restored row's trash.
   - The claimed button focuses itself one deferred call after its draw; whenever the focused element is no longer drawn, `refocus` puts the focus on the page's own (`on_focus_lost`).
@@ -116,6 +119,13 @@ The session it holds is in [session.md](session.md), links and the single instan
   - A card's cause shows in a tooltip of fixed width that wraps (`Tip::wide`).
 - **A render borrows the profiles it draws from the session's view; a picture is kept per profile id and a browser icon per data folder, each at its drawn size and scale factor** (`Images`, below); both caches are dropped when a refresh changes what is shown and when a browser is added or removed, since a picture can change under the same id.
 - **Enter in a field adds or saves through that field's own subscription**: the new-folder field adds, the rename field saves, and either path field of the add-browser form adds.
+- **Every field the person types into holds a bounded text, and stops taking characters at its bound** (`Bound`, `bounded`): the search at `LONGEST_QUERY` characters, a folder name at `LONGEST_FOLDER_NAME`, a path of the add form at the system's bound on a path ([launch.md](launch.md)).
+  - A character is a code point, as every cap counts it (`characters`), and a cut keeps whole grapheme clusters ([catalog.md](catalog.md)); a path counts in the system's own unit.
+  - The kit's validator refuses an edit past the bound whole, so a paste goes through the field's paste hook (`pasting`, the kit's `Input::on_paste`), which keeps the start of the clipboard's text that fits the room the rest of the field leaves.
+  - The search stops silently. A folder name shows a counter, `52/64` in the secondary colour at the field's right, from 48 characters on (`folder_name_count`); a stored name longer than the bound enters the rename field cut to it.
+  - A path field stops silently too, its bound being the system's ([launch.md](launch.md)).
+  - The search field carries the kit's clear cross while it holds text (`Input::cleanable`): a click empties the query, which restores the grid, and leaves the focus in the field; the cross is not a Tab stop.
+  - A query that matches nothing draws "No profile matches" where the count of matches stands (`matches_label`), and no empty state.
 - **Settings and folders are views in place of the grid, each a column of boxed groups.**
   - Settings: appearance as three icon segments and closing after a start; the mark on managed profiles; the browsers added by hand with a plus beside the label; the site rules (a rule whose profile is gone still shows and can be removed); the data folder with a button that opens it ([launch.md](launch.md)).
   - The add form opens in a box of its own at the top of its group, under the plus, with Program, Data folder and an optional Icon (a preview, the path, a clear button and the chooser); after Add it closes and the Added toast shows.
@@ -140,12 +150,13 @@ The session it holds is in [session.md](session.md), links and the single instan
   - A card that quotes refused text cuts the quotation in its middle to the room the rest of the sentence leaves, so what a link must start with always shows (`fitted_message`, `address::fitted_middle`).
   - The room a card's text or address gets is computed from the same named sizes the card is drawn with (`body_room` beside `card`, `CARD_INSET`, `CARD_GAP`, `CHECK_INSET`, `CHECK_GAP`).
   - While any card shows, the top row, the zone label and the separator take their compact spacing, so with one card every profile of the default window still fits.
-  - A refusal inside a view shows in place and says what to do (`folders.rs`, `preferences.rs`); where the grid is empty, one sentence says why, with at most one action (`empty_state`).
+  - A refusal inside a view shows in place and says what to do (`folders.rs`, `preferences.rs`); where the grid is empty under a blank query, one sentence says why, with at most one action (`empty_state`); a folder it names is cut to its first `LONGEST_FOLDER_NAME` code points of whole letters.
 - **The link card shows the address on one line: the scheme, the domain in full-strength text at medium weight, then the port and path in the secondary colour** (`address::fitted`); any user name and password are left out of what is shown, and the browser still receives the link whole.
   - A long address is cut in its path with an ellipsis, measured with the text system, and never in its port; the domain is the link's host as the parser gives it, an internationalised one in its ASCII form, the form a site rule is kept by.
   - A domain longer than the room is cut at its left with an ellipsis, so its end, the part that names the site, stays readable.
   - The checkbox "Always use this profile" and Alt+A tick it; opening a profile by any way carries the link and, ticked, saves the site's rule through `Session::launch`. A start that failed keeps the link and the checkbox; a newer link replaces it with the checkbox clear.
 - **A picture or browser icon is resized in the program to the size it is drawn at, times the window's scale factor** (`Images`), because the graphics card shrinking a 128 or 960 px icon to 18 px skips most of its pixels.
+  - A profile's picture is read from its file and decoded here, once per size, and nowhere else (`read_picture`, [chromium.md](chromium.md)); one that does not decode shows the initials, with no card.
   - A raster is shrunk with Lanczos3 on premultiplied colour and never enlarged; an SVG icon is rasterised by the library at that size; each result is kept per image, size and scale factor, and dropped with the catalog's pictures or when the scale factor changes.
 - **The window carries the launcher's app id and icon**: its `app_id` is the one the desktop entry names as `StartupWMClass` ([packaging.md](packaging.md)); the icon is `brand/icons/128.png`, compiled into the program.
 

@@ -2,7 +2,7 @@
 mod tests;
 
 use browser_launcher_core::catalog::{Picture, Profile, ProfileId};
-use browser_launcher_core::chromium::ProfilePicture;
+use browser_launcher_core::chromium::{PictureFile, ProfilePicture};
 
 use crate::palette::SWATCHES;
 
@@ -11,14 +11,14 @@ const FNV_PRIME: u64 = 0x0100_0000_01b3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Avatar<'a> {
-    Picture(&'a [u8]),
+    Picture(&'a PictureFile),
     Initials { letters: String, swatch: usize },
 }
 
 #[must_use]
 pub fn avatar(profile: &Profile) -> Avatar<'_> {
     match &profile.picture {
-        Picture::Chromium(ProfilePicture::Png(bytes)) => Avatar::Picture(bytes),
+        Picture::Chromium(ProfilePicture::Png(file)) => Avatar::Picture(file),
         Picture::Chromium(ProfilePicture::Mark(_)) | Picture::Firefox(_) => Avatar::Initials {
             letters: initials(&profile.name),
             swatch: swatch(&profile.id),

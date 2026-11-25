@@ -14,7 +14,7 @@ use std::{fmt, fs, thread};
 
 use tempfile::NamedTempFile;
 
-use crate::launch::Link;
+use crate::launch::{LONGEST_LINK, Link, LinkError};
 use crate::locate::{Directories, Privacy};
 
 const CLAIM_FILE: &str = "instance.port";
@@ -31,7 +31,7 @@ const REPLY_WAIT: Duration = Duration::from_secs(1);
 
 const LONGEST_REPLY: usize = 256;
 
-const LONGEST_REQUEST: usize = 65_536;
+const LONGEST_REQUEST: usize = OPEN.len() + LONGEST_LINK;
 
 const TOKEN_LENGTH: usize = 32;
 
@@ -121,7 +121,11 @@ pub struct Requests {
 impl Request {
     #[must_use]
     pub fn for_link(text: &str) -> Option<Self> {
-        text.parse().ok().map(Self::Open)
+        match text.parse() {
+            Ok(link) => Some(Self::Open(link)),
+            Err(LinkError::TooLong) => Some(Self::Refused(Refusal::TooLong)),
+            Err(_) => None,
+        }
     }
 
     fn line(&self) -> String {
@@ -129,15 +133,6 @@ impl Request {
             Self::Show => SHOW.to_owned(),
             Self::Open(link) => format!("{OPEN}{}", link.as_str()),
             Self::Refused(refusal) => format!("{REFUSED}{}", refusal.word()),
-        }
-    }
-
-    fn handed(&self) -> String {
-        let line = self.line();
-        if line.len() <= LONGEST_REQUEST {
-            line
-        } else {
-            Self::Refused(Refusal::TooLong).line()
         }
     }
 
@@ -292,7 +287,7 @@ fn named(file: &Path) -> Option<(u16, Token)> {
 
 fn answered(port: u16, token: &Token, request: &Request) -> bool {
     let reached = TcpStream::connect_timeout(&loopback(port), REPLY_WAIT).and_then(|stream| {
-        writeln!(&stream, "{} {}", token.0, request.handed())?;
+        writeln!(&stream, "{} {}", token.0, request.line())?;
         Ok(stream)
     });
     reached.is_ok_and(|stream| read_line(&stream, LONGEST_REPLY).as_deref() == Some(REPLY))

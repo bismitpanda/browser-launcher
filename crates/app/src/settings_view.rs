@@ -16,6 +16,7 @@ use gpui_kit::{
     anchored, deferred, div, img, point,
 };
 
+use crate::bounded::{Bound, bounded};
 use crate::controls::{
     Field, IconButton, Look, OnClick, OnTip, TextButton, Tone, field, keyed, ring, shown_when,
     tab_stop,
@@ -96,12 +97,16 @@ pub struct SettingsForm {
     pub icon_menu_at: Rc<Cell<Bounds<Pixels>>>,
 }
 
+fn path_input(window: &mut Window, cx: &mut App) -> Entity<InputState> {
+    cx.new(|cx| bounded(InputState::new(window, cx), Bound::Path))
+}
+
 impl SettingsForm {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
-            program: cx.new(|cx| InputState::new(window, cx)),
-            data_folder: cx.new(|cx| InputState::new(window, cx)),
-            icon: cx.new(|cx| InputState::new(window, cx)),
+            program: path_input(window, cx),
+            data_folder: path_input(window, cx),
+            icon: path_input(window, cx),
             switch: cx.focus_handle(),
             adding: false,
             refusal: None,
@@ -837,6 +842,7 @@ fn form(
             .child(field(
                 Field {
                     state,
+                    paste: Some(Bound::Path),
                     label: name,
                     placeholder,
                     mono: Some(facts.mono.clone()),
@@ -860,12 +866,11 @@ fn form(
             ))
             .into_any_element()
     };
-    let rows = vec![
+    let mut rows = vec![
         path_row(PathField::Program),
         path_row(PathField::DataFolder),
         path_row(PathField::Icon),
     ];
-    let mut rows = rows;
     if let Some((line, full)) = facts.refusal.clone() {
         rows.push(
             form_row()

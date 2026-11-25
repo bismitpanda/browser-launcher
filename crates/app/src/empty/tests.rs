@@ -107,25 +107,13 @@ fn browsers_found_without_a_profile_say_so_and_offer_nothing() {
 }
 
 #[test]
-fn a_search_nothing_passes_names_what_was_searched_for_and_offers_to_clear_it() {
-    assert_eq!(
-        passing_none(" kiln rota ", Filter::Every),
-        Some(EmptyState {
-            sentence: "No profile matches “kiln rota”.".to_owned(),
-            remedy: Some(Remedy::ClearSearch),
-        })
-    );
+fn a_search_nothing_passes_has_no_empty_state_of_its_own() {
+    assert_eq!(passing_none(" kiln rota ", Filter::Every), None);
 }
 
 #[test]
-fn a_search_nothing_in_the_selected_folder_passes_names_that_folder_too() {
-    assert_eq!(
-        passing_none("kiln", Filter::Folder(FolderId(6))),
-        Some(EmptyState {
-            sentence: "No profile in Tidewater matches “kiln”.".to_owned(),
-            remedy: Some(Remedy::ClearSearch),
-        })
-    );
+fn a_search_nothing_in_the_selected_folder_passes_has_no_empty_state_of_its_own() {
+    assert_eq!(passing_none("kiln", Filter::Folder(FolderId(6))), None);
 }
 
 #[test]

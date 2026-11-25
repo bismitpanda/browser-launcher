@@ -19,6 +19,7 @@ use crate::icon::Icon;
 use crate::installed::{Installation, InstalledBrowsers, Listing};
 use crate::launch::{Host, LaunchRequest, Link, StartError, Starter, launch};
 use crate::layout::{DeletedFolder, Edit, FolderId, Layout, RemovedRule, Site};
+use crate::limits::{PathError, path_fits};
 use crate::locate::Directories;
 use crate::order::Order;
 use crate::settings::{
@@ -55,6 +56,8 @@ pub enum SessionError {
     NoSuchProfile { profile: ProfileId },
     #[error(transparent)]
     Start(#[from] StartError),
+    #[error(transparent)]
+    Path(#[from] PathError),
 }
 
 #[derive(Debug)]
@@ -188,6 +191,9 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
     }
 
     pub fn edit_settings(&mut self, edit: &SettingsEdit) -> Result<(), SessionError> {
+        for path in edit.paths() {
+            path_fits(&self.starter, path)?;
+        }
         let added = self.store.settings().added.clone();
         if self.store.edit_settings(edit)?.added != added {
             self.refresh();

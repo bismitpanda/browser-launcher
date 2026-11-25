@@ -6,6 +6,7 @@ use std::sync::Arc;
 const ICON_FILE_LIMIT: u64 = 8 * 1024 * 1024;
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
 const PNG_HEADER_CHUNK: &[u8] = b"IHDR";
+pub(crate) const PNG_HEAD: usize = 24;
 const ICO_SIGNATURE: [u8; 4] = [0, 0, 1, 0];
 const ICNS_MAGIC: &[u8] = b"icns";
 const ICNS_HEADER: usize = 8;
@@ -99,14 +100,18 @@ fn icns_entry(entries: &[u8]) -> Option<(&[u8], &[u8])> {
 }
 
 fn png_area(data: &[u8]) -> Option<u64> {
+    png_size(data).map(|(width, height)| u64::from(width) * u64::from(height))
+}
+
+pub(crate) fn png_size(data: &[u8]) -> Option<(u32, u32)> {
     let first_chunk = data.strip_prefix(&PNG_SIGNATURE)?.get(4..)?;
     let size = first_chunk.strip_prefix(PNG_HEADER_CHUNK)?;
     let (width, size) = size.split_first_chunk::<4>()?;
     let height = size.first_chunk::<4>()?;
-    Some(u64::from(u32::from_be_bytes(*width)) * u64::from(u32::from_be_bytes(*height)))
+    Some((u32::from_be_bytes(*width), u32::from_be_bytes(*height)))
 }
 
-fn read_limited(path: &Path) -> Option<Vec<u8>> {
+pub(crate) fn read_limited(path: &Path) -> Option<Vec<u8>> {
     if !fs::metadata(path).ok()?.is_file() {
         return None;
     }

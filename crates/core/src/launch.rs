@@ -4,8 +4,9 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use self::link::{Link, LinkError, LinkParts, printable, shortened};
+pub use self::link::{LONGEST_LINK, Link, LinkError, LinkParts, printable, shortened};
 use crate::catalog::Profile;
+use crate::limits::SystemLimits;
 use crate::table::ProfileSelector;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -50,7 +51,7 @@ pub enum StartError {
     },
 }
 
-pub trait Starter {
+pub trait Starter: SystemLimits {
     fn start(&self, program: &Path, arguments: &[OsString]) -> Result<(), StartError>;
 }
 

@@ -1,12 +1,15 @@
-use std::fs;
-use std::io::Cursor;
-use std::path::{Component, Path};
+use std::fs::{self, File, Metadata};
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
 
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::chromium::profile::{ArgbColor, ChromiumProfile};
+use crate::icon::{PNG_HEAD, png_size, read_limited};
 
 const AVATARS_FOLDER: &str = "Avatars";
+const LARGEST_SIDE: u32 = 1_024;
 const WHITE: ArgbColor = ArgbColor(0xFFFF_FFFF);
 const FALLBACK_FILLS: [ArgbColor; 5] = [
     ArgbColor(0xFF1A_73E8),
@@ -79,8 +82,14 @@ const STOCK_AVATARS: [Option<&str>; 56] = [
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProfilePicture {
-    Png(Vec<u8>),
+    Png(PictureFile),
     Mark(Mark),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PictureFile {
+    pub path: PathBuf,
+    pub modified: Option<SystemTime>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,7 +114,12 @@ pub fn stock_avatar_file(index: u32) -> Option<&'static str> {
         .flatten()
 }
 
-fn account_picture(user_data_dir: &Path, profile: &ChromiumProfile) -> Option<Vec<u8>> {
+#[must_use]
+pub fn read_picture(file: &PictureFile) -> Option<Vec<u8>> {
+    read_limited(&file.path).filter(|bytes| drawable(bytes))
+}
+
+fn account_picture(user_data_dir: &Path, profile: &ChromiumProfile) -> Option<PictureFile> {
     let fields = &profile.picture;
     if !(fields.use_account_picture || fields.is_using_default_avatar) {
         return None;
@@ -120,27 +134,24 @@ fn account_picture(user_data_dir: &Path, profile: &ChromiumProfile) -> Option<Ve
     read_png(&user_data_dir.join(relative))
 }
 
-fn stock_avatar(user_data_dir: &Path, profile: &ChromiumProfile) -> Option<Vec<u8>> {
+fn stock_avatar(user_data_dir: &Path, profile: &ChromiumProfile) -> Option<PictureFile> {
     let file = stock_avatar_file(profile.picture.stock_avatar_index?)?;
     read_png(&user_data_dir.join(AVATARS_FOLDER).join(file))
 }
 
-fn read_png(path: &Path) -> Option<Vec<u8>> {
-    let bytes = fs::read(path).ok()?;
-    decodes_as_png(&bytes).then_some(bytes)
+fn read_png(path: &Path) -> Option<PictureFile> {
+    let metadata = fs::metadata(path).ok().filter(Metadata::is_file)?;
+    let mut head = [0; PNG_HEAD];
+    File::open(path).ok()?.read_exact(&mut head).ok()?;
+    drawable(&head).then(|| PictureFile {
+        path: path.to_path_buf(),
+        modified: metadata.modified().ok(),
+    })
 }
 
-fn decodes_as_png(bytes: &[u8]) -> bool {
-    let Ok(mut reader) = png::Decoder::new(Cursor::new(bytes)).read_info() else {
-        return false;
-    };
-    loop {
-        match reader.next_row() {
-            Ok(Some(_)) => {}
-            Ok(None) => return true,
-            Err(_) => return false,
-        }
-    }
+fn drawable(png: &[u8]) -> bool {
+    png_size(png)
+        .is_some_and(|(width, height)| width == height && (1..=LARGEST_SIDE).contains(&width))
 }
 
 #[must_use]

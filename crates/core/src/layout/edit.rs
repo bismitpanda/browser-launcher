@@ -4,7 +4,10 @@ use std::time::SystemTime;
 use crate::catalog::ProfileId;
 use crate::launch::Host;
 use crate::layout::folder_icon::FolderIcon;
-use crate::layout::model::{Folder, FolderId, HOSTS_REMEMBERED, Layout, Site, Use};
+use crate::layout::model::{
+    Folder, FolderId, HOSTS_REMEMBERED, LONGEST_FOLDER_NAME, Layout, Site, Use,
+};
+use crate::limits::characters;
 use crate::order::Order;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +94,8 @@ pub enum LayoutError {
     NoSuchFolder { folder: FolderId },
     #[error("A folder name cannot be blank")]
     BlankName,
+    #[error("A folder name can be at most {LONGEST_FOLDER_NAME} characters long")]
+    NameTooLong,
     #[error("Another folder is already named {name}")]
     NameTaken { name: String },
     #[error("Another folder is now named {name}, so the deleted one cannot come back")]
@@ -338,6 +343,9 @@ impl Layout {
         let name = name.trim();
         if name.is_empty() {
             return Err(LayoutError::BlankName);
+        }
+        if characters(name) > LONGEST_FOLDER_NAME {
+            return Err(LayoutError::NameTooLong);
         }
         let folded = name.to_lowercase();
         if let Some(holder) = self

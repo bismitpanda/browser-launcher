@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use browser_launcher_core::catalog::{Profile, ProfileId};
+use browser_launcher_core::chromium::{PictureFile, read_picture};
 use browser_launcher_core::icon::{Icon, IconKind, read_image};
 use gpui_kit::{App, DevicePixels, Pixels, RenderImage, SvgSize, Window, size};
 use image::imageops::{self, FilterType};
@@ -29,14 +30,14 @@ impl Images {
     pub fn picture(
         &mut self,
         profile: &Profile,
-        bytes: &[u8],
+        file: &PictureFile,
         drawn: Pixels,
         window: &Window,
     ) -> Option<Arc<RenderImage>> {
         let side = self.side(drawn, window);
         self.pictures
             .entry((profile.id.clone(), side))
-            .or_insert_with(|| raster(bytes, ImageFormat::Png, side))
+            .or_insert_with(|| raster(&read_picture(file)?, ImageFormat::Png, side))
             .clone()
     }
 

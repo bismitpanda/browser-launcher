@@ -16,7 +16,7 @@ use super::{
 };
 use crate::fixture::{Unguarded, launcher_at};
 use crate::installed::Identifier;
-use crate::launch::Link;
+use crate::launch::{LONGEST_LINK, Link};
 use crate::locate::Directories;
 use crate::table::BrowserEntry;
 
@@ -220,29 +220,11 @@ fn a_link_whose_line_is_the_longest_handed_over_reaches_the_holder_whole() {
 }
 
 #[test]
-fn a_link_whose_line_is_one_byte_longer_reaches_the_holder_as_too_long_to_hand_over() {
-    let launcher_dir = tempfile::tempdir().unwrap();
-    let (_holder, received) = holding(launcher_dir.path());
-    let request = Request::Open(link_of_line_length(LONGEST_REQUEST + 1));
-
-    assert!(matches!(
-        claimed_with(launcher_dir.path(), &request),
-        Claim::Answered
-    ));
-    assert_eq!(
-        received.recv_timeout(REPLY_WAIT * 5),
-        Ok(Request::Refused(Refusal::TooLong))
-    );
-}
-
-#[test]
 fn a_holder_closes_the_connection_without_a_reply_to_an_ended_link_line_past_the_longest() {
     let launcher_dir = tempfile::tempdir().unwrap();
     let (_holder, received) = holding(launcher_dir.path());
-    let line = format!(
-        "open {}\n",
-        link_of_line_length(LONGEST_REQUEST + 1).as_str()
-    );
+    let start = "open https://larchmere.example/";
+    let line = format!("{start}{}\n", "w".repeat(LONGEST_REQUEST + 1 - start.len()));
 
     assert_eq!(asked(launcher_dir.path(), &line), "");
     assert!(received.try_recv().is_err());
@@ -270,7 +252,7 @@ fn the_request_telling_of_a_text_that_is_no_link_is_one_fixed_line() {
 }
 
 #[test]
-fn the_request_telling_of_a_link_too_long_to_hand_over_is_one_fixed_line() {
+fn the_request_telling_of_a_link_too_long_is_one_fixed_line() {
     assert_eq!(
         Request::Refused(Refusal::TooLong).line(),
         "refused too-long"
@@ -286,7 +268,7 @@ fn the_line_telling_of_a_text_that_is_no_link_is_read_as_that_refusal() {
 }
 
 #[test]
-fn the_line_telling_of_a_link_too_long_to_hand_over_is_read_as_that_refusal() {
+fn the_line_telling_of_a_link_too_long_is_read_as_that_refusal() {
     assert_eq!(
         Request::read("refused too-long"),
         Some(Request::Refused(Refusal::TooLong))
@@ -340,6 +322,17 @@ fn a_web_link_delivered_by_the_system_is_a_request_to_open_it() {
     assert_eq!(
         Request::for_link("https://larchmere.example/tide"),
         Some(Request::Open(link("https://larchmere.example/tide")))
+    );
+}
+
+#[test]
+fn a_link_too_long_delivered_by_the_system_is_refused_as_too_long() {
+    let start = "https://larchmere.example/";
+    let text = format!("{start}{}", "w".repeat(LONGEST_LINK + 1 - start.len()));
+
+    assert_eq!(
+        Request::for_link(&text),
+        Some(Request::Refused(Refusal::TooLong))
     );
 }
 

@@ -1,10 +1,13 @@
 mod browsers;
 
 use std::env;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use browser_launcher_core::installed::Identifier;
 use browser_launcher_core::launch::{FolderOpener, OpenFolderError, Starter};
+use browser_launcher_core::limits::{Limits, SystemLimits};
 use browser_launcher_core::locate::{Directories, LAUNCHER_DIR, existing_dirs};
 use browser_launcher_core::table::{BrowserEntry, MacosBase};
 
@@ -14,6 +17,10 @@ use crate::unix::UnixStarter;
 pub const LINKS_BY_CALLBACK: bool = true;
 
 const OPEN: &str = "/usr/bin/open";
+
+const LONGEST_NAME: usize = 255;
+
+const LONGEST_PATH: usize = 1_024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LauncherDirError {
@@ -71,16 +78,31 @@ impl FolderOpener for MacosOpener {
     }
 }
 
+impl SystemLimits for UnixStarter {
+    fn length(&self, text: &OsStr) -> usize {
+        text.as_bytes().len()
+    }
+
+    fn limits(&self) -> Limits {
+        Limits {
+            name: LONGEST_NAME,
+            path: LONGEST_PATH,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use browser_launcher_core::installed::Identifier;
+    use browser_launcher_core::limits::path_fits;
     use browser_launcher_core::locate::Directories;
     use browser_launcher_core::table::{BrowserEntry, Location, Macos, MacosBase};
 
     use super::{LauncherDirError, MacosDirectories};
     use crate::fixture::{self, folders};
+    use crate::unix::UnixStarter;
 
     fn entry(data_dirs: &'static [Location<MacosBase>]) -> BrowserEntry {
         let entry = fixture::entry();
@@ -183,5 +205,12 @@ mod tests {
             directories.launcher_dir(),
             Err(LauncherDirError::NoHome)
         ));
+    }
+
+    #[test]
+    fn a_name_is_counted_in_bytes_so_two_byte_letters_fill_it_at_half_the_count() {
+        let fits = |letters| path_fits(&UnixStarter, &Path::new("/srv").join("é".repeat(letters)));
+
+        assert_eq!([fits(127).is_ok(), fits(128).is_ok()], [true, false]);
     }
 }

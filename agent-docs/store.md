@@ -50,7 +50,8 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
 - **A profile is kept as the text pair of its `ProfileId`** (`key`): an edit naming a profile whose folder or key is not Unicode is refused (`ProfileNotUnicode`) and never stored lossily, and so is a hand-added browser's path (`PathNotUnicode`).
   - A time of use is kept as seconds and nanoseconds since 1970; a time before 1970 is refused (`BeforeEpoch`).
 - **A layout edit naming a profile is refused unless the catalog holds it** (`LayoutError::NoSuchProfile`).
-  - A folder name is trimmed, must not be blank and must differ from every other folder's ignoring case; a refusal names the folder that holds the name (`NameTaken`); a new folder's id is one above the highest; folders keep their display order, and pins the order they were pinned in.
+  - A folder name is trimmed, must not be blank, holds at most `LONGEST_FOLDER_NAME` characters, counted as code points (`NameTooLong`), and must differ from every other folder's ignoring case; a refusal names the folder that holds the name (`NameTaken`).
+  - A new folder's id is one above the highest; folders keep their display order, and pins the order they were pinned in.
   - Filing into a folder needs the folder; deleting a folder unfiles its profiles.
 - **A folder's icon is one of the built-in set `FolderIcon`, kept as its code**; each case states its code and its name once, and a test writes every code out so that no reorder renumbers stored data.
 - **Deleting a folder gives back a `DeletedFolder`** (`deleting`, `Store::delete_folder`) that restores its name, its icon, its place in the order and its profiles still in the catalog, under the id one above the highest held, which is often its old one.

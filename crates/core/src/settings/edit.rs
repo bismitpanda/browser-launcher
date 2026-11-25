@@ -46,6 +46,33 @@ pub enum SettingsError {
     NoSuchBrowser { browser: BrowserId },
 }
 
+impl SettingsEdit {
+    #[must_use]
+    pub fn paths(&self) -> Vec<&Path> {
+        match self {
+            Self::AddBrowser {
+                executable,
+                data_dir,
+                icon,
+            } => [
+                Some(executable.as_path()),
+                Some(data_dir.as_path()),
+                icon.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            Self::SetBrowserIcon { icon, .. } => icon.as_deref().into_iter().collect(),
+            Self::ChooseTheme(_)
+            | Self::SetCloseAfterLaunch(_)
+            | Self::ChooseWorkMark(_)
+            | Self::RecordGeometry { .. }
+            | Self::RemoveBrowser(_)
+            | Self::RestoreBrowser(_) => Vec::new(),
+        }
+    }
+}
+
 impl Settings {
     pub fn apply(&self, edit: &SettingsEdit) -> Result<Self, SettingsError> {
         let mut settings = self.clone();

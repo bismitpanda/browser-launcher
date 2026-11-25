@@ -61,7 +61,7 @@ cargo deny check
 
 | Path              | Crate                                                | Holds                                                                                |
 | ----------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `crates/core`     | `browser-launcher-core`                              | Pure logic: models, readers, table, catalog, launch, store, session, single instance |
+| `crates/core`     | `browser-launcher-core`                              | Pure logic: models, readers, table, catalog, launch and its limits, store, session, single instance |
 | `crates/platform` | `browser-launcher-platform`                          | One module per system implementing `core`'s traits, beside what they share          |
 | `crates/app`      | `browser-launcher-app`, binary `browser-launcher`    | The GPUI window and the wiring between `core` and `platform`                         |
 | `crates/packager` | `browser-launcher-packager`, binary of the same name | The installers: each format's own tool run on a launcher already built               |
@@ -113,7 +113,7 @@ Where new code goes, in order:
 | [catalog.md](agent-docs/catalog.md)     | sources, a folder read once, failures as values, the profile id, search and name order  |
 | [store.md](agent-docs/store.md)         | the one database, the open rule, version and migrations, edits, records, reconciling    |
 | [session.md](agent-docs/session.md)     | refresh, edits and launches through the session, the view                               |
-| [launch.md](agent-docs/launch.md)       | the argument list, the link type, the detached start                                    |
+| [launch.md](agent-docs/launch.md)       | the argument list, the link type, the system's path limits, the detached start          |
 | [instance.md](agent-docs/instance.md)   | the single-instance claim, requests, closing, links arriving                            |
 | [window.md](agent-docs/window.md)       | the app's modules, UI library traps, the views, geometry, running the launcher off-screen |
 | [packaging.md](agent-docs/packaging.md) | formats, registration and identifiers, Linux dependencies, icons, the release workflow  |

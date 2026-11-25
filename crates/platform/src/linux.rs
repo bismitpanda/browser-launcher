@@ -3,11 +3,13 @@ mod desktop_entry;
 mod icon;
 
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use browser_launcher_core::installed::Identifier;
 use browser_launcher_core::launch::{FolderOpener, OpenFolderError, Starter};
+use browser_launcher_core::limits::{Limits, SystemLimits};
 use browser_launcher_core::locate::{Directories, LAUNCHER_DIR, existing_dirs, linux_data_dirs};
 use browser_launcher_core::table::{BrowserEntry, LinuxBase};
 
@@ -17,6 +19,10 @@ use crate::unix::UnixStarter;
 pub const LINKS_BY_CALLBACK: bool = false;
 
 const XDG_OPEN: &str = "xdg-open";
+
+const LONGEST_NAME: usize = 255;
+
+const LONGEST_PATH: usize = 4_096;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LauncherDirError {
@@ -97,6 +103,19 @@ impl FolderOpener for LinuxOpener {
     }
 }
 
+impl SystemLimits for UnixStarter {
+    fn length(&self, text: &OsStr) -> usize {
+        text.as_bytes().len()
+    }
+
+    fn limits(&self) -> Limits {
+        Limits {
+            name: LONGEST_NAME,
+            path: LONGEST_PATH,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -112,6 +131,7 @@ mod tests {
     use browser_launcher_core::installed::{DataDirError, Identifier};
     use browser_launcher_core::launch::Link;
     use browser_launcher_core::layout::{Edit, FolderIcon, FolderId, Site};
+    use browser_launcher_core::limits::path_fits;
     use browser_launcher_core::locate::Directories;
     use browser_launcher_core::settings::{Settings, SettingsEdit, SettingsError};
     use browser_launcher_core::store::{EditError, Store};
@@ -121,6 +141,7 @@ mod tests {
 
     use super::{LauncherDirError, LinuxDirectories};
     use crate::fixture::{self, chromium_dir, file, folders};
+    use crate::unix::UnixStarter;
 
     const THROUGH_PATH: Identifier = Identifier::ExecutableName("quillmere");
 
@@ -509,5 +530,12 @@ mod tests {
             ),
             "{refused:?}"
         );
+    }
+
+    #[test]
+    fn a_name_is_counted_in_bytes_so_two_byte_letters_fill_it_at_half_the_count() {
+        let fits = |letters| path_fits(&UnixStarter, &Path::new("/srv").join("é".repeat(letters)));
+
+        assert_eq!([fits(127).is_ok(), fits(128).is_ok()], [true, false]);
     }
 }
