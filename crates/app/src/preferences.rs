@@ -11,6 +11,7 @@ use browser_launcher_core::settings::{SettingsEdit, SettingsError};
 use browser_launcher_core::store::EditError;
 
 use crate::notice::edit_line;
+use crate::reading::{Cause, data_dir_cause};
 use crate::text::{clipped, shown};
 
 const GIVE_PROGRAM: &str = "Give the full path to the browser’s program.";
@@ -57,6 +58,12 @@ pub fn browser_refusal(error: &SessionError) -> String {
             }
         };
     }
+    if let SessionError::DataDirFound { name, .. } = error {
+        return format!(
+            "{} already uses that data folder, so its profiles are listed already.",
+            shown(name)
+        );
+    }
     let SessionError::Edit(EditError::Settings(refused)) = error else {
         return edit_line(error);
     };
@@ -84,6 +91,9 @@ pub fn browser_refusal(error: &SessionError) -> String {
             "The folder {} cannot be opened. Check that you may read it.",
             path.display()
         ),
+        SettingsError::DataDir(error @ (DataDirError::Chromium(_) | DataDirError::Firefox(_))) => {
+            list_refusal(data_dir_cause(error))
+        }
         SettingsError::DataDir(DataDirError::NotABrowserFolder { data_dir }) => format!(
             "{} holds no browser profiles. {GIVE_DATA_FOLDER}",
             data_dir.display()
@@ -101,5 +111,34 @@ pub fn browser_refusal(error: &SessionError) -> String {
             )
         ),
         _ => edit_line(error),
+    }
+}
+
+fn list_refusal(cause: Cause) -> String {
+    let again = "then try again.";
+    match cause {
+        Cause::Missing => format!("That data folder cannot be found. {GIVE_DATA_FOLDER}"),
+        Cause::File => format!("That data folder is a file. {GIVE_DATA_FOLDER}"),
+        Cause::Denied => format!(
+            "The launcher is not allowed to read that folder. Give your account read access to \
+             it, {again}"
+        ),
+        Cause::Unopenable => format!(
+            "That folder could not be opened. If it is on a drive that is slow or not connected, \
+             check the drive, {again}"
+        ),
+        Cause::NoList => format!("That folder holds no browser profiles. {GIVE_DATA_FOLDER}"),
+        Cause::ListDenied => format!(
+            "The launcher is not allowed to read the list of profiles in that folder. Give your \
+             account read access to the folder and what it holds, {again}"
+        ),
+        Cause::ListUnreadable => format!(
+            "The list of profiles in that folder could not be read from the disk. Check the \
+             drive, {again}"
+        ),
+        Cause::Damaged => format!(
+            "The list of profiles in that folder is damaged. Open the browser once so it \
+             rebuilds the list, {again}"
+        ),
     }
 }

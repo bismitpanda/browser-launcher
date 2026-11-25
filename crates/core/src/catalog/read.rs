@@ -1,13 +1,13 @@
 use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::SystemTime;
 
 use crate::catalog::profile::{FirefoxPicture, Picture, Profile, ProfileId, cut_name};
 use crate::catalog::source::Source;
 use crate::chromium::{UserDataError, read_user_data_dir, resolve_picture};
-use crate::directory::DirectoryError;
-use crate::firefox::{BrowserDirError, ProfileGroupsError, read_browser_dir};
+use crate::directory::{DirectoryError, folder_identity};
+use crate::firefox::{BrowserDirError, ProfileGroupsError, SkippedProfile, read_browser_dir};
 use crate::table::Family;
 
 #[derive(Debug, thiserror::Error)]
@@ -33,6 +33,17 @@ pub enum CatalogError {
         #[source]
         source: ProfileGroupsError,
     },
+    #[error(
+        "The profile {} of {browser} in {} is skipped, because its folder {} is marked as a full path and is not one",
+        profile.name,
+        data_dir.display(),
+        profile.written
+    )]
+    Skipped {
+        browser: String,
+        data_dir: PathBuf,
+        profile: SkippedProfile,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -55,10 +66,10 @@ struct Listed {
 #[must_use]
 pub fn read_catalog(sources: &[Source]) -> Catalog {
     let mut catalog = Catalog::default();
-    let mut read_dirs: HashSet<&Path> = HashSet::new();
+    let mut read_dirs: HashSet<PathBuf> = HashSet::new();
     let mut ids: HashSet<ProfileId> = HashSet::new();
     for source in sources {
-        if !read_dirs.insert(&source.data_dir) {
+        if !read_dirs.insert(folder_identity(&source.data_dir)) {
             continue;
         }
         let failures_before = catalog.failures.len();
@@ -152,6 +163,15 @@ fn read_firefox(source: &Source, failures: &mut Vec<CatalogError>) -> Option<Vec
                 browser: source.browser.clone(),
                 data_dir: source.data_dir.clone(),
                 source: error,
+            }),
+    );
+    failures.extend(
+        read.skipped
+            .into_iter()
+            .map(|profile| CatalogError::Skipped {
+                browser: source.browser.clone(),
+                data_dir: source.data_dir.clone(),
+                profile,
             }),
     );
     let listed = read

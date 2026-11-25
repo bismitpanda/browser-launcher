@@ -49,9 +49,20 @@ impl Images {
         cx: &App,
     ) -> Option<Arc<RenderImage>> {
         let icon = profile.icon.as_ref()?;
+        self.browser_icon(&profile.id.data_dir, icon, drawn, window, cx)
+    }
+
+    pub fn browser_icon(
+        &mut self,
+        data_dir: &Path,
+        icon: &Icon,
+        drawn: Pixels,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Arc<RenderImage>> {
         let side = self.side(drawn, window);
         self.icons
-            .entry((profile.id.data_dir.clone(), side))
+            .entry((data_dir.to_path_buf(), side))
             .or_insert_with(|| rendered(icon, side, cx))
             .clone()
     }

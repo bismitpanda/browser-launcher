@@ -334,6 +334,25 @@ fn a_data_folder_already_added_is_refused_naming_the_browser_that_has_it() {
 }
 
 #[test]
+fn a_data_folder_already_added_spelled_through_a_parent_reference_is_refused() {
+    let machine = machine();
+    let settings = applied(&[add(&machine.heronwick, &machine.tidewater)]);
+    fs::create_dir(machine.tidewater.join("Default")).unwrap();
+    let through_parent = machine.tidewater.join("Default").join("..");
+
+    let refused = refusal(&settings, &add(&machine.ospreyton, &through_parent));
+
+    assert!(
+        matches!(
+            &refused,
+            SettingsError::DataDirTaken { name, data_dir }
+                if name == "heronwick" && *data_dir == through_parent
+        ),
+        "{refused:?}"
+    );
+}
+
+#[test]
 fn an_icon_that_is_not_an_image_is_refused() {
     let machine = machine();
     let notes = machine.root.path().join("notes.png");

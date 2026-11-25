@@ -11,9 +11,10 @@ use gpui_kit::{
 use crate::measure;
 use crate::metrics::{
     LINE, RADIUS, RADIUS_XS, SMALL, SPACE_L, SPACE_M, SPACE_S, SPACE_XS, TIP_GAP, TIP_MARGIN,
-    TIP_MOST, TIP_PATHS, TIP_WIDE,
+    TIP_MOST, TIP_PATHS,
 };
 use crate::palette::Palette;
+pub use crate::tip_place::Side;
 use crate::tip_place::{Across, Down, Room, placed};
 
 pub const DELAY: Duration = Duration::from_millis(500);
@@ -26,6 +27,13 @@ pub enum TipOwner {
     Card(usize),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Width {
+    Fit,
+    Most(Pixels),
+    Fixed(Pixels),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tip {
     pub owner: TipOwner,
@@ -33,7 +41,8 @@ pub struct Tip {
     pub key: Option<String>,
     pub over: Bounds<Pixels>,
     pub lift: Pixels,
-    pub wide: bool,
+    pub width: Width,
+    pub side: Side,
     pub mono: Option<SharedString>,
 }
 
@@ -46,7 +55,8 @@ impl Tip {
             key: None,
             over,
             lift: TIP_GAP,
-            wide: false,
+            width: Width::Fit,
+            side: Side::Above,
             mono: None,
         }
     }
@@ -66,10 +76,10 @@ fn estimated(tip: &Tip, window: &Window, cx: &App) -> Size<Pixels> {
     let cap = tip.key.as_ref().map_or(Pixels::ZERO, |key| {
         SPACE_M + SPACE_XS * 2. + measure(key, FontWeight::MEDIUM)
     });
-    let most = match (&tip.mono, tip.wide) {
+    let most = match (&tip.mono, tip.width) {
         (Some(_), _) => TIP_PATHS,
-        (None, true) => TIP_WIDE,
-        (None, false) => TIP_MOST,
+        (None, Width::Most(width) | Width::Fixed(width)) => width,
+        (None, Width::Fit) => TIP_MOST,
     };
     let inner = most - SPACE_L * 2. - cap;
     let (mut lines, mut longest) = (0_u16, Pixels::ZERO);
@@ -101,8 +111,8 @@ fn estimated(tip: &Tip, window: &Window, cx: &App) -> Size<Pixels> {
         }
         lines += 1;
     }
-    let width = if tip.wide && tip.mono.is_none() {
-        TIP_WIDE
+    let width = if let (Width::Fixed(width), None) = (tip.width, &tip.mono) {
+        width
     } else {
         (longest + SPACE_L * 2. + cap).min(most)
     };
@@ -122,6 +132,7 @@ pub fn tip_layer(tip: &Tip, palette: &Palette, window: &Window, cx: &App) -> Any
             floor,
             margin: TIP_MARGIN,
         },
+        tip.side,
     );
     let (x, horizontal) = match across {
         Across::Centre(x) => (x, Horizontal::Centre),
@@ -147,10 +158,11 @@ pub fn tip_layer(tip: &Tip, palette: &Palette, window: &Window, cx: &App) -> Any
             .snap_to_window_with_margin(TIP_MARGIN)
             .child(
                 h_flex()
-                    .map(|this| match (&tip.mono, tip.wide) {
+                    .map(|this| match (&tip.mono, tip.width) {
                         (Some(mono), _) => this.max_w(TIP_PATHS).font_family(mono.clone()),
-                        (None, true) => this.w(TIP_WIDE),
-                        (None, false) => this.max_w(TIP_MOST),
+                        (None, Width::Fixed(width)) => this.w(width),
+                        (None, Width::Most(width)) => this.max_w(width),
+                        (None, Width::Fit) => this.max_w(TIP_MOST),
                     })
                     .px(SPACE_L)
                     .py(SPACE_S)

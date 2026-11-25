@@ -300,7 +300,7 @@ static BROWSERS: [BrowserEntry; 9] = [
         },
         windows: Windows {
             executable_name: Some("zen.exe"),
-            data_dirs: &[],
+            data_dirs: &[windows(WindowsBase::RoamingAppData, &["zen"])],
             executables: &[],
         },
     },
@@ -336,7 +336,7 @@ static BROWSERS: [BrowserEntry; 9] = [
         },
         windows: Windows {
             executable_name: Some("librewolf.exe"),
-            data_dirs: &[],
+            data_dirs: &[windows(WindowsBase::RoamingAppData, &["LibreWolf"])],
             executables: &[],
         },
     },
@@ -347,7 +347,7 @@ static BROWSERS: [BrowserEntry; 9] = [
         launch: Family::Firefox.launch_arguments(),
         linux: Linux {
             native: Native {
-                data_dirs: &[],
+                data_dirs: &[linux(LinuxBase::Home, &[".floorp"])],
                 executables: &["floorp"],
                 desktop_ids: &["floorp.desktop"],
             },
@@ -358,12 +358,12 @@ static BROWSERS: [BrowserEntry; 9] = [
         },
         macos: Macos {
             data_dirs: &[macos(MacosBase::ApplicationSupport, &["Floorp"])],
-            executables: &[],
-            bundle_ids: &[],
+            executables: &[macos(MacosBase::Applications, &["Floorp.app"])],
+            bundle_ids: &["app.floorp.Floorp"],
         },
         windows: Windows {
             executable_name: Some("floorp.exe"),
-            data_dirs: &[],
+            data_dirs: &[windows(WindowsBase::RoamingAppData, &["Floorp"])],
             executables: &[],
         },
     },

@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use crate::directory::folder_identity;
 use crate::icon::read_image;
 use crate::installed::{DataDirError, data_dir_family, is_an_absolute_file};
 use crate::order::Order;
@@ -167,9 +168,10 @@ impl Settings {
     }
 
     fn data_dir_free(&self, data_dir: &Path) -> Result<(), SettingsError> {
+        let folder = folder_identity(data_dir);
         self.added
             .iter()
-            .find(|added| added.data_dir == data_dir)
+            .find(|added| folder_identity(&added.data_dir) == folder)
             .map_or(Ok(()), |holder| {
                 Err(SettingsError::DataDirTaken {
                     name: holder.name.clone(),

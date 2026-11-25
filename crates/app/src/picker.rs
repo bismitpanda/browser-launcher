@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::mem;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
@@ -27,7 +27,7 @@ use gpui_kit::{
     AnyElement, App, AppContext, Bounds, ClickEvent, Context, Div, Entity, EntityId, FocusHandle,
     Focusable, FontWeight, InteractiveElement, IntoElement, MouseDownEvent, MouseMoveEvent,
     ParentElement, Pixels, PlatformInput, Point, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Task, Window, div, point,
+    StatefulInteractiveElement, Styled, Subscription, Task, Window, div, point, px,
 };
 
 use crate::action::{Hint, OPEN};
@@ -36,9 +36,9 @@ use crate::avatar::{Avatar, avatar, initials, swatch};
 use crate::controls::{
     IconButton, Look as ButtonLook, OnClick, OnTip, TextButton, Tone, keyed, ring,
 };
-use crate::empty::{Remedy, empty_state};
+use crate::empty::{Glyph, Remedy, alone, balanced, empty_state};
 use crate::filter_row::{Entry, entries, kept as kept_segments, surviving};
-use crate::first_run::{ADD_BY_HAND, first_run};
+use crate::first_run::{ADD_BY_HAND, Page as FirstRun, ReasonRow, first_run};
 use crate::folders::{Room, chooser_top, filed_count, profile_count};
 use crate::folders_view::{
     self, Chooser, FolderForm, IconFor, Placed as ChooserPlace, Shelf, chooser_height,
@@ -55,10 +55,11 @@ use crate::message_view::{
     CardHandlers, CardLook, Check, Content, DISMISS, card, fitted_address, fitted_message,
 };
 use crate::metrics::{
-    AVATAR, BADGE, DOMAIN, FIELD_ICON, FILTER_MOST, FORM_LABEL, GUTTER, HAIRLINE, ICON,
-    ICON_BUTTON, LINE, MINI_AVATAR, NAME_TILE_LIFT, RADIUS, SEARCH_LEAST, SMALL, SPACE_2XL,
-    SPACE_2XS, SPACE_3XL, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, TEXT, TIP_MARGIN, VIEW_COLUMN,
-    VIEW_HEADER, columns as columns_for, submenu_width,
+    AVATAR, BADGE, DOMAIN, FIELD_ICON, FILTER_MOST, FORM_LABEL, GUTTER, HAIRLINE, HEADING, ICON,
+    ICON_BUTTON, LINE, MINI_AVATAR, NAME_TILE_LIFT, RADIUS, REASON_ICON, SEARCH_LEAST,
+    SENTENCE_MOST, SMALL, SPACE_2XL, SPACE_2XS, SPACE_3XL, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS,
+    TEXT, TIP_MARGIN, TIP_SKIPPED, TIP_WIDE, VIEW_COLUMN, VIEW_HEADER, columns as columns_for,
+    submenu_width,
 };
 use crate::more_menu::{MoreMenu, OnMore, more_layer};
 use crate::name::NameLines;
@@ -68,13 +69,14 @@ use crate::notice::{
 use crate::palette::{self, Palette};
 use crate::placement::{frame, framing};
 use crate::preferences::data_folder_line;
+use crate::reading::{Reach, Unread, unread as unread_reason};
 use crate::settings_view::{
     self, Added, Draw, Facts, Group, Rule, Sample, SettingsForm, settings_view,
 };
 use crate::text::{label, shown as cleaned};
 use crate::tile::{Face, Handlers, Look, Name, name_lines, tile};
 use crate::tile_menu::{MenuEvent, OnMenu, TileMenu, menu_layer, widest_row};
-use crate::tip::{Tip, TipFloor, TipOwner, tip_layer};
+use crate::tip::{Tip, TipFloor, TipOwner, Width, tip_layer};
 use crate::top_row::{
     Filters, More, Select, Toggle, more_label, search_field, segment_width, top_row,
 };
@@ -144,6 +146,7 @@ pub struct Picker {
     more_bounds: Rc<Cell<Bounds<Pixels>>>,
     folded: Vec<Entry>,
     names: Names,
+    dismissed: Vec<(PathBuf, String)>,
     _subscriptions: [Subscription; 14],
 }
 
@@ -333,6 +336,7 @@ impl Picker {
             more_bounds: Rc::default(),
             folded: Vec::new(),
             names: Names::default(),
+            dismissed: Vec::new(),
             _subscriptions: [
                 appearance,
                 searching,
@@ -445,10 +449,16 @@ impl Picker {
     }
 
     fn dismiss(&mut self, slot: Slot, window: &mut Window, cx: &mut Context<Self>) {
-        if slot == Slot::Link {
-            self.link = None;
-        } else {
-            self.events.dismiss(slot);
+        match slot {
+            Slot::Link => self.link = None,
+            Slot::Skipped(index) => {
+                if let Some(unread) = self.skipped().into_iter().nth(index)
+                    && let Reach::One(profile) = unread.reach
+                {
+                    self.dismissed.push((unread.data_dir, profile.written));
+                }
+            }
+            _ => self.events.dismiss(slot),
         }
         self.hide_tip(cx);
         self.search.update(cx, |state, cx| state.focus(window, cx));
@@ -510,6 +520,17 @@ impl Picker {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.session.refresh() == Shown::Changed {
             self.forget_images();
+            let reported: Vec<(PathBuf, String)> = self
+                .session
+                .failures()
+                .iter()
+                .map(unread_reason)
+                .filter_map(|unread| match unread.reach {
+                    Reach::One(profile) => Some((unread.data_dir, profile.written)),
+                    Reach::Every | Reach::Some => None,
+                })
+                .collect();
+            self.dismissed.retain(|key| reported.contains(key));
             cx.notify();
         }
     }
@@ -727,7 +748,7 @@ impl Render for Picker {
                     .ok();
             })
         };
-        let alone = self.page == Page::Grid && self.session.browsers().is_empty();
+        let alone = self.page == Page::Grid && self.session.profiles().is_empty();
         cx.set_global(TipFloor(if self.page == Page::Grid {
             TIP_MARGIN
         } else {
@@ -811,7 +832,7 @@ fn rehover(window: &mut Window, cx: &mut App) {
 impl Picker {
     fn place(&self, window: &Window, cx: &App) -> Place {
         match self.page {
-            Page::Grid if self.session.browsers().is_empty() => Place::Alone,
+            Page::Grid if self.session.profiles().is_empty() => Place::Alone,
             Page::Grid if self.search.focus_handle(cx).is_focused(window) => Place::Search,
             Page::Grid => Place::Grid,
             Page::Settings | Page::Folders if self.chooser.is_some() => Place::Choosing,
@@ -828,7 +849,7 @@ impl Picker {
 
     fn drawn_page(&self) -> Drawn {
         match self.page {
-            Page::Grid if self.session.browsers().is_empty() => Drawn::FirstRun,
+            Page::Grid if self.session.profiles().is_empty() => Drawn::FirstRun,
             Page::Grid => Drawn::Grid,
             Page::Settings => Drawn::Settings,
             Page::Folders => Drawn::Folders,
@@ -860,7 +881,7 @@ impl Picker {
     }
 
     fn first_run_page(
-        &self,
+        &mut self,
         palette: &Palette,
         tip: &OnTip,
         claim: bool,
@@ -868,7 +889,16 @@ impl Picker {
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let family = cx.theme().font_family.clone();
-        let cards = self.cards(palette, &family, tip, window, cx);
+        let unread: Vec<Unread> = self.session.failures().iter().map(unread_reason).collect();
+        let names: Vec<&str> = unread
+            .iter()
+            .map(|unread| unread.browser.as_str())
+            .collect();
+        let empty = alone(self.session.browsers(), self.session.profiles(), &names);
+        let listing = empty
+            .as_ref()
+            .is_some_and(|empty| empty.glyph == Glyph::Alert);
+        let cards = self.cards(palette, &family, tip, !listing, window, cx);
         let mut shown: Vec<AnyElement> = Vec::new();
         if !cards.is_empty() {
             shown.push(
@@ -881,22 +911,66 @@ impl Picker {
                     .into_any_element(),
             );
         }
-        let empty = empty_state(
-            self.session.browsers(),
-            self.session.profiles(),
-            &View::Matches(Vec::new()),
-            "",
-            Filter::Every,
-            self.session.layout(),
-        );
         if let Some(empty) = empty {
-            let label = empty.remedy.map_or("", Remedy::label);
+            let heading = |text: &str| {
+                f32::from(measure::width(
+                    text,
+                    HEADING,
+                    FontWeight::NORMAL,
+                    &family,
+                    window,
+                ))
+            };
+            let most = f32::from(SENTENCE_MOST);
+            let sentence_width = (heading(&empty.sentence) > most)
+                .then(|| px(balanced(&empty.sentence, most, heading).ceil()) + SPACE_M);
+            let count = unread.len();
+            let rows = if listing {
+                unread
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, unread)| {
+                        let icon = self
+                            .session
+                            .browsers()
+                            .iter()
+                            .find(|browser| browser.name == unread.browser)
+                            .and_then(|browser| browser.icon.as_ref())
+                            .and_then(|icon| {
+                                self.images.browser_icon(
+                                    &unread.data_dir,
+                                    icon,
+                                    REASON_ICON,
+                                    window,
+                                    cx,
+                                )
+                            });
+                        ReasonRow {
+                            id: format!("reason-{index}").into(),
+                            first: index == 0,
+                            last: index + 1 == count,
+                            browser: cleaned(&unread.browser),
+                            icon,
+                            reason: unread.reason,
+                            help: unread.help,
+                            palette: *palette,
+                            tip: Rc::clone(tip),
+                        }
+                        .into_any_element()
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             shown.push(
                 first_run(
-                    empty.sentence,
-                    label,
-                    clicked(cx, Self::start_adding),
-                    claim,
+                    FirstRun {
+                        alone: empty,
+                        sentence_width,
+                        rows,
+                        click: clicked(cx, Self::start_adding),
+                        claim,
+                    },
                     palette,
                 )
                 .into_any_element(),
@@ -1134,7 +1208,7 @@ impl Picker {
             picker.menu_event(event, window, cx);
         }));
         let family = cx.theme().font_family.clone();
-        let cards = self.cards(&palette, &family, tip, window, cx);
+        let cards = self.cards(&palette, &family, tip, true, window, cx);
         let tight = !cards.is_empty();
         let mut children: Vec<AnyElement> = Vec::new();
         let buttons = vec![
@@ -1205,14 +1279,7 @@ impl Picker {
         {
             *menu = None;
         }
-        let empty = empty_state(
-            session.browsers(),
-            session.profiles(),
-            &shown,
-            query,
-            *filter,
-            layout,
-        );
+        let empty = empty_state(&shown, query, *filter, layout);
         let mut drawing = Drawing {
             images,
             names,
@@ -1515,20 +1582,46 @@ fn tile_element(
 }
 
 impl Picker {
+    fn skipped(&self) -> Vec<Unread> {
+        self.session
+            .failures()
+            .iter()
+            .map(unread_reason)
+            .filter(|unread| match &unread.reach {
+                Reach::One(profile) => !self
+                    .dismissed
+                    .contains(&(unread.data_dir.clone(), profile.written.clone())),
+                Reach::Every | Reach::Some => false,
+            })
+            .collect()
+    }
+
     fn cards(
         &self,
         palette: &Palette,
         family: &SharedString,
         tip: &OnTip,
+        reading: bool,
         window: &Window,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
+        let failures: Vec<Unread> = if reading {
+            self.session.failures().iter().map(unread_reason).collect()
+        } else {
+            Vec::new()
+        };
+        let skipped = if reading { self.skipped() } else { Vec::new() };
         let held = Held {
             unreadable: self
                 .session
                 .store_failure()
                 .map(|failure| unreadable(failure)),
-            unread: self.session.failures().iter().map(unread).collect(),
+            unread: failures
+                .iter()
+                .filter(|unread| !matches!(unread.reach, Reach::One(_)))
+                .map(unread)
+                .collect(),
+            skipped: skipped.iter().map(unread).collect(),
             unclaimed: self.setbacks.unclaimed.as_ref().map(unclaimed),
             font: self.setbacks.font.as_ref().map(unfonted),
         };
@@ -1567,7 +1660,11 @@ impl Picker {
                                 cause.clone(),
                                 hovered_bounds.get(),
                             );
-                            tip.wide = true;
+                            tip.width = if matches!(slot, Slot::Skipped(_)) {
+                                Width::Most(TIP_SKIPPED)
+                            } else {
+                                Width::Fixed(TIP_WIDE)
+                            };
                             picker.hover_tip(*hovered, tip, cx);
                         }
                     })),
@@ -1576,7 +1673,7 @@ impl Picker {
                     }),
                     dismiss: slot.dismissible().then(|| {
                         IconButton {
-                            id: slot.id().into(),
+                            id: slot.id(),
                             icon: IconName::X,
                             label: DISMISS.into(),
                             key: None,

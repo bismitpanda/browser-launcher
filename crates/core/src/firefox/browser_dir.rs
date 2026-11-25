@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use crate::directory::{DirectoryError, ReadFailure, check_directory, file_read_failure};
-use crate::firefox::profile::{FirefoxProfile, FirefoxProfiles};
+use crate::firefox::profile::{FirefoxProfiles, ListedProfiles};
 use crate::firefox::profile_groups::read_profile_groups;
 use crate::firefox::profiles_ini::{ProfilesIniError, parse_profiles_ini};
 
@@ -33,7 +33,7 @@ pub fn read_browser_dir(browser_dir: &Path) -> Result<FirefoxProfiles, BrowserDi
     Ok(read_profile_groups(browser_dir, listed))
 }
 
-pub fn read_listed_profiles(browser_dir: &Path) -> Result<Vec<FirefoxProfile>, BrowserDirError> {
+pub fn read_listed_profiles(browser_dir: &Path) -> Result<ListedProfiles, BrowserDirError> {
     check_directory(browser_dir)?;
 
     let path = browser_dir.join(PROFILES_INI_FILE);

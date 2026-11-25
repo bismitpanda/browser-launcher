@@ -1,6 +1,6 @@
 # Window
 
-The `app` crate: modules, the view and its pages, palette and theme, the tile, its menu and tooltips, the icon button, keys, focus, contrast, targets, names for assistive technology, the settings, folders and first-run views, geometry, activation, caches, the text a person reads, the library's traps. Paths are relative to the repository root.
+The `app` crate: modules, the view and its pages, palette and theme, the tile, its menu and tooltips, the icon button, keys, focus, contrast, targets, names for assistive technology, the settings and folders views and the empty window, geometry, activation, caches, the text a person reads, the library's traps. Paths are relative to the repository root.
 The session it holds is in [session.md](session.md), links and the single instance in [instance.md](instance.md), the kit's pin in [toolchain.md](toolchain.md); see also [AGENTS.md](../AGENTS.md).
 
 ## Code map
@@ -25,23 +25,23 @@ The session it holds is in [session.md](session.md), links and the single instan
 | Focus                   | `crates/app/src/focus.rs` → `after_removal`, `revealing`; `crates/app/src/picker/views.rs` → `reveal`; `crates/app/src/picker.rs` → `refocus`, `clicked`, `rehover`, `field_focus`, `Picker::claim`; `crates/app/src/picker/views.rs` → `claim_by_keyboard` |
 | Icons                   | `crates/app/src/assets.rs` → `AppAssets`, `folder_icon`; `crates/app/src/icon.rs` → `window_icon`                                                                                                              |
 | Messages                | `crates/app/src/message.rs` → `Message`, `Slot`, `Held`, `Events`, `stacked`; `crates/app/src/message_view.rs` → `card`, `fitted_address`, `ALWAYS_USE`; `crates/app/src/address.rs` → `fitted`, `Address`        |
-| Empty states            | `crates/app/src/empty.rs` → `empty_state`, `Remedy`; `crates/app/src/first_run.rs` → `first_run`                                                                                                               |
+| Empty states            | `crates/app/src/empty.rs` → `alone`, `Alone`, `balanced`, `empty_state`, `Remedy`; `crates/app/src/first_run.rs` → `first_run`, `ReasonRow`                                                                    |
 | Folders view            | `crates/app/src/folders_view.rs` → `folders_view`, `chooser_layer`, `FolderForm`; `crates/app/src/folders.rs` → `folder_refusal`, `stepped_icon`, `chooser_top`                                               |
 | Settings view           | `crates/app/src/settings_view.rs` → `settings_view`, `SettingsForm`, `Group`, `marks`, `form`, `icon_menu`; `crates/app/src/preferences.rs` → `browser_to_add`, `browser_refusal`, `data_folder_line`          |
-| Message text            | `crates/app/src/notice.rs` → `explained`, `unreadable`, `unread`, `not_started`, `unruled`, `not_kept`, `refused_link`, `handed_refusal`, `told`, `unopened_line`                                              |
+| Message text            | `crates/app/src/notice.rs` → `explained`, `unreadable`, `unread`, `not_started`, `unruled`, `not_kept`, `refused_link`, `handed_refusal`, `told`, `unopened_line`; `crates/app/src/reading.rs` → `unread`, `Unread`, `Reach` |
 | Geometry and activation | `crates/core/src/window.rs` → `fit`, `settle`, `Activations`, `SETTLING`                                                                                                                                       |
 | Tests                   | `crates/core/src/window/tests.rs`, and a `tests.rs` beside each pure module of `crates/app/src`                                                                                                                |
 
 ## Rules
 
 - **Decisions are pure functions with tests; drawing code holds none.**
-  - What a key does on each page, the tile menu's entries and moves, how a name, a path or an address is cut, the text drawn for a name, the messages' order, a tile's initials and fill, the mark on a managed profile, the columns for a width, the filter entries and how many stay beside "N more", the empty-state sentence, the icon chooser's cursor and place, each refusal's words and the command line are decided in modules with a `tests.rs`.
+  - What a key does on each page, the tile menu's entries and moves, how a name, a path or an address is cut, the text drawn for a name, the messages' order, a tile's initials and fill, the mark on a managed profile, the columns for a width, the filter entries and how many stay beside "N more", the empty-state sentence, the empty window's state and the balanced width of its sentence (`alone`, `balanced`), the words for a browser not read (`reading::unread`), the icon chooser's cursor and place, each refusal's words and the command line are decided in modules with a `tests.rs`.
   - Which control takes the focus after a row is removed (`after_removal`) and how far a view scrolls to show the focused control (`revealing`) are decided the same way.
   - So is what a bounded field keeps of a paste (`Bound::kept`).
   - `picker.rs`, `images.rs`, `tile.rs`, `tile_menu.rs`, `more_menu.rs`, `top_row.rs`, `footer.rs`, `caps.rs`, `tip.rs`, `toast.rs`, `controls.rs`, `sections.rs`, `message_view.rs`, `folders_view.rs`, `settings_view.rs`, `first_run.rs`, `measure.rs` and `placement.rs` draw, and are checked by looking at the window.
   - Nothing in `app` re-implements what `core` decides: the zones, the matches and their emphasis, the selection, the arrow moves, the digits and whether the query is blank come from `view`, `kept`, `moved` and `by_digit` ([session.md](session.md)).
 - **The window is one view, `Picker`, holding the session, and every render reads what it draws from the session.**
-  - It draws one page at a time (`Page`): the grid, or the settings or the folders view in its place, each headed by the back control "Profiles Esc"; where no browser is found, the grid's page is the first-run view.
+  - It draws one page at a time (`Page`): the grid, or the settings or the folders view in its place, each headed by the back control "Profiles Esc"; where no profile is found, the grid's page is the empty window (`first_run`).
   - A view holds no copy of what it lists, so nothing it shows can go stale; leaving a view drops its open chooser, menu, rename, form and refusals, and leaves the toasts showing.
 - **Each colour is stated once, in `palette.rs`, and reaches the library through its theme** (`theme::apply`): `Theme::change` loads the mode, then `Theme::update` writes the palette onto the library's colours and radii, so stock components (the search field, the switch, scrollbars) follow it.
   - Views read the palette through `palette::current`, which follows the theme's mode; there is no second copy of a colour in a view.
@@ -68,15 +68,15 @@ The session it holds is in [session.md](session.md), links and the single instan
   - The theme is applied at open, again on every appearance change while "Same as the system" is chosen, and at once when the person picks one.
 - **What a key does is decided by one pure function, `keys::route`, from the key and the state (the place the focus is in, blank query or not, tile menu open or not, how long the quick row is, a link pending or not)**, so no key is handled in two places.
   - A keystroke interceptor (`intercept_keystrokes`) hands every key pressed while the focus is inside the view's key context to `Picker::key`; a routed key stops propagation, so the search field never sees it and its caret stays at the end of the text.
-  - The place (`Place`, from `Picker::place`) is the search field, another control of the grid, the first-run view, a view, a view with a rename or the add-browser form open, or the icon chooser; Primary+comma and Primary+Shift+F act in every place.
+  - The place (`Place`, from `Picker::place`) is the search field, another control of the grid, the empty window, a view, a view with a rename or the add-browser form open, or the icon chooser; Primary+comma and Primary+Shift+F act in every place.
   - In a view, Escape ends what is open (a browser's icon menu, the chooser, then a rename or the form), else returns to the grid, and every other key reaches the focused control; with the chooser open, arrows, Enter and Escape act on it and other keys are dropped.
   - Enter reaches a focused control of the grid instead of opening the selected profile, so a button the person tabbed to is pressed.
   - A key routed to the field is typed, a digit that names no quick-row item among them; with the tile menu open, every key it does not use is dropped.
   - "Primary" is `Modifiers::secondary`: Control on Linux and Windows, Command on macOS; a key cap's text comes from `keys::cap`, which formats through the kit's `Kbd::format`.
 - **On the grid the search field holds the focus, and every field draws its placeholder a gap after the caret while focused** (the field's own placeholder would sit under the caret); the tile menu, the icon chooser and the tooltips are drawn by the view, never focused, so arrows, Enter and Escape reach them through `route`.
   - Whenever the page drawn changes, at open included, one deferred call after that draw (`refocus`) puts the focus on the page's own: the search field on the grid, else the window's own handle unless the focus is already inside the page.
-  - A view opened by keyboard (its key, or Enter on the footer's button) hands the focus to its back control "Profiles Esc", ringed at once; leaving a view by keyboard for the first-run view hands it to "Add a browser by hand…" (`claim_by_keyboard`). Opened by the pointer or at start, neither shows a ring.
-  - The window's handle is a focus target only on a view and the first-run view, so a click on the grid never takes the focus from the search field.
+  - A view opened by keyboard (its key, or Enter on the footer's button) hands the focus to its back control "Profiles Esc", ringed at once; leaving a view by keyboard for the empty window where no browser is found hands it to "Add a browser by hand…" (`claim_by_keyboard`). Opened by the pointer or at start, neither shows a ring.
+  - The window's handle is a focus target only on a view and the empty window, so a click on the grid never takes the focus from the search field.
 - **Exactly one tile is selected whenever anything is shown**, the profile `kept` gives; a changed query clears the choice so the first match is selected.
   - An arrow move scrolls the row that holds the selection into view (`ScrollHandle::scroll_to_item` on the rows, which are the scroll container's direct children); onto the first row it scrolls to the top, so the label and its padding show again.
 - **The columns follow the width and never drop below the quick row's length** (`columns`), and `min_size` is the width of those columns, so the quick row is always one drawn row, as `moved` counts it.
@@ -136,7 +136,11 @@ The session it holds is in [session.md](session.md), links and the single instan
   - The pencil turns the name into a field holding it, selected; Enter saves, Escape keeps the old name.
   - A folder name cut at its end shows whole in a tooltip; the icon chooser's heading is one line, cut at its end.
   - The icon chooser opens below the list, else above its row, else over what follows, so it covers neither its own row nor the new-folder row when the window has room (`chooser_top`).
-- **The first-run view shows where no browser is found**: one sentence and "Add a browser by hand…", which opens the settings with the form open and the program field focused.
+- **The empty window shows where no profile is found, and says which of three things happened** (`alone`), with no search row and no footer.
+  - No browser found: one sentence and "Add a browser by hand…", which opens the settings with the form open and the program field focused.
+  - Browsers found and none has a profile: the browsers named, and that a profile made in one appears the next time the launcher opens; nothing to press.
+  - Browsers found whose profiles could not be read: those browsers named, then a boxed row per failure with the browser's icon, its name and one short reason, whose whole sentence of what to do shows below the row on hover and on keyboard focus and is the row's description for assistive technology (`ReasonRow`, `Side::Below`); these failures draw no card of their own there.
+  - A sentence wider than `SENTENCE_MOST` wraps at the narrowest width that keeps its number of lines (`balanced`), since the text system has no balanced wrap.
 - **The grid returns to its top when the query or the filter changes, and the filter is drawn only while a folder exists**; a filter on a folder since deleted falls back to every profile (`surviving`).
   - The search field keeps `SEARCH_LEAST`; the filter takes at most `FILTER_MOST` and what the window leaves, each label cut at `FILTER_LABEL`, and the segments that do not fit fold into "N more" (`kept`), which opens a scrolling menu of them ending above the footer and is drawn chosen while its folders hold the chosen one.
   - With that menu open, the arrows, Enter and Escape act on it through the tile menu's commands.
@@ -144,7 +148,9 @@ The session it holds is in [session.md](session.md), links and the single instan
 - **A change of size or position is recorded `SETTLING` after the last one, or at close while one is pending, and never while the window is maximised or full screen** (`settle`); nothing is recorded while the database is unavailable (`record_pending`).
 - **Each activation after the first reads the profiles again** (`Activations`), and the window redraws only when what is shown changed.
 - **A window that cannot open ends the program with status 1 through `process::exit`**, after the claim is released, because `cx.quit` ends with status 0 on macOS.
-- **Everything the window tells the person is a card under the search row** (`message_view::card`): a database that could not open, a start that failed or a site's own profile not used, a refused link, a change not kept, each folder not read, a claim not made, the font not loaded, a pending link.
+- **Everything the window tells the person is a card under the search row** (`message_view::card`): a database that could not open, a start that failed or a site's own profile not used, a refused link, a change not kept, each folder not read, each Firefox-family profile skipped, a claim not made, the font not loaded, a pending link.
+  - A browser not read is told in the launcher's own words (`reading::unread`): one short reason per kind of failure and a sentence naming the browser, its folder and what the person can do; no text of a library or the system reaches the window.
+  - A skipped profile's card is neutral, as the link card is, and dismissible; a dismissed one stays hidden while the same profile stays skipped (`Picker::dismissed`).
   - Cards stack in that fixed order (`stacked`); a card about a moment (a start, a refused link, a change, the link) has a dismiss button, and one about a state that still holds has none.
   - A text card is one line in the launcher's words, a lead in the error colour and a sentence with typographic quotes and apostrophes (`notice.rs`); the error's cause, its sources written as sentences (`explained`), shows in a wrapping tooltip on hover.
   - A card that quotes refused text cuts the quotation in its middle to the room the rest of the sentence leaves, so what a link must start with always shows (`fitted_message`, `address::fitted_middle`).

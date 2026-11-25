@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod tests;
 
+use gpui_kit::SharedString;
+
 use crate::link::Pending;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +20,7 @@ pub enum Slot {
     Refused,
     Change,
     Unread,
+    Skipped(usize),
     Unclaimed,
     Font,
     Link,
@@ -27,6 +30,7 @@ pub enum Slot {
 pub struct Held {
     pub unreadable: Option<Message>,
     pub unread: Vec<Message>,
+    pub skipped: Vec<Message>,
     pub unclaimed: Option<Message>,
     pub font: Option<Message>,
 }
@@ -55,21 +59,27 @@ impl Slot {
     pub const fn dismissible(self) -> bool {
         matches!(
             self,
-            Self::Start | Self::Refused | Self::Change | Self::Link
+            Self::Start | Self::Refused | Self::Change | Self::Skipped(_) | Self::Link
         )
     }
 
     #[must_use]
-    pub const fn id(self) -> &'static str {
+    pub const fn neutral(self) -> bool {
+        matches!(self, Self::Skipped(_) | Self::Link)
+    }
+
+    #[must_use]
+    pub fn id(self) -> SharedString {
         match self {
-            Self::Unreadable => "card-unreadable",
-            Self::Start => "card-start",
-            Self::Refused => "card-refused",
-            Self::Change => "card-change",
-            Self::Unread => "card-unread",
-            Self::Unclaimed => "card-unclaimed",
-            Self::Font => "card-font",
-            Self::Link => "card-link",
+            Self::Unreadable => "card-unreadable".into(),
+            Self::Start => "card-start".into(),
+            Self::Refused => "card-refused".into(),
+            Self::Change => "card-change".into(),
+            Self::Unread => "card-unread".into(),
+            Self::Skipped(index) => format!("card-skipped-{index}").into(),
+            Self::Unclaimed => "card-unclaimed".into(),
+            Self::Font => "card-font".into(),
+            Self::Link => "card-link".into(),
         }
     }
 }
@@ -80,7 +90,12 @@ impl Events {
             Slot::Start => self.start = None,
             Slot::Refused => self.refused = None,
             Slot::Change => self.change = None,
-            Slot::Unreadable | Slot::Unread | Slot::Unclaimed | Slot::Font | Slot::Link => {}
+            Slot::Unreadable
+            | Slot::Unread
+            | Slot::Skipped(_)
+            | Slot::Unclaimed
+            | Slot::Font
+            | Slot::Link => {}
         }
     }
 }
@@ -106,6 +121,12 @@ pub fn stacked<'a>(held: Held, events: &Events, link: Option<&'a Pending>) -> Ve
         held.unread
             .into_iter()
             .filter_map(|message| text(Slot::Unread, Some(message))),
+    );
+    cards.extend(
+        held.skipped
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, message)| text(Slot::Skipped(index), Some(message))),
     );
     cards.extend(
         [

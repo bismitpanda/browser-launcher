@@ -12,9 +12,22 @@ pub struct FirefoxProfile {
     pub theme_background: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedProfile {
+    pub name: String,
+    pub written: String,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ListedProfiles {
+    pub profiles: Vec<FirefoxProfile>,
+    pub skipped: Vec<SkippedProfile>,
+}
+
 #[derive(Debug)]
 pub struct FirefoxProfiles {
     pub profiles: Vec<FirefoxProfile>,
+    pub skipped: Vec<SkippedProfile>,
     pub unread_groups: Vec<ProfileGroupsError>,
 }
 

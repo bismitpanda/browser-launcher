@@ -472,6 +472,27 @@ fn a_browser_whose_path_holds_a_name_longer_than_the_system_allows_is_refused_an
 }
 
 #[test]
+fn a_data_folder_a_found_browser_reads_is_refused_naming_that_browser_and_not_added() {
+    let (desk, recording) = (desk(), Recording::default());
+    let listed = installed();
+    let mut session = start(&desk, &listed, &recording);
+    fs::create_dir(desk.kestrel.join("Default")).unwrap();
+    let through_parent = desk.kestrel.join("Default").join("..");
+
+    let refused = session.edit_settings(&add(&desk.heronwick, &through_parent));
+
+    assert!(
+        matches!(
+            &refused,
+            Err(SessionError::DataDirFound { name, data_dir })
+                if name == "Kestrel" && *data_dir == through_parent
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(session.settings().added, []);
+}
+
+#[test]
 fn an_installation_naming_no_entry_of_the_table_is_not_listed() {
     let (desk, recording) = (desk(), Recording::default());
     let listed = Listed(RefCell::new(vec![installation("Osprey", "osprey")]));
@@ -963,7 +984,8 @@ fn a_refused_addition_of_a_browser_reads_no_browser_again() {
     let mut session = start(&desk, &listed, &recording);
     write_local_state(&desk.kestrel, &[("Profile 9", "Saltmarsh")]);
 
-    let refused = session.edit_settings(&add(&desk.root.path().join("marrowby"), &desk.kestrel));
+    let refused =
+        session.edit_settings(&add(&desk.root.path().join("marrowby"), &desk.added_dir()));
 
     assert!(
         matches!(

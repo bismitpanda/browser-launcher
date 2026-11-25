@@ -56,6 +56,7 @@ icon_assets!(
         Star,
         Trash,
         User,
+        UserRound,
         Users,
         Wallet,
         Wrench,

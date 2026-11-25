@@ -83,10 +83,8 @@ impl MacosBrowsers {
             Some(name) => name.to_owned(),
             None => bundle.file_stem()?.to_str()?.to_owned(),
         };
-        let matched = text(info, "CFBundleIdentifier")
-            .and_then(browser_for_bundle_id)
-            .map(|(entry, held)| (entry, Identifier::BundleId(held)))
-            .or_else(|| self.entry_at(&executable))
+        let matched = self
+            .matched(text(info, "CFBundleIdentifier"), &executable, bundle)
             .map_or_else(
                 || Match::Unlisted {
                     candidate_data_dirs: self.candidate_data_dirs(&name),
@@ -102,6 +100,19 @@ impl MacosBrowsers {
             matched,
             icon: text(info, "CFBundleIconFile").and_then(|file| bundle_icon(bundle, file)),
         })
+    }
+
+    fn matched(
+        &self,
+        identifier: Option<&str>,
+        executable: &Path,
+        bundle: &Path,
+    ) -> Option<(&'static BrowserEntry, Identifier)> {
+        identifier
+            .and_then(browser_for_bundle_id)
+            .map(|(entry, held)| (entry, Identifier::BundleId(held)))
+            .or_else(|| self.entry_at(executable))
+            .or_else(|| self.entry_at(bundle))
     }
 
     fn entry_at(&self, executable: &Path) -> Option<(&'static BrowserEntry, Identifier)> {
@@ -480,6 +491,29 @@ mod tests {
                 },
                 icon: None,
             }]
+        );
+    }
+
+    #[test]
+    fn a_bundle_at_a_table_location_is_that_browser_whatever_its_program_is_named() {
+        let root = TempDir::new().unwrap();
+        let floorp = Path::new("/Applications/Floorp.app");
+
+        let found = on(root.path()).matched(
+            Some("org.wrenfield.Wrenfield"),
+            &floorp.join("Contents").join("MacOS").join("wrenfield"),
+            floorp,
+        );
+
+        assert_eq!(
+            found.map(|(entry, through)| (entry.id, through)),
+            Some((
+                "floorp",
+                Identifier::MacosExecutable(Location {
+                    base: MacosBase::Applications,
+                    relative: &["Floorp.app"],
+                })
+            ))
         );
     }
 

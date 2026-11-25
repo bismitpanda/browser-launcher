@@ -1,6 +1,6 @@
 use std::error::Error;
-use std::io;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use crate::installed::Identifier;
 use crate::table::{BrowserEntry, Linux, LinuxBase, Location};
@@ -28,8 +28,21 @@ pub fn existing_dirs<Base: Copy>(
     locations
         .iter()
         .filter_map(|location| location.path(&base_path))
-        .filter(|path| path.is_dir())
+        .filter(|path| {
+            present(
+                fs::metadata(path)
+                    .map(|metadata| metadata.is_dir())
+                    .map_err(|error| error.kind()),
+            )
+        })
         .collect()
+}
+
+const fn present(examined: Result<bool, io::ErrorKind>) -> bool {
+    match examined {
+        Ok(is_dir) => is_dir,
+        Err(kind) => !matches!(kind, io::ErrorKind::NotFound | io::ErrorKind::NotADirectory),
+    }
 }
 
 #[must_use]
@@ -47,5 +60,29 @@ pub fn linux_data_dirs(linux: &Linux, through: Identifier) -> &[Location<LinuxBa
         Identifier::BundleId(_)
         | Identifier::MacosExecutable(_)
         | Identifier::WindowsExecutable(_) => &[],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use super::present;
+
+    #[test]
+    fn a_folder_the_launcher_may_not_examine_is_kept_to_be_reported_as_unreadable() {
+        assert!(present(Err(io::ErrorKind::PermissionDenied)));
+    }
+
+    #[test]
+    fn a_path_that_is_not_there_or_runs_through_a_file_is_left_out() {
+        assert_eq!(
+            [
+                present(Err(io::ErrorKind::NotFound)),
+                present(Err(io::ErrorKind::NotADirectory)),
+                present(Ok(false)),
+            ],
+            [false; 3]
+        );
     }
 }

@@ -11,7 +11,7 @@ Which folders are read is in [browsers.md](browsers.md), how the profiles join t
 | `profiles.ini`     | `crates/core/src/firefox/profiles_ini.rs` → `parse_profiles_ini`, `ProfilesIniError`                                                   |
 | Profile groups     | `crates/core/src/firefox/profile_groups.rs` → `read_profile_groups`, `join_row`, `ProfileGroupsError`                                  |
 | Group database     | `crates/core/src/firefox/group_database.rs` → `read_group_database`, `GroupRow`, `GroupDatabaseError`                                  |
-| Profile fields     | `crates/core/src/firefox/profile.rs` → `FirefoxProfile`, `FirefoxProfiles`, `relative_directory`                                       |
+| Profile fields     | `crates/core/src/firefox/profile.rs` → `FirefoxProfile`, `FirefoxProfiles`, `ListedProfiles`, `SkippedProfile`, `relative_directory`   |
 | Tests              | `crates/core/tests/firefox_profiles_ini.rs`, `crates/core/tests/firefox_browser_dir.rs`, `crates/core/tests/firefox_group_database.rs` |
 
 ## Rules
@@ -25,6 +25,8 @@ Which folders are read is in [browsers.md](browsers.md), how the profiles join t
 - **A group database that cannot be read costs only its own profiles.** The profiles of `profiles.ini` stay listed and the failure is kept beside them (`FirefoxProfiles::unread_groups`), so the folder does not count as read whole ([catalog.md](catalog.md)).
 - **The profile's selector is its folder, absolute**, passed after `--profile` ([launch.md](launch.md)); its name never reaches the argument list.
 - **`profiles.ini` is read leniently** (`parse_profiles_ini`): only a file that is not UTF-8 or has no section at all is refused, and a section without a usable `Path` is no profile.
+- **A section whose `Path` is marked absolute (`IsRelative=0`) and is not absolute on the running system is skipped and kept as a `SkippedProfile`**, Firefox's own rule, so every listed profile starts with an absolute folder and the written text never reaches the argument list.
+  - The catalog reports it as `CatalogError::Skipped`, so its folder does not count as read whole ([catalog.md](catalog.md)), and the window names it on a card of its own ([window.md](window.md)).
 - **Each way the folder fails to read is its own case of `BrowserDirError`**, because the person fixes each differently; the folder checks are the Chromium reader's.
 - **A table row that names a listed profile's folder updates that profile** (the row's name, avatar and theme colours win); any other row is a profile of its own, named by its row or by its folder (`join_row`).
 

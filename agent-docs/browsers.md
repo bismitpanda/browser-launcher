@@ -32,6 +32,7 @@ Each family's reader is in [chromium.md](chromium.md) and [firefox.md](firefox.m
   - A Chromium profile key is relative to the user data folder of the program started, so a Flatpak's profile started by the native program would open another profile.
   - A Chromium Flatpak's folder follows from Flatpak setting `XDG_CONFIG_HOME` to `~/.var/app/<app id>/config`; a Firefox-family Flatpak's folder is the one its Flathub manifest persists.
 - **A base the system cannot resolve yields no path and is never guessed, and only folders that exist are returned** (`existing_dirs`).
+  - A folder the launcher may not examine counts as there, so its browser is reported as one whose profiles could not be read rather than as one with no profiles; only a path that is not there, or runs through a file, is left out.
   - Linux reads `HOME`, `XDG_CONFIG_HOME` and `XDG_DATA_HOME`, and an empty or relative value counts as unset; macOS reads the home folder; Windows reads the known folders.
   - On macOS and Windows a browser has one set of data folders, whatever identifier found it.
 - **An installation is its registration, not its table entry** (`installations`): a native install and a Flatpak of one browser are two installations, each with its own command, and only a repeated command is dropped.
@@ -58,12 +59,12 @@ Each family's reader is in [chromium.md](chromium.md) and [firefox.md](firefox.m
   - what the system registers as a handler for `http`, matched to an entry through an identifier the entry holds (`Match::Entry`);
   - the shape of a folder named after a registration nothing matched, read through that shape's family (`Match::Unlisted`), so a derivative nobody listed is still read.
 - **A browser none of the three finds is added by hand** in the settings view, as a program, a data folder and, optionally, an icon; it is kept in the database ([store.md](store.md)), read through its folder's family (`added_sources`) and started with that family's default arguments. One whose folder lost its shape is reported, and the others are still read.
-  - A data folder is added once: a second browser for a folder already added is refused, naming the browser that has it (`SettingsError::DataDirTaken`), because both would list the same profiles under the same ids.
+  - A data folder is added once: a folder another added browser has, or a found browser reads, is refused naming that browser (`SettingsError::DataDirTaken`, `SessionError::DataDirFound`), because both would list the same profiles; folders are compared by where they are ([catalog.md](catalog.md)).
   - Its program, data folder and icon paths fit the system's limits on a whole path and on each name in it, or the edit is refused (`SessionError::Path`, [launch.md](launch.md)); the form's fields keep no more than a path may hold ([window.md](window.md)).
 - **Linux** (`LinuxBrowsers`) lists the desktop entries that handle `http` (`http_handler`), from the `applications` folder of each folder `share_dirs` names, in order.
   - The first file with a given desktop id wins, so an entry in the data home hides the system's, even a hidden one that hides the browser.
   - Each table entry that no registration matched through a native desktop id with a usable program is looked up on `PATH` by its native executables (`registers`), so a native install beside a Flatpak, or one whose desktop entry names a missing program, is still listed.
-- **macOS** (`MacosBrowsers`) lists the bundles in `/Applications` and `~/Applications` that declare the `http` scheme (`url_schemes`); **Windows** (`WindowsBrowsers`) lists the `StartMenuInternet` clients of the user, then of the machine (`start_menu_clients`).
+- **macOS** (`MacosBrowsers`) lists the bundles in `/Applications` and `~/Applications` that declare the `http` scheme (`url_schemes`), matched by bundle identifier, then by a table location that is the bundle's program or the bundle itself (`entry_at`); **Windows** (`WindowsBrowsers`) lists the `StartMenuInternet` clients of the user, then of the machine (`start_menu_clients`).
 - **Each system finds the icon where its registration points**:
   - Linux (`desktop_icon`) reads the desktop entry's `Icon` key: an absolute path is that PNG or SVG file, and a name is looked up in the `hicolor` theme, then in the pixmaps folder, under each folder of `share_dirs`, the roots whose `applications` folders are listed.
   - In the theme it takes `icons/hicolor/<size>/apps/<name>.png` at the size nearest to and not below `PREFERRED_SIZE`, else the largest size below, else `icons/hicolor/scalable/apps/<name>.svg`; an earlier root wins over a later one, whatever their sizes.
@@ -80,9 +81,8 @@ Each family's reader is in [chromium.md](chromium.md) and [firefox.md](firefox.m
 
 - **Opera is in neither family.** Nothing checked confirms that its profile list is in `Local State`, and the published descriptions of its folders disagree with the `Default` and `Profile N` layout the Chromium reader expects. It joins the table only with a reader written against a real installation.
 - **The table's known gaps**:
-  - Floorp has no bundle identifier or executable location on macOS and no native folder on Linux; its Flatpak folder rests on its manifest's `--persist=.floorp` alone.
+  - Floorp's Flatpak folder rests on its manifest's `--persist=.floorp` alone.
   - Chromium shares `chrome.exe` with Chrome on Windows and has no confirmed location there, so a name match takes neither and Chromium is found by its folder's shape only.
-  - Zen, LibreWolf and Floorp are matched on Windows by their file names, but the table holds no Windows data folder for them, so their profiles are not read there.
   - The Flatpak LibreWolf's `config/librewolf/librewolf` folder is absent, the Chromium snap's folder is unconfirmed, and no primary source confirms a Firefox folder under `~/.config/mozilla/firefox`.
 - **A snap's wrapper found on `PATH` is listed as a native install** and reads the native folders, where they exist.
 - **Linux reads neither the person's chosen icon theme nor `index.theme`, `~/.icons` or the scaled `@2` folders**: the icon wanted is the one the browser ships, which its package installs in `hicolor` or names by path, not a theme's redraw of it. An `.xpm` or `.svgz` icon is not read.

@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use browser_launcher_core::firefox::{FirefoxProfile, ProfilesIniError, parse_profiles_ini};
+use browser_launcher_core::firefox::{
+    FirefoxProfile, ListedProfiles, ProfilesIniError, SkippedProfile, parse_profiles_ini,
+};
 use proptest::prelude::*;
 
 const BROWSER_DIR: &str = "/srv/quillmere";
@@ -13,7 +15,7 @@ Locked=1
 [Profile2]
 Name=Errands
 IsRelative=0
-Path=/srv/elsewhere/kx93wz.Errands
+Path=ELSEWHERE
 StoreID=5be0c1a4
 
 [Profile0]
@@ -39,8 +41,24 @@ fn browser_dir() -> &'static Path {
     Path::new(BROWSER_DIR)
 }
 
-fn parse(document: &str) -> Vec<FirefoxProfile> {
+fn elsewhere() -> PathBuf {
+    std::env::temp_dir()
+        .join("elsewhere")
+        .join("kx93wz.Errands")
+}
+
+fn fixture() -> String {
+    FIXTURE.replace("ELSEWHERE", &elsewhere().display().to_string())
+}
+
+fn listed(document: &str) -> ListedProfiles {
     parse_profiles_ini(document.as_bytes(), browser_dir()).unwrap()
+}
+
+fn parse(document: &str) -> Vec<FirefoxProfile> {
+    let ListedProfiles { profiles, skipped } = listed(document);
+    assert_eq!(skipped, []);
+    profiles
 }
 
 fn only_profile(section: &str) -> FirefoxProfile {
@@ -59,7 +77,7 @@ fn names(document: &str) -> Vec<String> {
 #[test]
 fn every_field_of_every_profile_comes_from_its_section() {
     assert_eq!(
-        parse(FIXTURE),
+        parse(&fixture()),
         vec![
             FirefoxProfile {
                 name: "Lantern Studio".to_owned(),
@@ -79,7 +97,7 @@ fn every_field_of_every_profile_comes_from_its_section() {
             },
             FirefoxProfile {
                 name: "Errands".to_owned(),
-                directory: PathBuf::from("/srv/elsewhere/kx93wz.Errands"),
+                directory: elsewhere(),
                 is_default: false,
                 avatar: None,
                 theme_foreground: None,
@@ -135,7 +153,11 @@ fn a_profile_without_a_name_is_named_by_the_last_component_of_its_path() {
 #[test]
 fn a_profile_with_a_blank_name_is_named_by_the_last_component_of_its_path() {
     assert_eq!(
-        only_profile("Name=   \nIsRelative=0\nPath=/srv/elsewhere/kx93wz.Errands\n").name,
+        only_profile(&format!(
+            "Name=   \nIsRelative=0\nPath={}\n",
+            elsewhere().display()
+        ))
+        .name,
         "kx93wz.Errands"
     );
 }
@@ -145,6 +167,41 @@ fn a_nameless_profile_whose_path_ends_in_a_parent_reference_is_named_by_its_path
     assert_eq!(
         only_profile("IsRelative=1\nPath=Profiles/..\n").name,
         "Profiles/.."
+    );
+}
+
+#[test]
+fn a_profile_whose_path_is_marked_absolute_and_is_not_is_skipped_with_its_name_and_path() {
+    assert_eq!(
+        listed(
+            "[Profile0]\nName=Lantern Studio\nIsRelative=0\nPath=Profiles/qv7rt2mn.Lantern\n\n\
+             [Profile1]\nName=Ferry Timetables\nPath=Profiles/hb48sd1c.Ferry\n"
+        ),
+        ListedProfiles {
+            profiles: vec![FirefoxProfile {
+                name: "Ferry Timetables".to_owned(),
+                directory: browser_dir().join("Profiles").join("hb48sd1c.Ferry"),
+                is_default: false,
+                avatar: None,
+                theme_foreground: None,
+                theme_background: None,
+            }],
+            skipped: vec![SkippedProfile {
+                name: "Lantern Studio".to_owned(),
+                written: "Profiles/qv7rt2mn.Lantern".to_owned(),
+            }],
+        }
+    );
+}
+
+#[test]
+fn a_nameless_profile_skipped_for_its_path_is_named_by_the_last_component_of_its_path() {
+    assert_eq!(
+        listed("[Profile0]\nIsRelative=0\nPath=Profiles/qv7rt2mn.Lantern\n").skipped,
+        [SkippedProfile {
+            name: "qv7rt2mn.Lantern".to_owned(),
+            written: "Profiles/qv7rt2mn.Lantern".to_owned(),
+        }]
     );
 }
 
@@ -245,13 +302,14 @@ fn a_section_written_twice_is_read_as_one_with_the_later_value_of_each_key() {
 #[test]
 fn headers_keys_and_values_are_read_without_the_spaces_around_them() {
     assert_eq!(
-        parse(
+        parse(&format!(
             "  [Profile0]  \n  Name =  Ferry Timetables \n\tIsRelative = 0\t\n \
-             Path = /srv/elsewhere/kx93wz.Errands \n StoreID =  e81f9a06 \n Default = 1 \n"
-        ),
+             Path = {} \n StoreID =  e81f9a06 \n Default = 1 \n",
+            elsewhere().display()
+        )),
         vec![FirefoxProfile {
             name: "Ferry Timetables".to_owned(),
-            directory: PathBuf::from("/srv/elsewhere/kx93wz.Errands"),
+            directory: elsewhere(),
             is_default: true,
             avatar: None,
             theme_foreground: None,
@@ -281,7 +339,7 @@ fn a_leading_byte_order_mark_does_not_hide_the_first_section() {
 
 #[test]
 fn a_file_with_windows_line_endings_reads_as_with_plain_ones() {
-    assert_eq!(parse(&FIXTURE.replace('\n', "\r\n")), parse(FIXTURE));
+    assert_eq!(parse(&fixture().replace('\n', "\r\n")), parse(&fixture()));
 }
 
 #[test]

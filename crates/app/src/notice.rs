@@ -8,12 +8,13 @@ use browser_launcher_core::catalog::Profile;
 use browser_launcher_core::instance::{ClaimError, Refusal};
 use browser_launcher_core::launch::{Link, LinkError, OpenFolderError, printable, shortened};
 use browser_launcher_core::layout::LayoutError;
-use browser_launcher_core::session::{RefreshFailure, SessionError, Unruled};
+use browser_launcher_core::session::{SessionError, Unruled};
 use browser_launcher_core::settings::SettingsError;
 use browser_launcher_core::store::{EditError, StoreError};
 
 use crate::fonts::FontError;
 use crate::message::Message;
+use crate::reading::{Reach, Unread};
 use crate::text::clipped;
 
 const A_LINK_STARTS: &str = ", and a link must start with http:// or https://";
@@ -60,12 +61,12 @@ pub fn unreadable(error: &StoreError) -> Message {
 }
 
 #[must_use]
-pub fn unread(failure: &RefreshFailure) -> Message {
-    said(
-        "Not shown:",
-        uncapitalised(&sentence(&failure.to_string())),
-        failure.source().map(explained),
-    )
+pub fn unread(unread: &Unread) -> Message {
+    let lead = match unread.reach {
+        Reach::Every | Reach::Some => "Not shown:",
+        Reach::One(_) => "",
+    };
+    said(lead, unread.line(), Some(unread.help.clone()))
 }
 
 #[must_use]
@@ -221,7 +222,11 @@ pub fn told(message: &Message) -> String {
         .quote
         .as_ref()
         .map_or_else(String::new, |quote| format!("“{quote}”"));
-    let told = format!("{} {quote}{}", message.lead, message.text);
+    let told = if message.lead.is_empty() {
+        format!("{quote}{}", message.text)
+    } else {
+        format!("{} {quote}{}", message.lead, message.text)
+    };
     message
         .cause
         .as_ref()
@@ -232,13 +237,6 @@ fn sentence(message: &str) -> String {
     let mut letters = message.trim_end_matches('.').chars();
     letters.next().map_or_else(String::new, |first| {
         format!("{}{}.", first.to_uppercase(), letters.as_str())
-    })
-}
-
-fn uncapitalised(clause: &str) -> String {
-    let mut letters = clause.chars();
-    letters.next().map_or_else(String::new, |first| {
-        format!("{}{}", first.to_lowercase(), letters.as_str())
     })
 }
 

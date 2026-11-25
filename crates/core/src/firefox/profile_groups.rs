@@ -3,7 +3,7 @@ use std::{fs, io};
 
 use crate::firefox::group_database::{GroupDatabaseError, GroupRow, read_group_database};
 use crate::firefox::profile::{
-    FirefoxProfile, FirefoxProfiles, name_from_directory, relative_directory,
+    FirefoxProfile, FirefoxProfiles, ListedProfiles, name_from_directory, relative_directory,
 };
 
 const PROFILE_GROUPS_DIR: &str = "Profile Groups";
@@ -21,16 +21,15 @@ pub enum ProfileGroupsError {
     Database(#[from] GroupDatabaseError),
 }
 
-pub(super) fn read_profile_groups(
-    browser_dir: &Path,
-    listed: Vec<FirefoxProfile>,
-) -> FirefoxProfiles {
+pub(super) fn read_profile_groups(browser_dir: &Path, listed: ListedProfiles) -> FirefoxProfiles {
+    let ListedProfiles { profiles, skipped } = listed;
     let groups_dir = browser_dir.join(PROFILE_GROUPS_DIR);
     let databases = match group_databases(&groups_dir) {
         Ok(databases) => databases,
         Err(source) => {
             return FirefoxProfiles {
-                profiles: listed,
+                profiles,
+                skipped,
                 unread_groups: vec![ProfileGroupsError::Unlistable {
                     path: groups_dir,
                     source,
@@ -39,7 +38,7 @@ pub(super) fn read_profile_groups(
         }
     };
 
-    let mut profiles = listed;
+    let mut profiles = profiles;
     let mut members = Vec::new();
     let mut unread_groups = Vec::new();
     for database in databases {
@@ -54,6 +53,7 @@ pub(super) fn read_profile_groups(
     profiles.extend(members);
     FirefoxProfiles {
         profiles,
+        skipped,
         unread_groups,
     }
 }

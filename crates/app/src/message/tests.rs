@@ -22,6 +22,10 @@ fn messages_stack_by_importance_and_only_those_naming_a_moment_can_be_dismissed(
             note("the kestrel shelf is shut."),
             note("the heron shelf is shut."),
         ],
+        skipped: vec![
+            note("the osprey ledger was passed over."),
+            note("the wren ledger was passed over."),
+        ],
         unclaimed: Some(note("the second key is lost.")),
         font: Some(note("the quill is blunt.")),
     };
@@ -45,9 +49,32 @@ fn messages_stack_by_importance_and_only_those_naming_a_moment_can_be_dismissed(
             (Slot::Change, true),
             (Slot::Unread, false),
             (Slot::Unread, false),
+            (Slot::Skipped(0), true),
+            (Slot::Skipped(1), true),
             (Slot::Unclaimed, false),
             (Slot::Font, false),
             (Slot::Link, true),
         ]
+    );
+}
+
+#[test]
+fn only_a_skipped_profile_and_a_pending_link_are_told_in_the_neutral_look() {
+    let neutral = [
+        Slot::Unreadable,
+        Slot::Start,
+        Slot::Refused,
+        Slot::Change,
+        Slot::Unread,
+        Slot::Skipped(0),
+        Slot::Unclaimed,
+        Slot::Font,
+        Slot::Link,
+    ]
+    .map(Slot::neutral);
+
+    assert_eq!(
+        neutral,
+        [false, false, false, false, false, true, false, false, true]
     );
 }

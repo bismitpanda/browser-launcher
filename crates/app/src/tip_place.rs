@@ -18,6 +18,12 @@ pub enum Across {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Above,
+    Below,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Down {
     BottomAt(Pixels),
     TopAt(Pixels),
@@ -29,6 +35,7 @@ pub fn placed(
     size: Size<Pixels>,
     lift: Pixels,
     room: Room,
+    toward: Side,
 ) -> (Across, Down) {
     let Room {
         window,
@@ -43,6 +50,10 @@ pub fn placed(
     } else {
         Across::Centre(centre)
     };
+    let under = over.bottom() + lift;
+    if toward == Side::Below && under + size.height <= window.height - margin {
+        return (across, Down::TopAt(under));
+    }
     let above = over.top() - lift;
     if above - size.height >= floor {
         return (across, Down::BottomAt(above));

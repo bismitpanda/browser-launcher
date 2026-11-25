@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use browser_launcher_core::DirectoryError;
-use browser_launcher_core::chromium::UserDataError;
+use browser_launcher_core::chromium::{UserDataError, parse_local_state};
+use browser_launcher_core::firefox::BrowserDirError;
 use browser_launcher_core::installed::DataDirError;
 use browser_launcher_core::session::SessionError;
 use browser_launcher_core::settings::{SettingsEdit, SettingsError};
@@ -139,6 +140,17 @@ fn a_data_folder_already_added_is_refused_by_naming_the_browser_that_has_it() {
 }
 
 #[test]
+fn a_data_folder_a_found_browser_reads_is_refused_by_naming_that_browser() {
+    assert_eq!(
+        browser_refusal(&SessionError::DataDirFound {
+            name: "Quillmere".to_owned(),
+            data_dir: PathBuf::from("/srv/wren/.config/quillmere/Default/.."),
+        }),
+        "Quillmere already uses that data folder, so its profiles are listed already."
+    );
+}
+
+#[test]
 fn a_data_folder_whose_profile_list_cannot_be_read_is_refused_with_its_reason() {
     assert_eq!(
         browser_refusal(&refused(SettingsError::DataDir(DataDirError::Chromium(
@@ -147,9 +159,37 @@ fn a_data_folder_whose_profile_list_cannot_be_read_is_refused_with_its_reason() 
                 source: io::Error::other("input/output error"),
             }
         )))),
-        "The change was not kept. \
-         The browser’s profile file at /srv/wren/.ospreyton/Local State cannot be read. \
-         Input/output error."
+        "The list of profiles in that folder could not be read from the disk. Check the drive, \
+         then try again."
+    );
+}
+
+#[test]
+fn a_data_folder_whose_profile_list_may_not_be_read_asks_for_read_access_without_the_systems_words()
+{
+    assert_eq!(
+        browser_refusal(&refused(SettingsError::DataDir(DataDirError::Firefox(
+            BrowserDirError::Unreadable {
+                path: PathBuf::from("/srv/wren/.ospreyton/profiles.ini"),
+                source: io::Error::from(io::ErrorKind::PermissionDenied),
+            }
+        )))),
+        "The launcher is not allowed to read the list of profiles in that folder. Give your \
+         account read access to the folder and what it holds, then try again."
+    );
+}
+
+#[test]
+fn a_data_folder_whose_profile_list_is_damaged_says_so_without_the_parsers_words() {
+    assert_eq!(
+        browser_refusal(&refused(SettingsError::DataDir(DataDirError::Chromium(
+            UserDataError::Refused {
+                path: PathBuf::from("/srv/wren/.ospreyton/Local State"),
+                source: parse_local_state(b"{\"profile\": ").unwrap_err(),
+            }
+        )))),
+        "The list of profiles in that folder is damaged. Open the browser once so it rebuilds \
+         the list, then try again."
     );
 }
 

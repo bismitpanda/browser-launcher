@@ -20,6 +20,8 @@ Where the sources come from is in [browsers.md](browsers.md), what each family's
 - **The catalog is read from sources, and a source is a browser name, a family, launch arguments, a command, one data folder and the browser's icon** (`Source`), so a browser from anywhere joins it without a change.
   - `sources` gives each installation one source per data folder of its install kind; `added_sources` gives each browser added by hand one.
 - **A data folder is read once: the first source that names it lists its profiles, and they start with that source's command.**
+  - A folder is identified by where it is, its canonical path (`folder_identity` in `crates/core/src/directory.rs`), so a link to it or a path through `..` names the same folder; a path that cannot be resolved stands for itself.
+  - The profile id keeps the path as its source spells it.
 - **A profile's id is its data folder and its selector** (`ProfileId`): the Chromium profile key, or the Firefox profile's folder.
   - It is the key the database keeps ([store.md](store.md)) and the id a launch names; a selector listed twice in one folder is listed once.
 - **A profile carries everything its start needs**: the browser's name, its family, its launch arguments and its command ([launch.md](launch.md)).
@@ -28,7 +30,7 @@ Where the sources come from is in [browsers.md](browsers.md), what each family's
 - **A profile carries its source's icon, sharing the source's bytes rather than copying them** ([browsers.md](browsers.md)).
 - **A source that cannot be read is a value, not an end**: it is kept as a `CatalogError` naming the browser and the folder, and the other sources are still read.
   - A folder that does not exist lists nothing and reports nothing.
-  - A Firefox folder whose profile group cannot be read keeps its other profiles and reports the group.
+  - A Firefox folder whose profile group cannot be read keeps its other profiles and reports the group; a profile skipped for its path is reported the same way ([firefox.md](firefox.md)).
 - **`read_whole` holds each folder read without any failure, its profile groups included**; reconciling drops a key only under such a folder ([store.md](store.md)).
 - **Search is fuzzy, through `frizbee`** (`search`): every white-space-separated word of the query must appear, its letters in order with gaps allowed, in the name, the account, the account name or the browser's name.
   - Typo tolerance is off (`max_typos(Some(0))`) because among thirty profiles a tolerated typo matches names that hold none of the typed letter, which reads as a wrong result; a typed letter no field holds matches nothing.

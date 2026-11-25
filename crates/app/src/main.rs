@@ -36,6 +36,7 @@ mod palette;
 mod picker;
 mod placement;
 mod preferences;
+mod reading;
 mod sections;
 mod settings_view;
 mod text;

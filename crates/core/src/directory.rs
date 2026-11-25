@@ -25,6 +25,11 @@ pub fn check_directory(directory: &Path) -> Result<(), DirectoryError> {
     }
 }
 
+#[must_use]
+pub fn folder_identity(folder: &Path) -> PathBuf {
+    fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf())
+}
+
 #[derive(Debug)]
 pub enum ReadFailure {
     Directory(DirectoryError),

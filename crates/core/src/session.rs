@@ -15,6 +15,7 @@ pub use self::arrival::{Asking, Delivered, Opening, Unruled};
 pub use self::selection::{Arriving, Step, arriving, by_digit, default_selection, kept, moved};
 pub use self::view::{Filter, QUICK_ROW, View, view};
 use crate::catalog::{CatalogError, Profile, ProfileId, Source, read_catalog, sources};
+use crate::directory::folder_identity;
 use crate::icon::Icon;
 use crate::installed::{Installation, InstalledBrowsers, Listing};
 use crate::launch::{Host, LaunchRequest, Link, StartError, Starter, launch};
@@ -58,6 +59,8 @@ pub enum SessionError {
     Start(#[from] StartError),
     #[error(transparent)]
     Path(#[from] PathError),
+    #[error("The data folder {} is already read for {name}", data_dir.display())]
+    DataDirFound { name: String, data_dir: PathBuf },
 }
 
 #[derive(Debug)]
@@ -79,10 +82,16 @@ pub struct Session<D, I, S> {
     store: Store,
     profiles: Vec<Profile>,
     browsers: Vec<Browser>,
+    found: Vec<Found>,
     failures: Vec<RefreshFailure>,
     read_whole: BTreeSet<PathBuf>,
     dropped_rules: Vec<Site>,
     removed: Removed,
+}
+
+struct Found {
+    browser: String,
+    folder: PathBuf,
 }
 
 #[derive(Default)]
@@ -102,6 +111,7 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
             store,
             profiles: Vec::new(),
             browsers: Vec::new(),
+            found: Vec::new(),
             failures: Vec::new(),
             read_whole: BTreeSet::new(),
             dropped_rules: Vec::new(),
@@ -156,6 +166,13 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
         let added = added_sources(&self.store.settings().added);
         let browsers = browsers(&installations, &self.store.settings().added, &added.sources);
         let mut read_from = sources(installations, &self.directories);
+        self.found = read_from
+            .iter()
+            .map(|source| Found {
+                browser: source.browser.clone(),
+                folder: folder_identity(&source.data_dir),
+            })
+            .collect();
         read_from.extend(added.sources);
         let catalog = read_catalog(&read_from);
         let failures: Vec<RefreshFailure> = catalog
@@ -193,6 +210,9 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
     pub fn edit_settings(&mut self, edit: &SettingsEdit) -> Result<(), SessionError> {
         for path in edit.paths() {
             path_fits(&self.starter, path)?;
+        }
+        if let SettingsEdit::AddBrowser { data_dir, .. } = edit {
+            self.data_dir_not_found(data_dir)?;
         }
         let added = self.store.settings().added.clone();
         if self.store.edit_settings(edit)?.added != added {
@@ -254,6 +274,19 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
             .err()
             .filter(|error| !matches!(error, EditError::Unavailable(_)));
         Ok(Launched { unrecorded })
+    }
+
+    fn data_dir_not_found(&self, data_dir: &Path) -> Result<(), SessionError> {
+        let folder = folder_identity(data_dir);
+        self.found
+            .iter()
+            .find(|found| found.folder == folder)
+            .map_or(Ok(()), |found| {
+                Err(SessionError::DataDirFound {
+                    name: found.browser.clone(),
+                    data_dir: data_dir.to_path_buf(),
+                })
+            })
     }
 
     fn catalog(&self) -> BTreeSet<ProfileId> {

@@ -58,7 +58,7 @@ pub fn card(look: CardLook, palette: &Palette, handlers: CardHandlers) -> AnyEle
         bounds,
         dismiss,
     } = handlers;
-    let error = matches!(look.content, Content::Text(_));
+    let error = matches!(look.content, Content::Text(_)) && !look.slot.neutral();
     let name = match &look.content {
         Content::Link { address, .. } => format!(
             "{OPEN_LINK} {}{}{}",
@@ -66,10 +66,10 @@ pub fn card(look: CardLook, palette: &Palette, handlers: CardHandlers) -> AnyEle
         ),
         Content::Text(message) => shown(message),
     };
-    let (fill, mark, icon) = if error {
-        (palette.error_band, palette.error, IconName::CircleAlert)
-    } else {
-        (palette.band, palette.secondary, IconName::Link)
+    let (fill, mark, icon) = match look.content {
+        Content::Text(_) if error => (palette.error_band, palette.error, IconName::CircleAlert),
+        Content::Text(_) => (palette.band, palette.secondary, IconName::CircleAlert),
+        Content::Link { .. } => (palette.band, palette.secondary, IconName::Link),
     };
     let body = match look.content {
         Content::Link { address, always } => h_flex()
@@ -202,7 +202,11 @@ fn shown(message: &Message) -> String {
         .quote
         .as_ref()
         .map_or_else(String::new, |quote| format!("“{quote}”"));
-    format!("{} {quote}{}", message.lead, message.text)
+    if message.lead.is_empty() {
+        format!("{quote}{}", message.text)
+    } else {
+        format!("{} {quote}{}", message.lead, message.text)
+    }
 }
 
 const fn right_inset(dismissible: bool) -> Pixels {

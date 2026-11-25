@@ -213,6 +213,19 @@ mod tests {
     }
 
     #[test]
+    fn a_home_location_behind_a_folder_the_launcher_may_not_open_is_kept_to_be_reported() {
+        let home = folders(&[".quillmere/nest"]);
+        let shut = home.path().join(".quillmere");
+        fs::set_permissions(&shut, Permissions::from_mode(0o000)).unwrap();
+        let directories = with_config_home(home.path(), None);
+
+        let found = directories.data_dirs(&entry(UNDER_HOME), THROUGH_PATH);
+
+        fs::set_permissions(&shut, Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(found, vec![home.path().join(".quillmere/nest")]);
+    }
+
+    #[test]
     fn a_flatpak_installation_reads_its_own_folder_under_home_and_not_the_native_one() {
         let home = folders(&[".config/quillmere", ".var/app/org.quillmere.Quillmere/nest"]);
         let directories = with_config_home(home.path(), None);

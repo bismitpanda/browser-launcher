@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use browser_launcher_core::DirectoryError;
 use browser_launcher_core::firefox::{
     BrowserDirError, FirefoxProfile, FirefoxProfiles, GroupDatabaseError, ProfileGroupsError,
-    ProfilesIniError, read_browser_dir,
+    ProfilesIniError, SkippedProfile, read_browser_dir,
 };
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -103,9 +103,11 @@ fn heron(dir: &Path) -> FirefoxProfile {
 fn read_without_failures(dir: &Path) -> Vec<FirefoxProfile> {
     let FirefoxProfiles {
         profiles,
+        skipped,
         unread_groups,
     } = read_browser_dir(dir).unwrap();
     assert!(unread_groups.is_empty(), "{unread_groups:?}");
+    assert_eq!(skipped, []);
     profiles
 }
 
@@ -415,6 +417,45 @@ fn a_file_in_place_of_the_profile_groups_folder_is_reported_and_the_listed_profi
         ),
         "{:?}",
         read.unread_groups
+    );
+}
+
+#[test]
+fn a_profile_skipped_for_its_path_is_kept_when_the_profile_groups_folder_cannot_be_listed() {
+    let dir = browser_dir_holding(
+        "[Profile0]\nName=Kiln Rota\nIsRelative=0\nPath=Profiles/r5t6y7u8.Kiln\n",
+    );
+    fs::write(dir.path().join("Profile Groups"), "Heron Watch").unwrap();
+
+    let read = read_browser_dir(dir.path()).unwrap();
+
+    assert_eq!(
+        read.skipped,
+        [SkippedProfile {
+            name: "Kiln Rota".to_owned(),
+            written: "Profiles/r5t6y7u8.Kiln".to_owned(),
+        }]
+    );
+}
+
+#[test]
+fn a_profile_skipped_for_its_path_is_kept_beside_the_profile_groups_read() {
+    let dir = browser_dir_holding(
+        "[Profile0]\nName=Kiln Rota\nIsRelative=0\nPath=Profiles/r5t6y7u8.Kiln\n",
+    );
+    group_database(dir.path(), "3fa61c9e", &[QUARRY_ROW]);
+
+    let read = read_browser_dir(dir.path()).unwrap();
+
+    assert_eq!(
+        (read.profiles, read.skipped),
+        (
+            vec![quarry(dir.path())],
+            vec![SkippedProfile {
+                name: "Kiln Rota".to_owned(),
+                written: "Profiles/r5t6y7u8.Kiln".to_owned(),
+            }]
+        )
     );
 }
 

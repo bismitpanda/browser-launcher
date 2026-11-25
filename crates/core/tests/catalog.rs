@@ -10,7 +10,9 @@ use browser_launcher_core::catalog::{
     cut_name, read_catalog,
 };
 use browser_launcher_core::chromium::{ArgbColor, Mark, ProfilePicture, UserDataError};
-use browser_launcher_core::firefox::{BrowserDirError, GroupDatabaseError, ProfileGroupsError};
+use browser_launcher_core::firefox::{
+    BrowserDirError, GroupDatabaseError, ProfileGroupsError, SkippedProfile,
+};
 use browser_launcher_core::icon::{Icon, IconKind};
 use browser_launcher_core::installed::Command;
 use browser_launcher_core::table::{Family, LaunchArguments, ProfileSelector};
@@ -502,6 +504,62 @@ fn a_firefox_group_database_that_cannot_be_read_is_reported_and_the_listed_profi
         ),
         "{:?}",
         catalog.failures
+    );
+}
+
+#[test]
+fn a_firefox_profile_skipped_for_its_path_is_reported_and_its_folder_is_not_read_whole() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path().join("Fernhollow");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("profiles.ini"),
+        "[Profile0]\nName=Kiln Rota\nPath=Profiles/r5t6y7u8.Kiln\n\n\
+         [Profile1]\nName=Quarry Accounts\nIsRelative=0\nPath=Profiles/a1s2d3f4.Quarry\n",
+    )
+    .unwrap();
+
+    let catalog = read_catalog(&[source("Wolfsbane", Family::Firefox, &dir)]);
+
+    assert_eq!(names(&catalog), [("Wolfsbane", "Kiln Rota")]);
+    assert!(
+        matches!(
+            catalog.failures.as_slice(),
+            [CatalogError::Skipped { browser, data_dir, profile }]
+                if browser == "Wolfsbane"
+                    && *data_dir == dir
+                    && *profile == SkippedProfile {
+                        name: "Quarry Accounts".to_owned(),
+                        written: "Profiles/a1s2d3f4.Quarry".to_owned(),
+                    }
+        ),
+        "{:?}",
+        catalog.failures
+    );
+    assert_eq!(catalog.read_whole, BTreeSet::new());
+}
+
+#[test]
+fn a_folder_named_again_through_a_parent_reference_is_read_once_by_its_first_source() {
+    let root = TempDir::new().unwrap();
+    let dir = chromium_dir(root.path(), "Tidewater");
+    fs::create_dir(dir.join("Default")).unwrap();
+
+    let catalog = read_catalog(&[
+        source("Kestrel", Family::Chromium, &dir),
+        source(
+            "Heronwick",
+            Family::Chromium,
+            &dir.join("Default").join(".."),
+        ),
+    ]);
+
+    assert_eq!(
+        names(&catalog),
+        [
+            ("Kestrel", "Saltmarsh Ledger"),
+            ("Kestrel", "Harbour Lights")
+        ]
     );
 }
 
