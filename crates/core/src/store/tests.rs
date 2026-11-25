@@ -5,10 +5,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use std::{fs, io};
 
 use proptest::prelude::*;
-use redb::{
-    Database, ReadableDatabase, ReadableTable, TableDefinition, TableError, TableHandle,
-    WriteTransaction,
-};
+use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, TableHandle};
 use tempfile::TempDir;
 
 use crate::catalog::ProfileId;
@@ -24,9 +21,9 @@ use crate::settings::{
     AddedBrowser, BrowserId, Geometry, Position, Settings, SettingsEdit, SettingsError, Size,
     Theme, WorkMark,
 };
-use crate::store::layout_tables::{FILED, FOLDERS, PINNED, USES};
-use crate::store::settings_tables::{ADDED, CLOSE_AFTER_LAUNCH, THEME, WINDOW, WORK_MARK};
-use crate::store::{DATABASE_FILE, EditError, SCHEMA, Store, StoreError, scratch_in, version_one};
+use crate::store::layout_tables::{FOLDERS, USES};
+use crate::store::settings_tables::{THEME, WINDOW, WORK_MARK};
+use crate::store::{DATABASE_FILE, EditError, Store, StoreError, VERSION, scratch_in};
 use crate::table::BrowserEntry;
 
 const UNCLEAN_FLAG_BYTE: usize = 9;
@@ -49,6 +46,10 @@ impl Directories for NoLauncherDir {
 
 fn open(launcher_dir: &Path) -> Store {
     Store::open(&launcher_at(launcher_dir))
+}
+
+fn open_as(launcher_dir: &Path, running: &str) -> Store {
+    Store::open_as(&launcher_at(launcher_dir), running)
 }
 
 fn database_path(launcher_dir: &Path) -> PathBuf {
@@ -166,8 +167,15 @@ fn left_unclean(launcher_dir: &Path) {
 }
 
 fn failure_leaving_the_file_as_it_was(launcher_dir: &Path) -> Arc<StoreError> {
+    refusal_leaving_the_file_as_it_was(launcher_dir, open)
+}
+
+fn refusal_leaving_the_file_as_it_was(
+    launcher_dir: &Path,
+    opening: impl FnOnce(&Path) -> Store,
+) -> Arc<StoreError> {
     let before = fs::read(database_path(launcher_dir)).unwrap();
-    let mut store = open(launcher_dir);
+    let mut store = opening(launcher_dir);
     let failure = Arc::clone(store.failure().unwrap());
     assert_eq!(
         (store.layout(), store.settings()),
@@ -226,107 +234,6 @@ fn launcher_dir_with_folders_table_of_another_shape() -> TempDir {
             .unwrap();
     });
     launcher_dir
-}
-
-fn schema_version_of(launcher_dir: &Path) -> Option<u64> {
-    let database = Database::create(database_path(launcher_dir)).unwrap();
-    let transaction = database.begin_read().unwrap();
-    transaction
-        .open_table(SCHEMA)
-        .unwrap()
-        .get(())
-        .unwrap()
-        .map(|version| version.value())
-}
-
-fn write_version_one(transaction: &WriteTransaction) {
-    transaction
-        .open_table(SCHEMA)
-        .unwrap()
-        .insert((), version_one::VERSION)
-        .unwrap();
-    let mut folders = transaction.open_table(version_one::FOLDERS).unwrap();
-    folders.insert(0, (1, "Tidewater")).unwrap();
-    folders.insert(1, (3, "Harbour")).unwrap();
-    let mut filed = transaction.open_table(FILED).unwrap();
-    filed.insert((QUILLMERE, "p1"), 3).unwrap();
-    filed.insert((QUILLMERE, "p2"), 1).unwrap();
-    let mut pinned = transaction.open_table(PINNED).unwrap();
-    pinned.insert(0, (QUILLMERE, "p3")).unwrap();
-    pinned.insert(1, (QUILLMERE, "p1")).unwrap();
-    transaction
-        .open_table(version_one::ORDER)
-        .unwrap()
-        .insert((), 1)
-        .unwrap();
-    transaction
-        .open_table(THEME)
-        .unwrap()
-        .insert((), 2)
-        .unwrap();
-    transaction
-        .open_table(CLOSE_AFTER_LAUNCH)
-        .unwrap()
-        .insert((), false)
-        .unwrap();
-    transaction
-        .open_table(WINDOW)
-        .unwrap()
-        .insert((), (-1280, 64, 1366, 742))
-        .unwrap();
-    transaction
-        .open_table(ADDED)
-        .unwrap()
-        .insert(
-            2,
-            ("ospreyton", "/opt/ospreyton/ospreyton", "/srv/wren/Kiln"),
-        )
-        .unwrap();
-}
-
-fn launcher_dir_at_version_one() -> TempDir {
-    let launcher_dir = tempfile::tempdir().unwrap();
-    with_database(launcher_dir.path(), write_version_one);
-    launcher_dir
-}
-
-fn migrated_layout() -> Layout {
-    Layout {
-        folders: vec![
-            Folder {
-                id: FolderId(1),
-                name: "Tidewater".to_owned(),
-                icon: FolderIcon::Folder,
-            },
-            Folder {
-                id: FolderId(3),
-                name: "Harbour".to_owned(),
-                icon: FolderIcon::Folder,
-            },
-        ],
-        filed: BTreeMap::from([(profile("p1"), FolderId(3)), (profile("p2"), FolderId(1))]),
-        pinned: vec![profile("p3"), profile("p1")],
-        ..Layout::default()
-    }
-}
-
-fn migrated_settings() -> Settings {
-    Settings {
-        theme: Theme::Dark,
-        close_after_launch: true,
-        geometry: Some(Geometry {
-            position: Position { x: -1280, y: 64 },
-            size: Size::new(1366, 742).unwrap(),
-        }),
-        added: vec![AddedBrowser {
-            id: BrowserId(2),
-            name: "ospreyton".to_owned(),
-            executable: PathBuf::from("/opt/ospreyton/ospreyton"),
-            data_dir: PathBuf::from("/srv/wren/Kiln"),
-            icon: None,
-        }],
-        work_mark: WorkMark::BeforeName,
-    }
 }
 
 #[test]
@@ -818,215 +725,147 @@ fn a_file_that_is_not_a_database_is_reported_refuses_every_edit_and_is_left_as_i
     );
 }
 
-#[test]
-fn a_database_of_a_newer_schema_is_reported_refuses_every_edit_and_is_left_as_it_was() {
-    let launcher_dir = launcher_dir_with_row(SCHEMA, 3);
-
-    let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
-
-    assert!(
-        matches!(
-            &*failure,
-            StoreError::NewerSchema { path, version: 3 } if *path == database_path(launcher_dir.path())
-        ),
-        "{failure:?}"
-    );
-}
-
-#[test]
-fn an_unclean_database_of_a_newer_schema_is_reported_refuses_every_edit_and_is_left_as_it_was() {
-    let launcher_dir = launcher_dir_with_row(SCHEMA, 3);
-    left_unclean(launcher_dir.path());
-
-    let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
-
-    assert!(
-        matches!(&*failure, StoreError::NewerSchema { version: 3, .. }),
-        "{failure:?}"
-    );
-}
-
-#[test]
-fn a_database_of_the_current_schema_opens() {
-    let launcher_dir = launcher_dir_with_row(SCHEMA, 2);
-
-    let store = open(launcher_dir.path());
-
-    assert!(store.failure().is_none(), "{:?}", store.failure());
-}
-
-#[test]
-fn an_edit_records_the_schema_version() {
+fn written_at(version: &str) -> TempDir {
     let launcher_dir = tempfile::tempdir().unwrap();
     edited(
-        &mut open(launcher_dir.path()),
-        &[create("Tidewater", FolderIcon::Folder)],
+        &mut open_as(launcher_dir.path(), version),
+        &[create("Tidewater", FolderIcon::Flask)],
     );
-
-    assert_eq!(schema_version_of(launcher_dir.path()), Some(2));
+    launcher_dir
 }
 
-fn stored_closing(launcher_dir: &Path) -> Option<bool> {
+fn stamp_of(launcher_dir: &Path) -> Option<String> {
     let database = Database::create(database_path(launcher_dir)).unwrap();
     let transaction = database.begin_read().unwrap();
     transaction
-        .open_table(CLOSE_AFTER_LAUNCH)
+        .open_table(VERSION)
         .unwrap()
         .get(())
         .unwrap()
-        .map(|close| close.value())
+        .map(|stamp| stamp.value().to_owned())
 }
 
 #[test]
-fn a_version_one_database_opens_at_version_two_with_its_folders_pins_filings_and_settings_kept_but_a_stored_false_for_closing()
- {
-    let launcher_dir = launcher_dir_at_version_one();
+fn an_edit_stamps_the_database_with_the_version_of_the_launcher_that_made_it() {
+    let launcher_dir = written_at("1.2.0");
+    let first = stamp_of(launcher_dir.path());
 
-    let store = open(launcher_dir.path());
-
-    assert!(store.failure().is_none(), "{:?}", store.failure());
-    assert_eq!(
-        (store.layout(), store.settings()),
-        (&migrated_layout(), &migrated_settings())
+    edited(
+        &mut open_as(launcher_dir.path(), "1.9.0"),
+        &[Edit::Pin(profile("p2"))],
     );
-    drop(store);
+
     assert_eq!(
-        (
-            schema_version_of(launcher_dir.path()),
-            stored_closing(launcher_dir.path())
-        ),
-        (Some(2), None)
+        (first, stamp_of(launcher_dir.path())),
+        (Some("1.2.0".to_owned()), Some("1.9.0".to_owned()))
     );
 }
 
 #[test]
-fn migrating_keeps_a_stored_true_for_closing_after_a_launch() {
-    let launcher_dir = tempfile::tempdir().unwrap();
-    with_database(launcher_dir.path(), |transaction| {
-        write_version_one(transaction);
-        transaction
-            .open_table(CLOSE_AFTER_LAUNCH)
-            .unwrap()
-            .insert((), true)
-            .unwrap();
-    });
+fn a_database_opens_only_in_a_launcher_whose_version_is_compatible_with_the_one_that_wrote_it() {
+    for (written, running, opens) in [
+        ("0.1.0", "0.1.0", true),
+        ("0.1.2", "0.1.5", true),
+        ("0.1.5", "0.1.2", false),
+        ("0.4.0", "0.5.0", false),
+        ("0.5.0", "0.4.0", false),
+        ("1.2.0", "1.9.0", true),
+        ("1.9.0", "1.2.0", false),
+        ("1.4.0", "2.0.0", false),
+        ("2.0.0", "1.4.0", false),
+        ("1.4.0-beta.2", "1.4.0", true),
+        ("1.4.0-beta.2", "1.4.0-beta.2", true),
+        ("1.4.0-beta.1", "1.4.0-beta.2", true),
+        ("1.4.0", "1.4.0-beta.2", false),
+    ] {
+        let launcher_dir = written_at(written);
 
-    drop(open(launcher_dir.path()));
-
-    assert_eq!(stored_closing(launcher_dir.path()), Some(true));
-}
-
-#[test]
-fn a_version_one_database_with_damaged_pages_is_unreadable_and_left_as_it_was() {
-    let database = fs::read(database_path(launcher_dir_at_version_one().path())).unwrap();
-
-    for divisor in [16, 8, 4, 2] {
-        let launcher_dir = tempfile::tempdir().unwrap();
-        let mut damaged = database.clone();
-        let start = damaged.len() / divisor;
-        damaged[start..start + 4096].fill(0xA5);
-        fs::write(database_path(launcher_dir.path()), &damaged).unwrap();
-
-        let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
-
-        assert!(
-            matches!(&*failure, StoreError::Unreadable { .. }),
-            "{divisor}: {failure:?}"
-        );
+        if opens {
+            let store = open_as(launcher_dir.path(), running);
+            assert!(
+                store.failure().is_none(),
+                "{written} in {running}: {:?}",
+                store.failure()
+            );
+            assert_eq!(
+                store.layout().folders,
+                vec![Folder {
+                    id: FolderId(1),
+                    name: "Tidewater".to_owned(),
+                    icon: FolderIcon::Flask,
+                }],
+                "{written} in {running}"
+            );
+        } else {
+            let failure = refusal_leaving_the_file_as_it_was(launcher_dir.path(), |launcher_dir| {
+                open_as(launcher_dir, running)
+            });
+            assert!(
+                matches!(
+                    &*failure,
+                    StoreError::IncompatibleVersion { path, written: by, running: at }
+                        if *path == database_path(launcher_dir.path())
+                            && by.to_string() == written
+                            && at.to_string() == running
+                ),
+                "{written} in {running}: {failure:?}"
+            );
+        }
     }
 }
 
 #[test]
-fn a_version_one_database_with_a_theme_this_version_does_not_know_is_reported_and_left_as_it_was() {
-    let launcher_dir = tempfile::tempdir().unwrap();
-    with_database(launcher_dir.path(), |transaction| {
-        write_version_one(transaction);
-        transaction
-            .open_table(THEME)
-            .unwrap()
-            .insert((), 7)
-            .unwrap();
+fn an_unclean_database_written_by_an_incompatible_version_is_refused_and_left_as_it_was() {
+    let launcher_dir = written_at("0.5.0");
+    left_unclean(launcher_dir.path());
+
+    let failure = refusal_leaving_the_file_as_it_was(launcher_dir.path(), |launcher_dir| {
+        open_as(launcher_dir, "0.4.0")
     });
 
-    let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
-
     assert!(
-        matches!(&*failure, StoreError::UnknownTheme { code: 7, .. }),
+        matches!(&*failure, StoreError::IncompatibleVersion { .. }),
         "{failure:?}"
     );
 }
 
 #[test]
-fn a_migrated_database_reads_back_after_a_reopen_at_version_two_without_the_ordering() {
-    let launcher_dir = launcher_dir_at_version_one();
-    drop(open(launcher_dir.path()));
-
-    let reopened = open(launcher_dir.path());
-    assert!(reopened.failure().is_none(), "{:?}", reopened.failure());
-    let layout = reopened.layout().clone();
-    drop(reopened);
-
-    let database = Database::create(database_path(launcher_dir.path())).unwrap();
-    let transaction = database.begin_read().unwrap();
-    assert!(matches!(
-        transaction.open_table(version_one::ORDER),
-        Err(TableError::TableDoesNotExist(_))
-    ));
-    drop((transaction, database));
-    assert_eq!(
-        (schema_version_of(launcher_dir.path()), layout),
-        (Some(2), migrated_layout())
-    );
-}
-
-#[test]
-fn reopening_a_migrated_database_writes_no_more_than_a_bare_open_of_it() {
-    let launcher_dir = launcher_dir_at_version_one();
-    drop(open(launcher_dir.path()));
-    let migrated = fs::read(database_path(launcher_dir.path())).unwrap();
-    let bare = tempfile::tempdir().unwrap();
-    fs::write(database_path(bare.path()), &migrated).unwrap();
-    drop(Database::create(database_path(bare.path())).unwrap());
-
-    let reopened = after_a_session(&migrated, |_| ());
-
-    assert_eq!(reopened, fs::read(database_path(bare.path())).unwrap());
-}
-
-#[test]
-fn a_version_one_database_left_unclean_migrates() {
-    let launcher_dir = launcher_dir_at_version_one();
-    left_unclean(launcher_dir.path());
-
-    let store = open(launcher_dir.path());
-
-    assert!(store.failure().is_none(), "{:?}", store.failure());
-    assert_eq!(store.layout(), &migrated_layout());
-}
-
-#[test]
-fn a_version_one_database_whose_copy_cannot_be_migrated_is_reported_and_left_as_it_was() {
-    let launcher_dir = tempfile::tempdir().unwrap();
-    with_database(launcher_dir.path(), |transaction| {
-        transaction
-            .open_table(SCHEMA)
-            .unwrap()
-            .insert((), version_one::VERSION)
-            .unwrap();
-        transaction
-            .open_table(FOLDERS)
-            .unwrap()
-            .insert(0, (1, "Tidewater", 0))
-            .unwrap();
-    });
+fn a_stamp_that_is_not_a_version_is_reported_and_the_database_left_as_it_was() {
+    let launcher_dir = launcher_dir_with_row(VERSION, "the spring release");
 
     let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
 
     assert!(
         matches!(
             &*failure,
-            StoreError::Unmigratable { path, version: 1, .. } if *path == database_path(launcher_dir.path())
+            StoreError::UnknownVersion { path, stamp, .. }
+                if *path == database_path(launcher_dir.path()) && stamp == "the spring release"
         ),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn a_database_with_no_stamp_opens_with_what_it_holds() {
+    let launcher_dir = launcher_dir_with_row(THEME, 2);
+
+    let store = open_as(launcher_dir.path(), "3.1.4");
+
+    assert!(store.failure().is_none(), "{:?}", store.failure());
+    assert_eq!(store.settings().theme, Theme::Dark);
+}
+
+#[test]
+fn a_launcher_whose_own_version_is_not_a_version_refuses_every_edit_and_leaves_the_file_as_it_was()
+{
+    let launcher_dir = written_at("0.1.0");
+
+    let failure = refusal_leaving_the_file_as_it_was(launcher_dir.path(), |launcher_dir| {
+        open_as(launcher_dir, "nightly")
+    });
+
+    assert!(
+        matches!(&*failure, StoreError::LauncherVersion { version, .. } if version == "nightly"),
         "{failure:?}"
     );
 }

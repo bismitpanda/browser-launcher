@@ -2,7 +2,6 @@ mod layout_tables;
 mod settings_tables;
 #[cfg(test)]
 mod tests;
-mod version_one;
 
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -15,6 +14,7 @@ use redb::{
     Builder, Database, DatabaseError, Key, ReadOnlyTable, ReadTransaction, ReadableDatabase,
     ReadableTable, StorageError, TableDefinition, TableError, Value, WriteTransaction,
 };
+use semver::{Comparator, Op, Version, VersionReq};
 use tempfile::TempDir;
 
 use crate::catalog::ProfileId;
@@ -30,9 +30,7 @@ const DATABASE_FILE: &str = "launcher.redb";
 
 const SCRATCH_PREFIX: &str = ".checking";
 
-const SCHEMA_VERSION: u64 = 2;
-
-const SCHEMA: TableDefinition<(), u64> = TableDefinition::new("schema");
+const VERSION: TableDefinition<(), &str> = TableDefinition::new("version");
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -56,10 +54,30 @@ pub enum StoreError {
     #[error("{} is not a database of the launcher", path.display())]
     NotADatabase { path: PathBuf },
     #[error(
-        "{} was written by a newer version of the launcher, with schema version {version}",
+        "{} was written by version {written} of the launcher, which this version, {running}, cannot open. Start version {written} to use it",
         path.display()
     )]
-    NewerSchema { path: PathBuf, version: u64 },
+    IncompatibleVersion {
+        path: PathBuf,
+        written: Version,
+        running: Version,
+    },
+    #[error(
+        "{} is marked as written by a launcher version “{stamp}”, which is not a version number",
+        path.display()
+    )]
+    UnknownVersion {
+        path: PathBuf,
+        stamp: String,
+        #[source]
+        source: semver::Error,
+    },
+    #[error("This launcher’s own version, “{version}”, is not a version number")]
+    LauncherVersion {
+        version: String,
+        #[source]
+        source: semver::Error,
+    },
     #[error("{} is held open by another running launcher", path.display())]
     InUse { path: PathBuf },
     #[error("The file system refuses access to {}", path.display())]
@@ -71,16 +89,6 @@ pub enum StoreError {
     #[error("{} is a database of the launcher that cannot be read", path.display())]
     Unreadable {
         path: PathBuf,
-        #[source]
-        source: redb::Error,
-    },
-    #[error(
-        "{} was written by an earlier version of the launcher, with schema version {version}, and cannot be brought up to date",
-        path.display()
-    )]
-    Unmigratable {
-        path: PathBuf,
-        version: u64,
         #[source]
         source: redb::Error,
     },
@@ -137,14 +145,21 @@ pub enum EditError {
 
 #[derive(Debug)]
 enum State {
-    Open { database: Database, path: PathBuf },
+    Open(Opened),
     Failed(Arc<StoreError>),
 }
 
+#[derive(Debug)]
+struct Opened {
+    database: Database,
+    path: PathBuf,
+    running: Version,
+}
+
 impl State {
-    fn open(&self) -> Result<(&Database, &Path), EditError> {
+    fn open(&self) -> Result<&Opened, EditError> {
         match self {
-            Self::Open { database, path } => Ok((database, path)),
+            Self::Open(opened) => Ok(opened),
             Self::Failed(failure) => Err(EditError::Unavailable(Arc::clone(failure))),
         }
     }
@@ -160,9 +175,13 @@ pub struct Store {
 
 impl Store {
     pub fn open(directories: &impl Directories) -> Self {
+        Self::open_as(directories, env!("CARGO_PKG_VERSION"))
+    }
+
+    fn open_as(directories: &impl Directories, running: &str) -> Self {
         let (launcher_dir, opened) = match directories.launcher_dir() {
             Ok(launcher_dir) => {
-                let opened = open_database(&launcher_dir);
+                let opened = open_database(&launcher_dir, running);
                 (Some(launcher_dir), opened)
             }
             Err(source) => (
@@ -173,8 +192,8 @@ impl Store {
             ),
         };
         match opened {
-            Ok((database, path, Kept { layout, settings })) => Self {
-                state: State::Open { database, path },
+            Ok((opened, Kept { layout, settings })) => Self {
+                state: State::Open(opened),
                 layout,
                 settings,
                 launcher_dir,
@@ -206,7 +225,7 @@ impl Store {
     #[must_use]
     pub const fn failure(&self) -> Option<&Arc<StoreError>> {
         match &self.state {
-            State::Open { .. } => None,
+            State::Open(_) => None,
             State::Failed(failure) => Some(failure),
         }
     }
@@ -262,12 +281,12 @@ impl Store {
         read_whole: &BTreeSet<PathBuf>,
         step: impl FnOnce(&Layout) -> Result<(Layout, T), EditError>,
     ) -> Result<T, EditError> {
-        let (database, path) = self.state.open()?;
+        let opened = self.state.open()?;
         let reconciled = reconcile(&self.layout, catalog, read_whole);
         let (edited, made) = step(&reconciled)?;
         if edited != reconciled {
             let encoded = layout_tables::encode(&edited)?;
-            save_edit(database, path, |transaction| {
+            save_edit(opened, |transaction| {
                 layout_tables::write(transaction, &encoded)
             })?;
         }
@@ -292,14 +311,14 @@ impl Store {
         &mut self,
         step: impl FnOnce(&Settings) -> Result<(Settings, T), EditError>,
     ) -> Result<T, EditError> {
-        let (database, path) = self.state.open()?;
+        let opened = self.state.open()?;
         let (edited, made) = step(&self.settings)?;
         if edited != self.settings {
             let encoded =
                 settings_tables::encode(&edited).map_err(|path| EditError::PathNotUnicode {
                     path: path.to_path_buf(),
                 })?;
-            save_edit(database, path, |transaction| {
+            save_edit(opened, |transaction| {
                 settings_tables::write(transaction, &encoded)
             })?;
         }
@@ -313,7 +332,11 @@ struct Kept {
     settings: Settings,
 }
 
-fn open_database(launcher_dir: &Path) -> Result<(Database, PathBuf, Kept), StoreError> {
+fn open_database(launcher_dir: &Path, running: &str) -> Result<(Opened, Kept), StoreError> {
+    let running = Version::parse(running).map_err(|source| StoreError::LauncherVersion {
+        version: running.to_owned(),
+        source,
+    })?;
     fs::create_dir_all(launcher_dir).map_err(|source| StoreError::LauncherDirUncreatable {
         path: launcher_dir.to_path_buf(),
         source,
@@ -323,14 +346,20 @@ fn open_database(launcher_dir: &Path) -> Result<(Database, PathBuf, Kept), Store
     let copy = scratch.path().join(DATABASE_FILE);
     // NOTE: An open writes to the file and can panic on damaged pages, so a checked copy goes first.
     match fs::copy(&path, &copy) {
-        Ok(_) => drop(check(&copy, &path)?),
+        Ok(_) => drop(check(&copy, &path, &running)?),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(uncopyable(&path, error)),
     }
     let database = Database::create(&path).map_err(|error| open_failure(&path, error))?;
-    upgrade(&database, &path)?;
-    let kept = load(&database, &path)?;
-    Ok((database, path, kept))
+    let kept = load(&database, &path, &running)?;
+    Ok((
+        Opened {
+            database,
+            path,
+            running,
+        },
+        kept,
+    ))
 }
 
 fn scratch_in(launcher_dir: &Path) -> Result<TempDir, StoreError> {
@@ -343,37 +372,40 @@ fn scratch_in(launcher_dir: &Path) -> Result<TempDir, StoreError> {
         })
 }
 
-fn check(copy: &Path, path: &Path) -> Result<Kept, StoreError> {
+fn check(copy: &Path, path: &Path, running: &Version) -> Result<Kept, StoreError> {
     let database = Builder::new()
         .set_check_integrity_on_open(true)
         .open(copy)
         .map_err(|error| open_failure(path, error))?;
-    upgrade(&database, path)?;
-    load(&database, path)
+    load(&database, path, running)
 }
 
-fn upgrade(database: &Database, path: &Path) -> Result<(), StoreError> {
-    let version = database
-        .begin_read()
-        .map_err(redb::Error::from)
-        .and_then(|transaction| schema_version(&transaction))
-        .map_err(|source| StoreError::Unreadable {
+fn compatible(stamp: Option<&str>, path: &Path, running: &Version) -> Result<(), StoreError> {
+    let Some(stamp) = stamp else {
+        return Ok(());
+    };
+    let written = Version::parse(stamp).map_err(|source| StoreError::UnknownVersion {
+        path: path.to_path_buf(),
+        stamp: stamp.to_owned(),
+        source,
+    })?;
+    let requirement = VersionReq {
+        comparators: vec![Comparator {
+            op: Op::Caret,
+            major: written.major,
+            minor: Some(written.minor),
+            patch: Some(written.patch),
+            pre: written.pre.clone(),
+        }],
+    };
+    if requirement.matches(running) {
+        Ok(())
+    } else {
+        Err(StoreError::IncompatibleVersion {
             path: path.to_path_buf(),
-            source,
-        })?;
-    match version {
-        Some(version) if version > SCHEMA_VERSION => Err(StoreError::NewerSchema {
-            path: path.to_path_buf(),
-            version,
-        }),
-        Some(version_one::VERSION) => {
-            save(database, version_one::migrate).map_err(|source| StoreError::Unmigratable {
-                path: path.to_path_buf(),
-                version: version_one::VERSION,
-                source,
-            })
-        }
-        _ => Ok(()),
+            written,
+            running: running.clone(),
+        })
     }
 }
 
@@ -406,7 +438,7 @@ fn open_failure(path: &Path, error: DatabaseError) -> StoreError {
     }
 }
 
-fn load(database: &Database, path: &Path) -> Result<Kept, StoreError> {
+fn load(database: &Database, path: &Path, running: &Version) -> Result<Kept, StoreError> {
     let unreadable = |source| StoreError::Unreadable {
         path: path.to_path_buf(),
         source,
@@ -414,6 +446,8 @@ fn load(database: &Database, path: &Path) -> Result<Kept, StoreError> {
     let transaction = database
         .begin_read()
         .map_err(|error| unreadable(error.into()))?;
+    let stamp = stamp(&transaction).map_err(unreadable)?;
+    compatible(stamp.as_deref(), path, running)?;
     let layout = layout_tables::read(&transaction)
         .map_err(unreadable)?
         .map_err(|unknown| match unknown {
@@ -441,11 +475,11 @@ fn load(database: &Database, path: &Path) -> Result<Kept, StoreError> {
     Ok(Kept { layout, settings })
 }
 
-fn schema_version(transaction: &ReadTransaction) -> Result<Option<u64>, redb::Error> {
-    let Some(table) = existing(transaction, SCHEMA)? else {
+fn stamp(transaction: &ReadTransaction) -> Result<Option<String>, redb::Error> {
+    let Some(table) = existing(transaction, VERSION)? else {
         return Ok(None);
     };
-    Ok(table.get(())?.map(|version| version.value()))
+    Ok(table.get(())?.map(|stamp| stamp.value().to_owned()))
 }
 
 fn existing<K: Key + 'static, V: Value + 'static>(
@@ -460,23 +494,24 @@ fn existing<K: Key + 'static, V: Value + 'static>(
 }
 
 fn save(
-    database: &Database,
+    opened: &Opened,
     write: impl FnOnce(&WriteTransaction) -> Result<(), redb::Error>,
 ) -> Result<(), redb::Error> {
-    let transaction = database.begin_write()?;
-    transaction.open_table(SCHEMA)?.insert((), SCHEMA_VERSION)?;
+    let transaction = opened.database.begin_write()?;
+    transaction
+        .open_table(VERSION)?
+        .insert((), opened.running.to_string().as_str())?;
     write(&transaction)?;
     transaction.commit()?;
     Ok(())
 }
 
 fn save_edit(
-    database: &Database,
-    path: &Path,
+    opened: &Opened,
     write: impl FnOnce(&WriteTransaction) -> Result<(), redb::Error>,
 ) -> Result<(), EditError> {
-    save(database, write).map_err(|source| EditError::Write {
-        path: path.to_path_buf(),
+    save(opened, write).map_err(|source| EditError::Write {
+        path: opened.path.clone(),
         source,
     })
 }

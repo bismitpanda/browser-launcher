@@ -1,14 +1,13 @@
 # Store
 
-The launcher's one database: what it holds, how it is opened without ever being written over, how a version 1 file is migrated, the failure it keeps, its tables, the layout and the settings with their edits, the record of use and of sites, and reconciling. Paths are relative to the repository root.
+The launcher's one database: what it holds, how it is opened without ever being written over, the version it is stamped with, the failure it keeps, its tables, the layout and the settings with their edits, the record of use and of sites, and reconciling. Paths are relative to the repository root.
 Where the launcher's folder is lies in [browsers.md](browsers.md), the other file in that folder in [instance.md](instance.md), how edits and launches reach the store in [session.md](session.md), what a link's host is in [launch.md](launch.md); see also [AGENTS.md](../AGENTS.md).
 
 ## Code map
 
 | Concern            | Where                                                                                                                                                                                                 |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Opening and saving | `crates/core/src/store.rs` → `Store`, `StoreError`, `EditError`, `open_database`, `check`, `upgrade`, `uncopyable`, `load`, `change_layout`, `save`, `SCHEMA_VERSION`, `DATABASE_FILE`                |
-| Version 1          | `crates/core/src/store/version_one.rs` → `VERSION`, `FOLDERS`, `ORDER`, `migrate`                                                                                                                     |
+| Opening and saving | `crates/core/src/store.rs` → `Store`, `StoreError`, `EditError`, `open_database`, `check`, `compatible`, `uncopyable`, `load`, `change_layout`, `save`, `VERSION`, `DATABASE_FILE`                     |
 | Layout tables      | `crates/core/src/store/layout_tables.rs` → `FOLDERS`, `FILED`, `PINNED`, `USES`, `RULES`, `LAST_OPENED`, `encode`, `write_folders`, `key`                                                             |
 | Settings tables    | `crates/core/src/store/settings_tables.rs` → `THEME`, `CLOSE_AFTER_LAUNCH`, `WINDOW`, `ADDED`, `ADDED_ICONS`, `WORK_MARK`, `encode`                                                                    |
 | Layout             | `crates/core/src/layout/model.rs` → `Layout`, `Folder`, `FolderId`, `Use`, `Site`, `HOSTS_REMEMBERED`; `crates/core/src/layout/edit.rs` → `Edit`, `DeletedFolder`, `RemovedRule`, `LayoutError`, `apply`, `deleting`, `removing_rule` |
@@ -23,21 +22,18 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
   - No TOML or JSON file holds launcher state, and no configuration file is read; the only other file kept in that folder is the single-instance claim ([instance.md](instance.md)).
 - **The real file is opened only after a copy of it is accepted**, which is how a database that fails to open stays untouched ([AGENTS.md](../AGENTS.md) invariants). Opening a `redb` file writes to it and can panic on damaged pages, so `open_database` checks a copy first:
   - the file is copied into a scratch folder named `.checking…` inside the launcher's own private folder ([instance.md](instance.md)), never the system's temporary folder, so the copy is as private as the file and lives only while the database is opened;
-  - the copy is opened with redb's integrity check, migrated when it is version 1 and read whole (`check`), and the real file is opened only once its schema and contents are accepted;
+  - the copy is opened with redb's integrity check and read whole (`check`), and the real file is opened only once its version and contents are accepted;
   - a database left unclean by a crash is repaired by that real open, after it was accepted;
   - a launcher folder that cannot hold the scratch folder is its own failure (`Uncheckable`), and the scratch folder is removed whatever happens (`scratch_in`);
   - a missing file is a fresh database; a file that cannot be copied is told apart as held open by another launcher (`InUse`) or as the file system's refusal (`uncopyable`).
-- **A version 1 database is migrated, never refused or recreated** (`upgrade`): the copy is migrated first, and only when that succeeds is the real file migrated, in one write transaction, so a failure drops the transaction and leaves the real file's contents as they were (`Unmigratable`).
-  - Migrating rewrites the folders with the default icon, drops the stored ordering and records `SCHEMA_VERSION`; pins, filings and the other settings stay as they were, and the tables of use, rules and sites start empty.
-  - **Migrating drops a stored `false` for closing after a start and keeps a stored `true`**: version 1 wrote that setting with every settings edit, the window's geometry included, so its `false` cannot be told from the old default, and the new default is meant to reach it.
-  - The version 1 table definitions the migration reads live in `version_one.rs` and nowhere else.
-  - A database with no schema version is one no edit ever wrote, and is read as the current schema.
+- **The database's version follows semantic versioning** (`compatible`); each write stamps it with the running launcher's version, the workspace's.
+  - A database with no stamp is one no edit ever wrote, and is read as the current layout.
 - **Each way an open fails is its own case of `StoreError`**, because the person fixes each differently.
-- **A value this version does not know fails the open**: a schema above `SCHEMA_VERSION`, a folder icon or theme code with no case, or a time of use this system cannot hold is refused rather than read as a default and later written over.
+- **A value this version does not know fails the open**: a stamp that is not a version, a folder icon or theme code with no case, or a time of use this system cannot hold is refused rather than read as a default and later written over.
 - **A failure is kept, and the launcher still runs**: the layout and settings read as their defaults, the window shows the failure, and every edit is refused with it (`EditError::Unavailable`).
 - **An edit is one pure step that yields the new value or a refusal, then one write transaction** (`change_layout`, `save`).
   - An edit whose result equals what is kept writes nothing; a refusal or a failed write leaves the value in memory as it was.
-  - A write rewrites the whole tables it owns and records the schema version; the tables are typed `redb` tables, never a serialised document.
+  - A write rewrites the whole tables it owns and stamps the running version; the tables are typed `redb` tables, never a serialised document.
 - **A profile is kept as the text pair of its `ProfileId`** (`key`): an edit naming a profile whose folder or key is not Unicode is refused (`ProfileNotUnicode`) and never stored lossily, and so is a hand-added browser's path (`PathNotUnicode`).
   - A time of use is kept as seconds and nanoseconds since 1970; a time before 1970 is refused (`BeforeEpoch`).
 - **A layout edit naming a profile is refused unless the catalog holds it** (`LayoutError::NoSuchProfile`).
@@ -70,5 +66,5 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
 
 ## Deliberate limits
 
-- **No test makes a write fail**, so a failed write, or a failed migration of the real file after its copy migrated, leaving the file as it was rests on reading `save`, `upgrade` and the edit functions.
+- **No test makes a write fail**, so a failed write leaving the file as it was rests on reading `save` and the edit functions.
 - **The `InUse` case after a failed copy happens on Windows**, where an open file cannot be copied; it is run by CI only.

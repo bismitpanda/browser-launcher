@@ -111,7 +111,7 @@ Where new code goes, in order:
 | [chromium.md](agent-docs/chromium.md)   | `Local State`, the profile key, pictures and marks                                      |
 | [firefox.md](agent-docs/firefox.md)     | `profiles.ini`, profile group databases and the copy rule                               |
 | [catalog.md](agent-docs/catalog.md)     | sources, a folder read once, failures as values, the profile id, search and name order  |
-| [store.md](agent-docs/store.md)         | the one database, the open rule, migrating, edits and refusals, records, reconciling    |
+| [store.md](agent-docs/store.md)         | the one database, the open rule, its version, edits and refusals, records, reconciling  |
 | [session.md](agent-docs/session.md)     | refresh, edits and launches through the session, the view                               |
 | [launch.md](agent-docs/launch.md)       | the argument list, the link type, the detached start                                    |
 | [instance.md](agent-docs/instance.md)   | the single-instance claim, requests, closing, links arriving                            |
