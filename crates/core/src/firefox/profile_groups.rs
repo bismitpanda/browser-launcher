@@ -6,7 +6,7 @@ use crate::firefox::profile::{
     FirefoxProfile, FirefoxProfiles, ListedProfiles, name_from_directory, relative_directory,
 };
 
-const PROFILE_GROUPS_DIR: &str = "Profile Groups";
+pub(super) const PROFILE_GROUPS_DIR: &str = "Profile Groups";
 const DATABASE_SUFFIX: &str = ".sqlite";
 
 #[derive(Debug, thiserror::Error)]

@@ -3,7 +3,7 @@ use std::process::Command;
 
 use browser_launcher_core::identity::{PRODUCT, PROGRAM, WINDOWS_CLASS, WINDOWS_CLIENT};
 
-use crate::app::{AppFiles, FONT_LICENSE_FILE, LICENSE_FILE, PUBLISHER, SUMMARY, VERSION};
+use crate::app::{AppFiles, LICENSE_FILE, NOTICES, PUBLISHER, SUMMARY, VERSION};
 use crate::ico::{ICO_SIZES, ico};
 use crate::layout::{FILE_MODE, PROGRAM_MODE};
 use crate::target::Target;
@@ -19,11 +19,9 @@ fn program_name(target: &Target) -> String {
 fn stage(app: &AppFiles, target: &Target, into: &Path) -> Result<(), ToolError> {
     copy(&app.program, &into.join(program_name(target)), PROGRAM_MODE)?;
     copy(&app.license(), &into.join(LICENSE_FILE), FILE_MODE)?;
-    copy(
-        &app.font_license(),
-        &into.join(FONT_LICENSE_FILE),
-        FILE_MODE,
-    )?;
+    for (source, name) in app.notices() {
+        copy(&source, &into.join(name), FILE_MODE)?;
+    }
     let mut images = Vec::new();
     for size in ICO_SIZES {
         let path = app.icon(size);
@@ -48,12 +46,16 @@ fn defines(
         ("SUMMARY", SUMMARY.to_owned()),
         ("ICON", ICON.to_owned()),
         ("LICENSE_NAME", LICENSE_FILE.to_owned()),
-        ("FONT_LICENSE_NAME", FONT_LICENSE_FILE.to_owned()),
         ("STAGE", stage.to_string_lossy().into_owned()),
         ("LICENSE_FILE", license.to_string_lossy().into_owned()),
         ("OUTFILE", out_file.to_string_lossy().into_owned()),
     ]
     .into_iter()
+    .chain(
+        NOTICES
+            .iter()
+            .map(|notice| (notice.define, notice.file.to_owned())),
+    )
     .map(|(name, value)| (name.to_owned(), value))
     .collect()
 }

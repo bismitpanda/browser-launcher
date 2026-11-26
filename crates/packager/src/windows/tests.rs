@@ -130,7 +130,9 @@ fn the_uninstaller_removes_every_file_the_installer_places() {
     for name in [
         program_name(&target()).as_str(),
         LICENSE_FILE,
-        FONT_LICENSE_FILE,
+        "FONT-LICENSE-OFL.txt",
+        "CHROMIUM-LICENSE-BSD.txt",
+        "MOZILLA-LICENSE-MPL.txt",
         ICON,
         "uninstall.exe",
     ] {

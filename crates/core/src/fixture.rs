@@ -8,12 +8,13 @@ use proptest::prelude::*;
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
-use crate::catalog::{FirefoxPicture, Picture, Profile, ProfileId};
+use crate::catalog::{Profile, ProfileId};
 use crate::installed::{Command, Identifier};
 use crate::launch::{Host, Link};
 use crate::layout::{Edit, FolderIcon, FolderId, Site};
 use crate::limits::Limits;
 use crate::locate::{Directories, Privacy};
+use crate::picture::{ArgbColor, Drawing, Paint, Picture};
 use crate::settings::{BrowserId, Position, SettingsEdit, Theme, WorkMark};
 use crate::table::{BrowserEntry, Family};
 
@@ -45,11 +46,13 @@ pub fn listed(selector: &str, name: &str) -> Profile {
         name: name.to_owned(),
         account: Some("ossian.vale@larchmere.example".to_owned()),
         account_name: Some("Ossian Vale".to_owned()),
-        picture: Picture::Firefox(FirefoxPicture {
-            avatar: Some("briefcase".to_owned()),
-            theme_foreground: Some("#fbfbfe".to_owned()),
-            theme_background: Some("#42414d".to_owned()),
-        }),
+        picture: Picture::Drawing {
+            drawing: Drawing::Firefox("briefcase"),
+            paint: Some(Paint {
+                fill: ArgbColor(0xFF42_414D),
+                ink: ArgbColor(0xFFFB_FBFE),
+            }),
+        },
         last_used: Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
         is_managed: true,
         icon: None,

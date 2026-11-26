@@ -16,7 +16,8 @@ The session it holds is in [session.md](session.md), links and the single instan
 | Font                    | `crates/app/src/fonts.rs` → `FILES`, `FAMILY`, `install`, `FontError`; `brand/fonts/noto-sans`; `scripts/fetch-fonts.sh`                                                                                       |
 | Sizes                   | `crates/app/src/metrics.rs` → the spacing and radius scales, every named size, `columns`, `width_for`; `crates/app/src/placement.rs` → `default_size`, `min_size`, `opening`, `frame`                          |
 | Top row                 | `crates/app/src/top_row.rs` → `top_row`, `search_field`, `Filters`, `More`, `segment_width`; `crates/app/src/filter_row.rs` → `entries`, `surviving`, `kept`; `crates/app/src/more_menu.rs` → `more_layer`, `MoreMenu` |
-| Tile                    | `crates/app/src/tile.rs` → `tile`, `Look`, `avatar`, `name_lines`; `crates/app/src/name.rs` → `lay_out`, `NameLines`; `crates/app/src/images.rs` → `Images`, `shrunk`; `crates/app/src/avatar.rs` → `avatar`, `initials`, `swatch`; `crates/app/src/mark.rs` → `on_tile`, `in_footer`; `crates/app/src/picker.rs` → `Names` |
+| Tile                    | `crates/app/src/tile.rs` → `tile`, `Look`, `avatar`, `name_lines`; `crates/app/src/name.rs` → `lay_out`, `NameLines`; `crates/app/src/images.rs` → `Images`, `shrunk`; `crates/app/src/avatar.rs` → `avatar`, `Colours`, `initials`, `swatch`; `crates/app/src/mark.rs` → `on_tile`, `in_footer`; `crates/app/src/picker.rs` → `Names` |
+| Drawings                | `crates/app/src/drawing.rs` → `svg`, `icon_path`, `FIREFOX_AVATARS`; `crates/app/src/images.rs` → `Images::drawing`; `brand/avatars`; `scripts/fetch-avatars.sh` |
 | Shown text              | `crates/app/src/text.rs` → `shown`, `drawable`, `label`, `clipped`; `crates/app/src/address.rs` → `fitted_middle`, `fitted_keeping_end`                                                                          |
 | Toasts                  | `crates/app/src/toast.rs` → `show`, `Toast`, `Tone`; `crates/app/src/notice.rs` → `deleted_folder`, `removed_rule`, `removed_browser`, `added_browser`, `not_undone`                                            |
 | Tile menu               | `crates/app/src/action.rs` → `menu`, `Line`, `TileAction`, `Choice`, `Cursor`, `stepped`, `opened`, `hovered`, `action_at`; `crates/app/src/tile_menu.rs` → `TileMenu`, `menu_layer`                           |
@@ -36,7 +37,7 @@ The session it holds is in [session.md](session.md), links and the single instan
 ## Rules
 
 - **Decisions are pure functions with tests; drawing code holds none.**
-  - What a key does on each page, the tile menu's entries and moves, how a name, a path or an address is cut, the text drawn for a name, the messages' order, a tile's initials and fill, the mark on a managed profile and the columns for a width are decided in modules with a `tests.rs`.
+  - What a key does on each page, the tile menu's entries and moves, how a name, a path or an address is cut, the text drawn for a name, the messages' order, a tile's disc and its colours, the drawing a browser's avatar becomes, the mark on a managed profile and the columns for a width are decided in modules with a `tests.rs`.
   - So are the filter entries and how many stay beside "N more", the empty-state sentence, the reading card's words and when it shows (`progress`), and the empty window's state and the balanced width of its sentence (`alone`, `balanced`).
   - So are the words for a browser not read (`reading::unread`), the icon chooser's cursor and place, each refusal's words and the command line.
   - Which control takes the focus after a row is removed (`after_removal`) and how far a view scrolls to show the focused control (`revealing`) are decided the same way.
@@ -87,12 +88,20 @@ The session it holds is in [session.md](session.md), links and the single instan
   - A line names its profiles by their place in the session's profiles (`Spot`), and the list draws it in the same frame the render built it, so the place cannot go stale.
   - A grid with nothing to list draws its empty state in a plain scrolling column instead.
 - **The columns follow the width and never drop below the quick row's length** (`columns`), and `min_size` is the width of those columns, so the quick row is always one drawn row, as `moved` counts it.
-- **A tile shows the profile's picture where the catalog has one, otherwise its initials on a fill picked by a hash of its id** (`avatar`, `swatch`), so a profile keeps its colour; the initial's colour is paired with its fill in the palette and holds at least 4.5:1 on it.
+- **A profile's disc shows what its browser gives, and the launcher fills in only what the browser does not give** (`avatar`): the picture the browser keeps, the browser's own drawing on the browser's colours, or the initials on the browser's colours ([chromium.md](chromium.md), [firefox.md](firefox.md)).
+  - Every place a profile is drawn takes its disc from `avatar`: the grid's tiles, the quick row and the site rules' rows; the work-mark samples are a fixed made-up profile with Chromium's logo as its badge, the same on every machine.
+  - A drawing or initials the browser gives no colours for take the launcher's own fill picked by a hash of the id (`swatch`), so a profile keeps its colour; that initial's colour is paired with its fill in the palette and holds at least 4.5:1 on it.
+  - A browser's colours are drawn as given, alpha included, with no correction of any kind (`Colours::Browser`).
   - A name with no letter or digit for initials shows the kit's person icon in the initials' colour; a name with nothing drawable is labelled with its profile key in the secondary colour (`label`).
+- **A browser's drawing is an SVG the library renders at the size drawn** (`drawing::svg`, `Images::drawing`), from files the browsers' projects publish, kept verbatim with their licence notices in `brand/avatars` and embedded in the program.
+  - Mozilla's avatar is its own SVG with `context-fill` and `context-stroke` replaced by the profile's colours, as the browser fills them; of its 20 and 48 px drawings, the one nearest the size drawn is used.
+  - Chrome's placeholder is `chrome/app/vector_icons/account_circle.icon`, the `kAccountCircleIcon` its `GetPlaceholderAvatarIconWithColors` draws, its commands written as SVG path commands one for one (`icon_path`) and laid out as that function lays it: the icon at half the disc, centred, on the fill colour.
+  - A command the launcher does not know makes no drawing, and the profile shows its initials on the launcher's own colour.
 - **Every name and path drawn or measured passes through `text::shown` first**: a line break, carriage return or tab is one space, and control characters, zero-width spaces and direction marks and overrides are dropped, so a single-line text system never receives a line break (`measure::width` cleans too).
   - A profile's name lines are kept per name and font between renders (`Names`), so a render shapes a name only when it first shows.
 - **A profile an organisation manages carries the mark the person chose in the settings** (`on_tile`, [chromium.md](chromium.md)): a building badge at the avatar's top right on the tile's ring, or a building before the name in a line 18 px narrower, or nothing; the footer shows the building alone, with the tooltip "Managed by an organisation", for either mark (`in_footer`).
   - The settings draw the three choices as sample tiles of a fixed profile "Work" that are the radio group: the chosen one has the selected fill, a filled dot and a medium caption, and the arrows move between them.
+  - The samples' badge is Chromium's logo, shipped in `brand/avatars/chromium/product_logo.svg` (`Images::chromium_logo`), so nothing in them comes from the machine.
   - The browser's icon sits at the avatar's lower right on a ring of the tile's own fill, also under hover and selection; a browser without an icon gets the kit's globe.
   - A name breaks at the space that makes the longer line shortest; one that cannot fit two lines is cut at a word with an ellipsis and shows the full name in a tooltip (`name::lay_out`, measured by `tile::name_lines`).
 - **Every folder icon names a file of the kit's icon set that the window's asset source holds** (`folder_icon`, `AppAssets`): the kit's default bundle lacks most of them, so `AppAssets` embeds the icons the window draws through `icon_assets!` before the default bundle.
@@ -185,7 +194,8 @@ The session it holds is in [session.md](session.md), links and the single instan
   - A domain longer than the room is cut at its left with an ellipsis, so its end, the part that names the site, stays readable.
   - The checkbox "Always use this profile" and Alt+A tick it; opening a profile by any way carries the link and, ticked, saves the site's rule through `Session::launch`. A start that failed keeps the link and the checkbox; a newer link replaces it with the checkbox clear.
 - **A picture or browser icon is resized in the program to the size it is drawn at, times the window's scale factor** (`Images`), because the graphics card shrinking a 128 or 960 px icon to 18 px skips most of its pixels.
-  - A profile's picture is read from its file and decoded here, once per size, and nowhere else (`read_picture`, [chromium.md](chromium.md)); one that does not decode shows the initials, with no card.
+  - A profile's picture is read from its file and decoded here, once per size, and nowhere else (`read_picture`, [chromium.md](chromium.md)); one that does not decode shows the initials, with no card, on the colours the browser gives behind it, else on the launcher's own.
+  - A drawing is kept per drawing, colours, size and scale factor, so the launcher's own colours follow the theme.
   - A raster is shrunk with Lanczos3 on premultiplied colour and never enlarged; an SVG icon is rasterised by the library at that size; each result is kept per image, size and scale factor, and dropped with the catalog's pictures or when the scale factor changes.
 - **The window carries the launcher's app id and icon**: its `app_id` is the one the desktop entry names as `StartupWMClass` ([packaging.md](packaging.md)); the icon is `brand/icons/128.png`, compiled into the program.
 
@@ -204,6 +214,7 @@ The session it holds is in [session.md](session.md), links and the single instan
 ## Deliberate limits
 
 - **Where the machine has Noto Sans installed at normal width, the text system draws the installed face**, which may be another version of the same design; otherwise it draws the embedded one.
+- **A browser's colours carry no contrast floor**: initials or a glyph on them read as well as the browser made them, and a pale disc can sit close to the window's own fill.
 
 - **Positions are what each system reports**: Wayland reports no change of position and no primary display, X11 treats all monitors as one, and on macOS, where a position is counted from the corner of its own display, a window left on a display other than the primary may open on a different one.
 - **The interactions the view draws (the tile menu, the icon chooser, tooltips, the keys) and those the kit handles (focus, Tab, the file chooser) have no automated test**; they are checked by driving the window off-screen.

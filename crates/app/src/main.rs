@@ -10,6 +10,7 @@ mod avatar;
 mod bounded;
 mod caps;
 mod controls;
+mod drawing;
 mod empty;
 mod filter_row;
 mod first_run;

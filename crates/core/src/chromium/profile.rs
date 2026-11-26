@@ -1,5 +1,7 @@
 use std::time::SystemTime;
 
+use crate::picture::ArgbColor;
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ProfileKey(String);
 
@@ -15,9 +17,6 @@ impl ProfileKey {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ArgbColor(pub u32);
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PictureFields {
     pub account_picture_file: Option<String>,
@@ -26,7 +25,6 @@ pub struct PictureFields {
     pub use_account_picture: bool,
     pub fill: Option<ArgbColor>,
     pub stroke: Option<ArgbColor>,
-    pub highlight: Option<ArgbColor>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,9 +1,9 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use browser_launcher_core::chromium::{
-    ArgbColor, ChromiumProfile, LocalState, LocalStateError, PictureFields, ProfileKey,
-    parse_local_state,
+    ChromiumProfile, LocalState, LocalStateError, PictureFields, ProfileKey, parse_local_state,
 };
+use browser_launcher_core::picture::ArgbColor;
 use serde_json::{Map, Value, json};
 
 const FIXTURE: &str = r#"{
@@ -114,7 +114,6 @@ fn every_read_field_of_every_profile_comes_from_its_entry() {
                         use_account_picture: true,
                         fill: Some(ArgbColor(0xFF8B_C34A)),
                         stroke: Some(ArgbColor(0xDD00_0000)),
-                        highlight: Some(ArgbColor(0x7F3F_51B5)),
                     },
                     last_active: Some(UNIX_EPOCH + Duration::new(1_690_000_123, 500_000_000)),
                     is_managed: true,
@@ -131,7 +130,6 @@ fn every_read_field_of_every_profile_comes_from_its_entry() {
                         use_account_picture: true,
                         fill: Some(ArgbColor(0xFF1A_1F30)),
                         stroke: Some(ArgbColor(0xFFE9_E9E9)),
-                        highlight: Some(ArgbColor(0x5511_2233)),
                     },
                     last_active: Some(UNIX_EPOCH + Duration::new(1_716_942_211, 750_000_000)),
                     is_managed: true,
@@ -266,11 +264,11 @@ fn a_colour_outside_the_signed_32_bit_range_reads_as_none() {
 }
 
 #[test]
-fn a_missing_highlight_colour_reads_as_none() {
+fn a_missing_stroke_colour_reads_as_none() {
     assert_eq!(
-        only_profile(entry_without("profile_highlight_color"))
+        only_profile(entry_without("default_avatar_stroke_color"))
             .picture
-            .highlight,
+            .stroke,
         None
     );
 }
@@ -377,7 +375,6 @@ fn an_entry_whose_fields_all_have_the_wrong_type_is_kept_with_every_fallback() {
                 use_account_picture: false,
                 fill: None,
                 stroke: None,
-                highlight: None,
             },
             last_active: None,
             is_managed: false,

@@ -1330,23 +1330,18 @@ impl Picker {
                         .map(|profile| {
                             (
                                 profile.name.clone(),
-                                face_of(profile, images, MINI_AVATAR, palette, window),
+                                face_of(profile, images, MINI_AVATAR, (palette, window, cx)),
                             )
                         }),
                 }
             })
             .collect();
-        let managed = session
-            .profiles()
-            .iter()
-            .find(|profile| profile.is_managed)
-            .or_else(|| session.profiles().first());
         let sample = Sample {
             face: Face::Initials {
                 letters: initials(SAMPLE_NAME),
                 colours: palette.swatches[SAMPLE_SWATCH],
             },
-            badge: managed.and_then(|profile| images.icon(profile, BADGE, window, cx)),
+            badge: images.chromium_logo(BADGE, window, cx),
         };
         let icon_path = self.settings.icon.read(cx).value().to_string();
         let preview = (!icon_path.trim().is_empty())
@@ -1826,16 +1821,26 @@ fn face_of(
     profile: &Profile,
     images: &mut Images,
     drawn: Pixels,
-    palette: &Palette,
-    window: &Window,
+    (palette, window, cx): (&Palette, &Window, &App),
 ) -> Face {
     match avatar(profile) {
-        Avatar::Picture(file) => images
-            .picture(profile, file, drawn, window)
+        Avatar::Picture {
+            file,
+            initials,
+            colours,
+        } => images.picture(profile, file, drawn, window).map_or_else(
+            || Face::Initials {
+                letters: initials,
+                colours: colours.swatch(palette),
+            },
+            Face::Picture,
+        ),
+        Avatar::Drawing { drawing, colours } => images
+            .drawing(drawing, colours.paint(palette), drawn, window, cx)
             .map_or_else(|| initials_of(profile, palette), Face::Picture),
-        Avatar::Initials { letters, swatch } => Face::Initials {
+        Avatar::Initials { letters, colours } => Face::Initials {
             letters,
-            colours: palette.swatches[swatch],
+            colours: colours.swatch(palette),
         },
     }
 }
@@ -1861,7 +1866,7 @@ fn tile_element(
     let palette = drawing.palette;
     let selected = drawing.selected == Some(&profile.id);
     let labelled = label(&profile.name, &profile.id.selector);
-    let face = match face_of(profile, drawing.images, AVATAR, palette, window) {
+    let face = match face_of(profile, drawing.images, AVATAR, (palette, window, cx)) {
         Face::Initials { colours, .. } if labelled.stand_in => Face::Initials {
             letters: String::new(),
             colours,

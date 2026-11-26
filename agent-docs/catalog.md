@@ -9,7 +9,7 @@ Where the sources come from is in [browsers.md](browsers.md), what each family's
 | -------- | ---------------------------------------------------------------------------------------------------------------------- |
 | Sources  | `crates/core/src/catalog/source.rs` → `Source`, `sources`; `crates/core/src/settings/sources.rs` → `added_source`      |
 | Reading  | `crates/core/src/catalog/read.rs` → `read_folder`, `FolderRead`, `CatalogError`                                        |
-| Profiles | `crates/core/src/catalog/profile.rs` → `Profile`, `ProfileId`, `Picture`, `FirefoxPicture`, `cut_name`, `LONGEST_NAME`  |
+| Profiles | `crates/core/src/catalog/profile.rs` → `Profile`, `ProfileId`, `cut_name`, `LONGEST_NAME`; the picture each carries is `crates/core/src/picture.rs` → `Picture` |
 | Search   | `crates/core/src/catalog/search.rs` → `search`, `Found`                                                                |
 | Folding  | `crates/core/src/catalog/fold.rs` → `fold`                                                                             |
 | Sort     | `crates/core/src/catalog/sort.rs` → `sort_by_name`                                                                     |

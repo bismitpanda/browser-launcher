@@ -2,9 +2,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use browser_launcher_core::chromium::{
-    ArgbColor, ChromiumProfile, Mark, PictureFields, ProfileKey, ProfilePicture, parse_local_state,
-    resolve_picture, stock_avatar_file,
+    ChromiumProfile, PictureFields, ProfileKey, parse_local_state, resolve_picture,
+    stock_avatar_file,
 };
+use browser_launcher_core::picture::{ArgbColor, Drawing, Paint, Picture};
 use tempfile::TempDir;
 
 const KEY: &str = "Profile 7";
@@ -58,10 +59,12 @@ fn stock_file() -> PathBuf {
     Path::new("Avatars").join(STOCK_FILE)
 }
 
-fn chosen(dir: &Path, picture: ProfilePicture) -> Option<PathBuf> {
+fn chosen(dir: &Path, picture: Picture) -> Option<PathBuf> {
     match picture {
-        ProfilePicture::Png(file) => Some(file.path.strip_prefix(dir).unwrap().to_path_buf()),
-        ProfilePicture::Mark(_) => None,
+        Picture::File { file, paint: None } => {
+            Some(file.path.strip_prefix(dir).unwrap().to_path_buf())
+        }
+        Picture::File { .. } | Picture::Drawing { .. } | Picture::Initials(_) => None,
     }
 }
 
@@ -73,7 +76,6 @@ fn fields(use_account_picture: bool, is_using_default_avatar: bool) -> PictureFi
         use_account_picture,
         fill: Some(ArgbColor(0xFF1A_1F30)),
         stroke: Some(ArgbColor(0xFFE9_E9E9)),
-        highlight: Some(ArgbColor(0x5511_2233)),
     }
 }
 
@@ -140,36 +142,18 @@ fn account_of(bytes: &[u8]) -> Option<PathBuf> {
     chosen(dir.path(), picture)
 }
 
-fn mark_for(key: &str, name: &str, picture: PictureFields) -> Mark {
+fn placeholder_for(picture: PictureFields) -> Picture {
     let dir = TempDir::new().unwrap();
-    match resolve_picture(dir.path(), &profile(key, name, picture)) {
-        ProfilePicture::Mark(mark) => mark,
-        ProfilePicture::Png(_) => panic!("{key} resolved to a picture"),
-    }
+    resolve_picture(dir.path(), &profile(KEY, "Orchard Ledger", picture))
 }
 
-fn initial_of(name: &str) -> String {
-    let mut picture = fields(false, false);
-    picture.stock_avatar_index = Some(26);
-    mark_for(KEY, name, picture).initial
-}
-
-fn uncoloured() -> PictureFields {
-    PictureFields {
-        fill: None,
-        stroke: None,
-        highlight: None,
-        ..fields(false, false)
-    }
-}
-
-fn orchard_mark() -> ProfilePicture {
-    ProfilePicture::Mark(Mark {
-        initial: "O".to_owned(),
+const ORCHARD_MARK: Picture = Picture::Drawing {
+    drawing: Drawing::ChromiumPlaceholder,
+    paint: Some(Paint {
         fill: ArgbColor(0xFF1A_1F30),
-        letter: ArgbColor(0xFFE9_E9E9),
-    })
-}
+        ink: ArgbColor(0xFFE9_E9E9),
+    }),
+};
 
 fn files_under(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut found = Vec::new();
@@ -358,7 +342,7 @@ fn an_account_picture_under_a_key_leaving_the_user_data_directory_is_not_read() 
 }
 
 #[test]
-fn a_failed_account_picture_with_the_placeholder_index_falls_through_to_the_mark() {
+fn a_failed_account_picture_with_the_placeholder_index_falls_through_to_chromes_mark() {
     let dir = user_data_dir(None, None);
     let picture = PictureFields {
         stock_avatar_index: Some(26),
@@ -367,12 +351,12 @@ fn a_failed_account_picture_with_the_placeholder_index_falls_through_to_the_mark
 
     assert_eq!(
         resolve_picture(dir.path(), &profile(KEY, "Orchard Ledger", picture)),
-        orchard_mark()
+        ORCHARD_MARK
     );
 }
 
 #[test]
-fn a_stock_avatar_whose_file_is_absent_falls_through_to_the_mark() {
+fn a_stock_avatar_whose_file_is_absent_falls_through_to_chromes_mark() {
     let dir = user_data_dir(None, None);
 
     assert_eq!(
@@ -380,12 +364,12 @@ fn a_stock_avatar_whose_file_is_absent_falls_through_to_the_mark() {
             dir.path(),
             &profile(KEY, "Orchard Ledger", fields(false, false))
         ),
-        orchard_mark()
+        ORCHARD_MARK
     );
 }
 
 #[test]
-fn an_unreadable_stock_avatar_falls_through_to_the_mark() {
+fn an_unreadable_stock_avatar_falls_through_to_chromes_mark() {
     let dir = user_data_dir(None, None);
     fs::create_dir_all(stock_avatar_path(&dir, STOCK_FILE)).unwrap();
 
@@ -394,12 +378,12 @@ fn an_unreadable_stock_avatar_falls_through_to_the_mark() {
             dir.path(),
             &profile(KEY, "Orchard Ledger", fields(false, false))
         ),
-        orchard_mark()
+        ORCHARD_MARK
     );
 }
 
 #[test]
-fn a_stock_avatar_that_is_not_an_image_falls_through_to_the_mark() {
+fn a_stock_avatar_that_is_not_an_image_falls_through_to_chromes_mark() {
     let dir = user_data_dir(None, Some(b"panda, not a picture"));
 
     assert_eq!(
@@ -407,12 +391,12 @@ fn a_stock_avatar_that_is_not_an_image_falls_through_to_the_mark() {
             dir.path(),
             &profile(KEY, "Orchard Ledger", fields(false, false))
         ),
-        orchard_mark()
+        ORCHARD_MARK
     );
 }
 
 #[test]
-fn a_stock_avatar_cut_short_in_its_header_falls_through_to_the_mark() {
+fn a_stock_avatar_cut_short_in_its_header_falls_through_to_chromes_mark() {
     let dir = user_data_dir(None, Some(&cut_in_its_header(&stock_png())));
 
     assert_eq!(
@@ -420,7 +404,7 @@ fn a_stock_avatar_cut_short_in_its_header_falls_through_to_the_mark() {
             dir.path(),
             &profile(KEY, "Orchard Ledger", fields(false, false))
         ),
-        orchard_mark()
+        ORCHARD_MARK
     );
 }
 
@@ -446,7 +430,7 @@ fn the_stock_avatar_is_read_from_the_file_its_index_names() {
 }
 
 #[test]
-fn the_placeholder_index_shows_the_mark() {
+fn the_placeholder_index_shows_chromes_mark() {
     let dir = user_data_dir(None, None);
     let picture = PictureFields {
         stock_avatar_index: Some(26),
@@ -455,12 +439,12 @@ fn the_placeholder_index_shows_the_mark() {
 
     assert_eq!(
         resolve_picture(dir.path(), &profile(KEY, "Orchard Ledger", picture)),
-        orchard_mark()
+        ORCHARD_MARK
     );
 }
 
 #[test]
-fn an_index_past_the_table_shows_the_mark() {
+fn an_index_past_the_table_shows_chromes_mark() {
     let dir = user_data_dir(None, None);
     for file in [
         "avatar_generic.png",
@@ -476,12 +460,12 @@ fn an_index_past_the_table_shows_the_mark() {
 
     assert_eq!(
         resolve_picture(dir.path(), &profile(KEY, "Orchard Ledger", picture)),
-        orchard_mark()
+        ORCHARD_MARK
     );
 }
 
 #[test]
-fn an_avatar_reference_that_is_not_a_theme_address_shows_the_mark() {
+fn an_avatar_reference_that_is_not_a_theme_address_shows_chromes_mark() {
     let dir = user_data_dir(None, None);
     write(
         &stock_avatar_path(&dir, "avatar_generic_purple.png"),
@@ -500,7 +484,7 @@ fn an_avatar_reference_that_is_not_a_theme_address_shows_the_mark() {
 
     assert_eq!(
         resolve_picture(dir.path(), &state.profiles[0]),
-        orchard_mark()
+        ORCHARD_MARK
     );
 }
 
@@ -512,115 +496,39 @@ fn an_index_outside_zero_to_fifty_five_names_no_file() {
 }
 
 #[test]
-fn the_initial_of_a_name_starting_with_a_combining_sequence_keeps_the_whole_sequence() {
-    assert_eq!(initial_of("e\u{301}\u{328}tienne"), "e\u{301}\u{328}");
+fn chromes_mark_takes_the_profiles_fill_for_its_disc_and_its_stroke_for_the_person() {
+    assert_eq!(placeholder_for(fields(false, false)), ORCHARD_MARK);
 }
 
 #[test]
-fn the_initial_of_a_name_whose_first_letter_takes_a_spacing_vowel_sign_keeps_the_sign() {
-    assert_eq!(initial_of("\u{915}\u{93F}\u{930}\u{923}"), "\u{915}\u{93F}");
-}
-
-#[test]
-fn the_initial_of_a_lowercase_name_stays_lowercase() {
-    assert_eq!(initial_of("wren"), "w");
-}
-
-#[test]
-fn the_initial_of_a_name_starting_with_a_digit_is_the_digit() {
-    assert_eq!(initial_of("7 Harbour"), "7");
-}
-
-#[test]
-fn the_initial_of_a_name_starting_with_an_emoji_sequence_is_the_whole_emoji() {
-    assert_eq!(
-        initial_of("\u{1F469}\u{1F3FD}\u{200D}\u{1F680} Orbit"),
-        "\u{1F469}\u{1F3FD}\u{200D}\u{1F680}"
-    );
-}
-
-#[test]
-fn an_empty_name_has_an_empty_initial() {
-    assert_eq!(initial_of(""), "");
-}
-
-#[test]
-fn the_mark_is_filled_with_the_fill_colour_when_one_is_written() {
-    assert_eq!(
-        mark_for(KEY, "Orchard Ledger", fields(false, false)).fill,
-        ArgbColor(0xFF1A_1F30)
-    );
-}
-
-#[test]
-fn the_mark_is_filled_with_the_highlight_when_the_fill_is_absent() {
+fn chromes_mark_with_no_fill_written_takes_no_colour_from_the_browser() {
     let picture = PictureFields {
         fill: None,
         ..fields(false, false)
     };
 
     assert_eq!(
-        mark_for(KEY, "Orchard Ledger", picture).fill,
-        ArgbColor(0x5511_2233)
+        placeholder_for(picture),
+        Picture::Drawing {
+            drawing: Drawing::ChromiumPlaceholder,
+            paint: None,
+        }
     );
 }
 
 #[test]
-fn the_letter_takes_the_stroke_colour_when_one_is_written() {
-    assert_eq!(
-        mark_for(KEY, "Orchard Ledger", fields(false, false)).letter,
-        ArgbColor(0xFFE9_E9E9)
-    );
-}
+fn chromes_mark_with_no_stroke_written_takes_no_colour_from_the_browser() {
+    let picture = PictureFields {
+        stroke: None,
+        ..fields(false, false)
+    };
 
-#[test]
-fn the_letter_is_white_when_the_stroke_is_absent() {
     assert_eq!(
-        mark_for(KEY, "Orchard Ledger", uncoloured()).letter,
-        ArgbColor(0xFFFF_FFFF)
-    );
-}
-
-#[test]
-fn the_fallback_fill_for_one_key_is_the_same_on_every_resolution() {
-    assert_eq!(
-        [
-            mark_for("Profile 7", "Orchard Ledger", uncoloured()).fill,
-            mark_for("Profile 7", "Tidewater", uncoloured()).fill,
-        ],
-        [ArgbColor(0xFFD9_3025), ArgbColor(0xFFD9_3025)]
-    );
-}
-
-#[test]
-fn the_fallback_fill_differs_between_two_keys() {
-    assert_eq!(
-        [
-            mark_for("Profile 7", "Orchard Ledger", uncoloured()).fill,
-            mark_for("Default", "Orchard Ledger", uncoloured()).fill,
-        ],
-        [ArgbColor(0xFFD9_3025), ArgbColor(0xFF93_34E6)]
-    );
-}
-
-#[test]
-fn the_fallback_fills_cover_the_five_mark_colours() {
-    assert_eq!(
-        [
-            "Profile 3",
-            "Profile 2",
-            "Profile 6",
-            "Profile 1",
-            "Profile 5"
-        ]
-        .map(|key| mark_for(key, "Orchard Ledger", uncoloured()).fill),
-        [
-            ArgbColor(0xFF1A_73E8),
-            ArgbColor(0xFFD9_3025),
-            ArgbColor(0xFF1E_8E3E),
-            ArgbColor(0xFFF9_AB00),
-            ArgbColor(0xFF93_34E6),
-        ]
+        placeholder_for(picture),
+        Picture::Drawing {
+            drawing: Drawing::ChromiumPlaceholder,
+            paint: None,
+        }
     );
 }
 

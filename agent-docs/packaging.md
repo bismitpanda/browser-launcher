@@ -19,7 +19,8 @@ How a person installs, chooses the launcher as the default browser and renders t
 | Windows installer | `crates/packager/src/windows.rs` → `build_nsis`, `defines`; `crates/packager/windows/installer.nsi` → `Browser registration`                                         |
 | Windows icons     | `crates/packager/src/ico.rs` → `ico`, `ICO_SIZES`; `crates/app/build.rs` → `embed`                                                                                   |
 | Tool runner       | `crates/packager/src/tools.rs` → `run`, `ToolError`                                                                                                                  |
-| Icon sources      | `brand/logo.svg`, `brand/icons`; the font's licence, `brand/fonts/noto-sans/OFL.txt`                                                                                 |
+| Icon sources      | `brand/logo.svg`, `brand/icons`                                                                                                                                      |
+| Notices           | `crates/packager/src/app.rs` → `NOTICES`, `Notice`, `AppFiles::notices`, `licences`; `brand/fonts/noto-sans/OFL.txt`, `brand/avatars/chromium/LICENSE`, `brand/avatars/firefox/LICENSE` |
 | Release           | `.github/workflows/release.yml` → `package`, `draft`; `Cargo.toml` → `[profile.release]`                                                                             |
 | Tests             | `crates/packager/tests/packages.rs`, `crates/packager/src/windows/tests.rs`                                                                                          |
 
@@ -51,8 +52,9 @@ How a person installs, chooses the launcher as the default browser and renders t
   - `crates/packager/src/windows/tests.rs` keeps the uninstaller's removals in step with every file and registry value the installer writes, and every name the script uses defined.
 - **The icon's one source is `brand/logo.svg`, and `brand/icons` holds it rendered through librsvg at each size `ICON_SIZES` lists**, because ImageMagick draws its arc in facets; `README.md` holds the command that renders them again.
   - The Windows icon file is assembled from those PNGs by `ico.rs` (`ICO_SIZES`, none above 256, since an icon entry stores its side in one byte), never rendered by hand; tests check that every `.ico` and iconset size is a rendered one.
-- **The font the program embeds travels with its licence**: every package places `brand/fonts/noto-sans/OFL.txt` beside the project's `LICENSE` as `FONT-LICENSE-OFL.txt` (`FONT_LICENSE_FILE`, `AppFiles::font_license`) ([window.md](window.md)).
-  - It goes in the Linux licence folder, the app bundle's `Resources` and the Windows install folder, whose uninstaller removes it; the pacman package's `license` names `OFL-1.1` beside the project's.
+- **Everything the program embeds from another project travels with its licence** (`NOTICES`): every package places each notice beside the project's `LICENSE` under a name of its own ([window.md](window.md)).
+  - The notices are the font's OFL, Chromium's BSD licence for the icon of its placeholder avatar and its logo, and the MPL 2.0 text for Mozilla's avatar drawings, whose files carry its header.
+  - They go in the Linux licence folder, the app bundle's `Resources` and the Windows install folder, whose uninstaller removes each; the rpm's `License` and the pacman package's `license` name each licence beside the project's (`licences`).
 - **`app` names an operating system in two places, both for the Windows program, and nowhere else.**
   - `crates/app/build.rs` embeds the icon in a Windows program, which shows it on the window and the taskbar, and does nothing for another target; the installer places the same file beside the program for the shortcut and the uninstall entry.
   - The build script compiles `crates/packager/src/ico.rs` through `#[path]`, so `ico.rs` uses nothing but `std`; it writes the icon and a resource script into `OUT_DIR`, and `embed-resource` compiles them with the Windows SDK's resource compiler.

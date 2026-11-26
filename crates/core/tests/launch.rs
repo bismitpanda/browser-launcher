@@ -2,12 +2,13 @@ use std::cell::RefCell;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use browser_launcher_core::catalog::{FirefoxPicture, Picture, Profile, ProfileId};
+use browser_launcher_core::catalog::{Profile, ProfileId};
 use browser_launcher_core::installed::Command;
 use browser_launcher_core::launch::{
     LONGEST_LINK, LaunchRequest, Link, LinkError, StartError, Starter, arguments, launch, shortened,
 };
 use browser_launcher_core::limits::{Limits, SystemLimits};
+use browser_launcher_core::picture::{ArgbColor, Drawing, Paint, Picture};
 use browser_launcher_core::table::{Family, LaunchArguments, ProfileSelector, browser};
 use proptest::prelude::*;
 
@@ -47,11 +48,13 @@ fn profile(launch: LaunchArguments, selector: &str, leading_arguments: &[&str]) 
         name: "Saltmarsh Ledger".to_owned(),
         account: Some("ossian.vale@larchmere.example".to_owned()),
         account_name: Some("Ossian Vale".to_owned()),
-        picture: Picture::Firefox(FirefoxPicture {
-            avatar: Some("briefcase".to_owned()),
-            theme_foreground: Some("#fbfbfe".to_owned()),
-            theme_background: Some("#42414d".to_owned()),
-        }),
+        picture: Picture::Drawing {
+            drawing: Drawing::Firefox("briefcase"),
+            paint: Some(Paint {
+                fill: ArgbColor(0xFF42_414D),
+                ink: ArgbColor(0xFFFB_FBFE),
+            }),
+        },
         last_used: None,
         is_managed: true,
         icon: None,

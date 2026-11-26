@@ -3,11 +3,14 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use crate::catalog::profile::{FirefoxPicture, Picture, Profile, ProfileId, cut_name};
+use crate::catalog::profile::{Profile, ProfileId, cut_name};
 use crate::catalog::source::Source;
-use crate::chromium::{UserDataError, read_user_data_dir, resolve_picture};
+use crate::chromium::{self, UserDataError, read_user_data_dir};
 use crate::directory::DirectoryError;
-use crate::firefox::{BrowserDirError, ProfileGroupsError, SkippedProfile, read_browser_dir};
+use crate::firefox::{
+    self, BrowserDirError, ProfileGroupsError, SkippedProfile, read_browser_dir, signed_in_address,
+};
+use crate::picture::Picture;
 use crate::table::Family;
 
 #[derive(Debug, thiserror::Error)]
@@ -129,7 +132,7 @@ fn read_chromium(source: &Source, failures: &mut Vec<CatalogError>) -> Option<Ve
         .profiles
         .into_iter()
         .map(|profile| Listed {
-            picture: Picture::Chromium(resolve_picture(&source.data_dir, &profile)),
+            picture: chromium::resolve_picture(&source.data_dir, &profile),
             selector: profile.key.as_str().into(),
             name: profile.name,
             account: profile.account,
@@ -176,15 +179,11 @@ fn read_firefox(source: &Source, failures: &mut Vec<CatalogError>) -> Option<Vec
         .profiles
         .into_iter()
         .map(|profile| Listed {
+            picture: firefox::resolve_picture(&source.data_dir, &profile),
+            account: signed_in_address(&profile.directory),
             selector: profile.directory.into_os_string(),
             name: profile.name,
-            account: None,
             account_name: None,
-            picture: Picture::Firefox(FirefoxPicture {
-                avatar: profile.avatar,
-                theme_foreground: profile.theme_foreground,
-                theme_background: profile.theme_background,
-            }),
             last_used: None,
             is_managed: false,
         })

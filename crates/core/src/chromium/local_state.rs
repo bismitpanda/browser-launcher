@@ -2,7 +2,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-use crate::chromium::profile::{ArgbColor, ChromiumProfile, PictureFields, ProfileKey};
+use crate::chromium::profile::{ChromiumProfile, PictureFields, ProfileKey};
+use crate::picture::ArgbColor;
 
 const STOCK_AVATAR_PREFIX: &str = "chrome://theme/IDR_PROFILE_AVATAR_";
 const NO_HOSTED_DOMAIN: &str = "NO_HOSTED_DOMAIN";
@@ -70,7 +71,6 @@ fn read_profile(key: &str, entry: &Value) -> ChromiumProfile {
             use_account_picture: flag(entry, "use_gaia_picture").unwrap_or(false),
             fill: colour(entry, "default_avatar_fill_color"),
             stroke: colour(entry, "default_avatar_stroke_color"),
-            highlight: colour(entry, "profile_highlight_color"),
         },
         last_active: entry
             .get("active_time")

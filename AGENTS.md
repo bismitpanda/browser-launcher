@@ -54,7 +54,7 @@ cargo deny check
 - **Add with `cargo add -p <crate>`, remove with `cargo rm`; never edit a dependency block by hand.** `Cargo.lock` is committed.
 - **A new dependency's licence is checked for GPL-3.0-or-later compatibility and added to `deny.toml`'s `allow` in the same change**, which allows only the licences the graph holds ([toolchain.md](agent-docs/toolchain.md)).
 - **`gpui-kit` is pinned exactly, as `=<version>`, and moves alone with what the move forces** ([toolchain.md](agent-docs/toolchain.md)).
-- **`serde_json` reads a Chromium browser's `Local State` and nothing else; `rusqlite` with `bundled` reads a Firefox-family browser's `Profile Groups` database and nothing else.**
+- **`serde_json` reads a Chromium browser's `Local State` and a Firefox-family profile's `signedInUser.json` and nothing else; `rusqlite` with `bundled` reads a Firefox-family browser's `Profile Groups` database and nothing else.**
 - **Facts about a crate come from its documentation or source**, GPUI's from the pinned version ([toolchain.md](agent-docs/toolchain.md)).
 
 ## Layout

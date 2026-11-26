@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
-use browser_launcher_core::catalog::{FirefoxPicture, Picture, Profile, ProfileId};
+use browser_launcher_core::catalog::{Profile, ProfileId};
 use browser_launcher_core::installed::Command;
+use browser_launcher_core::picture::{Drawing, Picture};
 use browser_launcher_core::table::Family;
 
 pub fn profile(name: &str, picture: Picture) -> Profile {
@@ -30,10 +31,9 @@ pub fn profile(name: &str, picture: Picture) -> Profile {
 pub fn named(name: &str) -> Profile {
     profile(
         name,
-        Picture::Firefox(FirefoxPicture {
-            avatar: Some("briefcase".to_owned()),
-            theme_foreground: None,
-            theme_background: None,
-        }),
+        Picture::Drawing {
+            drawing: Drawing::Firefox("briefcase"),
+            paint: None,
+        },
     )
 }

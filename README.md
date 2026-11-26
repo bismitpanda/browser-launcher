@@ -3,7 +3,7 @@
 A picker for browser profiles, for Linux, macOS and Windows.
 
 > **Status: early.** The interface is complete: it works by keyboard alone, holds its contrast in both themes and names every control for screen readers.
-> What it is built to do is written, except that a Firefox-family profile shows its initials instead of its avatar. On Linux it is built and tested, and the deb, the rpm and the pacman package are built and read back.
+> What it is built to do is written. On Linux it is built and tested, and the deb, the rpm and the pacman package are built and read back.
 > The macOS and Windows code is checked only by CI, and the AppImage, the macOS app and disk image and the Windows installer are built only by the release workflow; neither workflow has run, and no package has been installed on a machine.
 
 Each browser shows its own profiles in its own picker, in a fixed order, with no search and no grouping, and no picker knows about another browser's profiles. browser-launcher reads the profiles of every browser on the machine and shows them as one grid.
@@ -13,7 +13,7 @@ A browser's files are only ever read. The arrangement lives in a file of the lau
 ## What it is built to do
 
 - Find the browsers installed on the machine without being told where they are, and take any it misses as an executable, a data directory and, if wanted, an icon.
-- Show every profile of every browser in one grid, with the name and picture the browser itself shows.
+- Show every profile of every browser in one grid, with the name, picture, colours and account the browser itself shows.
 - Search by name or account, file profiles into folders, and pin the ones used most; undo any delete.
 - Mark the profiles an organisation manages, as a badge, before the name or not at all.
 - Start a browser in the chosen profile, or in a private window of it.
@@ -97,6 +97,8 @@ The Windows icon file is put together from those images by `crates/packager/src/
 
 The window's font, Noto Sans, is two TrueType files in `brand/fonts/noto-sans/` that the program embeds; `scripts/fetch-fonts.sh` fetches them again, each pinned to a commit of its source and checked against its SHA-256.
 
+The browsers' own profile drawings, Mozilla's 28 avatars and Chromium's person-in-a-circle, and Chromium's logo for the settings' samples are in `brand/avatars/` as their projects publish them, and the program embeds them; `scripts/fetch-avatars.sh` fetches them again the same way.
+
 ## Layout
 
 | Path              | Holds                                                         |
@@ -113,3 +115,5 @@ The window's font, Noto Sans, is two TrueType files in `brand/fonts/noto-sans/` 
 GPL-3.0-or-later, in `LICENSE`.
 
 The Noto Sans font built into the program is under the SIL Open Font License 1.1, in `brand/fonts/noto-sans/OFL.txt`.
+
+Mozilla's avatar drawings in `brand/avatars/firefox/` are under the Mozilla Public License 2.0, in `brand/avatars/firefox/LICENSE`. Chromium's placeholder icon, `brand/avatars/chromium/account_circle.icon`, and its logo, `brand/avatars/chromium/product_logo.svg`, are under the BSD-style licence in `brand/avatars/chromium/LICENSE`.

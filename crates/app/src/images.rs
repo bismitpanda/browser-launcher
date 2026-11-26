@@ -6,17 +6,21 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use browser_launcher_core::catalog::{Profile, ProfileId};
-use browser_launcher_core::chromium::{PictureFile, read_picture};
 use browser_launcher_core::icon::{Icon, IconKind, read_image};
+use browser_launcher_core::picture::{Drawing, Paint, PictureFile, read_picture};
 use gpui_kit::{App, DevicePixels, Pixels, RenderImage, SvgRenderer, SvgSize, Window, size};
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, Frame, ImageFormat, RgbaImage};
+
+use crate::drawing::{CHROMIUM_LOGO, svg};
 
 #[derive(Default)]
 pub struct Images {
     pictures: HashMap<(ProfileId, u32), Option<Arc<RenderImage>>>,
     icons: HashMap<(PathBuf, u32), Option<Arc<RenderImage>>>,
     files: HashMap<(PathBuf, u32), Option<Arc<RenderImage>>>,
+    drawings: HashMap<(Drawing, Paint, u32), Option<Arc<RenderImage>>>,
+    logos: HashMap<u32, Option<Arc<RenderImage>>>,
     scale: f32,
 }
 
@@ -25,6 +29,8 @@ impl Images {
         self.pictures.clear();
         self.icons.clear();
         self.files.clear();
+        self.drawings.clear();
+        self.logos.clear();
     }
 
     pub fn forget(&mut self, data_dir: &Path) {
@@ -43,6 +49,53 @@ impl Images {
         self.pictures
             .entry((profile.id.clone(), side))
             .or_insert_with(|| raster(&read_picture(file)?, ImageFormat::Png, side))
+            .clone()
+    }
+
+    pub fn drawing(
+        &mut self,
+        drawing: Drawing,
+        paint: Paint,
+        drawn: Pixels,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Arc<RenderImage>> {
+        let side = self.side(drawn, window);
+        self.drawings
+            .entry((drawing, paint, side))
+            .or_insert_with(|| {
+                let svg = svg(drawing, paint, f32::from(drawn))?;
+                rendered(
+                    &Icon {
+                        kind: IconKind::Svg,
+                        bytes: svg.as_bytes().into(),
+                    },
+                    side,
+                    &cx.svg_renderer(),
+                )
+            })
+            .clone()
+    }
+
+    pub fn chromium_logo(
+        &mut self,
+        drawn: Pixels,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Arc<RenderImage>> {
+        let side = self.side(drawn, window);
+        self.logos
+            .entry(side)
+            .or_insert_with(|| {
+                rendered(
+                    &Icon {
+                        kind: IconKind::Svg,
+                        bytes: CHROMIUM_LOGO.as_bytes().into(),
+                    },
+                    side,
+                    &cx.svg_renderer(),
+                )
+            })
             .clone()
     }
 

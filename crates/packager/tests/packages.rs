@@ -7,7 +7,7 @@ use std::process::Command;
 use browser_launcher_packager::app::{AppError, ICON_SIZES, desktop_entry};
 use browser_launcher_packager::{AppFiles, Format, PackagerError, Tools, package};
 
-const FILES: [&str; 13] = [
+const FILES: [&str; 15] = [
     "-rwxr-xr-x usr/bin/browser-launcher",
     "-rw-r--r-- usr/share/applications/browser-launcher.desktop",
     "-rw-r--r-- usr/share/icons/hicolor/16x16/apps/browser-launcher.png",
@@ -19,8 +19,10 @@ const FILES: [&str; 13] = [
     "-rw-r--r-- usr/share/icons/hicolor/256x256/apps/browser-launcher.png",
     "-rw-r--r-- usr/share/icons/hicolor/512x512/apps/browser-launcher.png",
     "-rw-r--r-- usr/share/icons/hicolor/scalable/apps/browser-launcher.svg",
+    "-rw-r--r-- usr/share/licenses/browser-launcher/CHROMIUM-LICENSE-BSD.txt",
     "-rw-r--r-- usr/share/licenses/browser-launcher/FONT-LICENSE-OFL.txt",
     "-rw-r--r-- usr/share/licenses/browser-launcher/LICENSE",
+    "-rw-r--r-- usr/share/licenses/browser-launcher/MOZILLA-LICENSE-MPL.txt",
 ];
 
 fn repo() -> PathBuf {
@@ -39,8 +41,13 @@ fn copied(from: &Path, to: &Path) {
 fn fixture(dir: &Path) -> AppFiles {
     let root = dir.join("root");
     copied(&repo().join("LICENSE"), &root.join("LICENSE"));
-    let font_licence = "brand/fonts/noto-sans/OFL.txt";
-    copied(&repo().join(font_licence), &root.join(font_licence));
+    for licence in [
+        "brand/fonts/noto-sans/OFL.txt",
+        "brand/avatars/chromium/LICENSE",
+        "brand/avatars/firefox/LICENSE",
+    ] {
+        copied(&repo().join(licence), &root.join(licence));
+    }
     copied(&repo().join("brand/logo.svg"), &root.join("brand/logo.svg"));
     for size in ICON_SIZES {
         let name = format!("brand/icons/{size}.png");
@@ -270,7 +277,7 @@ fn the_rpm_built_from_relative_paths_installs_the_same_files_and_requires_each_l
     assert_eq!(
         header,
         format!(
-            "browser-launcher {} 1 {} GPL-3.0-or-later",
+            "browser-launcher {} 1 {} GPL-3.0-or-later AND OFL-1.1 AND BSD-3-Clause AND MPL-2.0",
             env!("CARGO_PKG_VERSION"),
             std::env::consts::ARCH
         )
@@ -307,6 +314,12 @@ fn the_pacman_package_built_from_relative_paths_installs_the_same_files_and_its_
             "vulkan-icd-loader",
             "wayland",
         ]
+    );
+    assert_eq!(
+        info.lines()
+            .filter_map(|line| line.strip_prefix("license = "))
+            .collect::<Vec<_>>(),
+        ["GPL-3.0-or-later", "OFL-1.1", "BSD-3-Clause", "MPL-2.0"]
     );
 }
 

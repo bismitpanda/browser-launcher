@@ -3,7 +3,7 @@ use std::process::Command;
 
 use browser_launcher_core::identity::PROGRAM;
 
-use crate::app::{AppFiles, DESCRIPTION, LICENSE, PUBLISHER, SUMMARY, VERSION};
+use crate::app::{AppFiles, DESCRIPTION, PUBLISHER, SUMMARY, VERSION, licences};
 use crate::layout::stage_linux;
 use crate::linux_deps::{glibc_needed, rpm_requires};
 use crate::target::Target;
@@ -23,7 +23,7 @@ pub fn spec(requires: &[String], root: &Path, owned: &[String]) -> String {
         format!("Version: {VERSION}"),
         format!("Release: {RELEASE}"),
         format!("Summary: {SUMMARY}"),
-        format!("License: {LICENSE}"),
+        format!("License: {}", licences().join(" AND ")),
         format!("Vendor: {PUBLISHER}"),
         "AutoReqProv: no".to_owned(),
     ];
@@ -98,7 +98,7 @@ mod tests {
                  Version: {}\n\
                  Release: 1\n\
                  Summary: Choose the browser profile a link opens in\n\
-                 License: GPL-3.0-or-later\n\
+                 License: GPL-3.0-or-later AND OFL-1.1 AND BSD-3-Clause AND MPL-2.0\n\
                  Vendor: Bismit Panda\n\
                  AutoReqProv: no\n\
                  Requires: libc.so.6()(64bit)\n\

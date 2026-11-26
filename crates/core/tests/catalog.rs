@@ -5,15 +5,15 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use browser_launcher_core::DirectoryError;
 use browser_launcher_core::catalog::{
-    CatalogError, FirefoxPicture, FolderRead, LONGEST_NAME, Picture, Profile, ProfileId, Source,
-    cut_name, read_folder,
+    CatalogError, FolderRead, LONGEST_NAME, Profile, ProfileId, Source, cut_name, read_folder,
 };
-use browser_launcher_core::chromium::{ArgbColor, Mark, ProfilePicture, UserDataError};
+use browser_launcher_core::chromium::UserDataError;
 use browser_launcher_core::firefox::{
     BrowserDirError, GroupDatabaseError, ProfileGroupsError, SkippedProfile,
 };
 use browser_launcher_core::icon::{Icon, IconKind};
 use browser_launcher_core::installed::Command;
+use browser_launcher_core::picture::{ArgbColor, Drawing, Paint, Picture};
 use browser_launcher_core::table::{Family, LaunchArguments, ProfileSelector};
 use proptest::prelude::*;
 use rusqlite::Connection;
@@ -239,11 +239,13 @@ fn a_chromium_source_lists_each_profile_with_what_a_launch_needs() {
                 name: "Saltmarsh Ledger".to_owned(),
                 account: None,
                 account_name: None,
-                picture: Picture::Chromium(ProfilePicture::Mark(Mark {
-                    initial: "S".to_owned(),
-                    fill: ArgbColor(0xFFFF_C107),
-                    letter: ArgbColor(0xFF00_0000),
-                })),
+                picture: Picture::Drawing {
+                    drawing: Drawing::ChromiumPlaceholder,
+                    paint: Some(Paint {
+                        fill: ArgbColor(0xFFFF_C107),
+                        ink: ArgbColor(0xFF00_0000),
+                    }),
+                },
                 last_used: Some(UNIX_EPOCH + Duration::from_millis(1_650_000_000_250)),
                 is_managed: false,
                 icon: None,
@@ -260,11 +262,13 @@ fn a_chromium_source_lists_each_profile_with_what_a_launch_needs() {
                 name: "Harbour Lights".to_owned(),
                 account: Some("tamsin.okoro@birchgate.example".to_owned()),
                 account_name: Some("Tamsin Okoro".to_owned()),
-                picture: Picture::Chromium(ProfilePicture::Mark(Mark {
-                    initial: "H".to_owned(),
-                    fill: ArgbColor(0xFF2E_7D32),
-                    letter: ArgbColor(0xFFFF_F8E1),
-                })),
+                picture: Picture::Drawing {
+                    drawing: Drawing::ChromiumPlaceholder,
+                    paint: Some(Paint {
+                        fill: ArgbColor(0xFF2E_7D32),
+                        ink: ArgbColor(0xFFFF_F8E1),
+                    }),
+                },
                 last_used: Some(UNIX_EPOCH + Duration::from_millis(1_700_000_000_500)),
                 is_managed: true,
                 icon: None,
@@ -296,11 +300,13 @@ fn a_firefox_source_lists_each_profile_with_its_directory_as_the_selector_and_it
                 name: "Kiln Rota".to_owned(),
                 account: None,
                 account_name: None,
-                picture: Picture::Firefox(FirefoxPicture {
-                    avatar: Some("briefcase".to_owned()),
-                    theme_foreground: Some("#fbfbfe".to_owned()),
-                    theme_background: Some("#42414d".to_owned()),
-                }),
+                picture: Picture::Drawing {
+                    drawing: Drawing::Firefox("briefcase"),
+                    paint: Some(Paint {
+                        fill: ArgbColor(0xFF42_414D),
+                        ink: ArgbColor(0xFFFB_FBFE),
+                    }),
+                },
                 last_used: None,
                 is_managed: false,
                 icon: None,
@@ -317,11 +323,13 @@ fn a_firefox_source_lists_each_profile_with_its_directory_as_the_selector_and_it
                 name: "Quarry Accounts".to_owned(),
                 account: None,
                 account_name: None,
-                picture: Picture::Firefox(FirefoxPicture {
-                    avatar: Some("shopping".to_owned()),
-                    theme_foreground: Some("rgb(21,20,26)".to_owned()),
-                    theme_background: Some("rgb(255,233,200)".to_owned()),
-                }),
+                picture: Picture::Drawing {
+                    drawing: Drawing::Firefox("shopping"),
+                    paint: Some(Paint {
+                        fill: ArgbColor(0xFFFF_E9C8),
+                        ink: ArgbColor(0xFF15_141A),
+                    }),
+                },
                 last_used: None,
                 is_managed: false,
                 icon: None,
@@ -543,4 +551,60 @@ fn a_firefox_folder_whose_group_database_cannot_be_read_is_not_read_whole() {
     let catalog = read_folder(&source("Wolfsbane", Family::Firefox, &dir));
 
     assert!(!catalog.whole);
+}
+
+#[test]
+fn a_signed_in_firefox_profile_carries_its_accounts_address() {
+    let root = TempDir::new().unwrap();
+    let dir = firefox_dir(root.path(), "Fernhollow");
+    let kiln = dir.join("Profiles").join("r5t6y7u8.Kiln");
+    fs::create_dir_all(&kiln).unwrap();
+    fs::write(
+        kiln.join("signedInUser.json"),
+        r#"{"version":1,"accountData":{"email":"orrin.vale@kilnworks.example","uid":"9c1e5a3f7b2d4e6a8c0b1d3f5e7a9c2b","sessionToken":"5e7a9c2b"}}"#,
+    )
+    .unwrap();
+
+    let catalog = read_folder(&source("Wolfsbane", Family::Firefox, &dir));
+
+    assert_eq!(
+        catalog
+            .profiles
+            .iter()
+            .map(|profile| (profile.name.as_str(), profile.account.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            ("Kiln Rota", Some("orrin.vale@kilnworks.example")),
+            ("Quarry Accounts", None)
+        ]
+    );
+}
+
+#[test]
+fn a_firefox_profile_with_a_picture_of_its_own_carries_the_file_firefox_keeps() {
+    let root = TempDir::new().unwrap();
+    let dir = firefox_dir(root.path(), "Fernhollow");
+    let avatar = "0b7e2c94-51d3-4a6f-9e8b-27c4f1a05d63";
+    Connection::open(dir.join("Profile Groups").join("5be0c2d4.sqlite"))
+        .unwrap()
+        .execute(
+            r#"UPDATE "Profiles" SET avatar = ?1 WHERE id = 6"#,
+            [avatar],
+        )
+        .unwrap();
+    let avatars = dir.join("Profile Groups").join("avatars");
+    fs::create_dir_all(&avatars).unwrap();
+    let mut picture = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    picture.extend(96_u32.to_be_bytes());
+    picture.extend(96_u32.to_be_bytes());
+    picture.extend([8, 6, 0, 0, 0]);
+    fs::write(avatars.join(avatar), &picture).unwrap();
+
+    let catalog = read_folder(&source("Wolfsbane", Family::Firefox, &dir));
+
+    assert!(
+        matches!(&catalog.profiles[1].picture, Picture::File { file, .. } if file.path == avatars.join(avatar)),
+        "{:?}",
+        catalog.profiles[1].picture
+    );
 }

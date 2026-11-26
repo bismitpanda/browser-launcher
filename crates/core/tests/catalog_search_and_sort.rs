@@ -2,10 +2,9 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use browser_launcher_core::catalog::{
-    FirefoxPicture, Found, Picture, Profile, ProfileId, fold, search, sort_by_name,
-};
+use browser_launcher_core::catalog::{Found, Profile, ProfileId, fold, search, sort_by_name};
 use browser_launcher_core::installed::Command;
+use browser_launcher_core::picture::Picture;
 use browser_launcher_core::table::{Family, LaunchArguments, ProfileSelector};
 use proptest::prelude::*;
 use unicode_segmentation::UnicodeSegmentation;
@@ -29,11 +28,7 @@ fn profile(selector: &str, name: &str) -> Profile {
         name: name.to_owned(),
         account: Some("ossian.vale@larchmere.example".to_owned()),
         account_name: Some("Ossian Vale".to_owned()),
-        picture: Picture::Firefox(FirefoxPicture {
-            avatar: Some("briefcase".to_owned()),
-            theme_foreground: Some("#fbfbfe".to_owned()),
-            theme_background: Some("#42414d".to_owned()),
-        }),
+        picture: Picture::Initials(None),
         last_used: Some(at(1_600_000_000)),
         is_managed: true,
         icon: None,

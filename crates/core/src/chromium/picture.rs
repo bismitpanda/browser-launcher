@@ -1,25 +1,9 @@
-use std::fs::{self, File, Metadata};
-use std::io::Read;
-use std::path::{Component, Path, PathBuf};
-use std::time::SystemTime;
+use std::path::{Component, Path};
 
-use unicode_segmentation::UnicodeSegmentation;
-
-use crate::chromium::profile::{ArgbColor, ChromiumProfile};
-use crate::icon::{PNG_HEAD, png_size, read_limited};
+use crate::chromium::profile::ChromiumProfile;
+use crate::picture::{Drawing, Paint, Picture, PictureFile, read_png};
 
 const AVATARS_FOLDER: &str = "Avatars";
-const LARGEST_SIDE: u32 = 1_024;
-const WHITE: ArgbColor = ArgbColor(0xFFFF_FFFF);
-const FALLBACK_FILLS: [ArgbColor; 5] = [
-    ArgbColor(0xFF1A_73E8),
-    ArgbColor(0xFFD9_3025),
-    ArgbColor(0xFF1E_8E3E),
-    ArgbColor(0xFFF9_AB00),
-    ArgbColor(0xFF93_34E6),
-];
-const FNV_OFFSET_BASIS: u32 = 0x811C_9DC5;
-const FNV_PRIME: u32 = 0x0100_0193;
 
 const STOCK_AVATARS: [Option<&str>; 56] = [
     Some("avatar_generic.png"),
@@ -80,30 +64,14 @@ const STOCK_AVATARS: [Option<&str>; 56] = [
     Some("avatar_abstract_sandwich.png"),
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ProfilePicture {
-    Png(PictureFile),
-    Mark(Mark),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PictureFile {
-    pub path: PathBuf,
-    pub modified: Option<SystemTime>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Mark {
-    pub initial: String,
-    pub fill: ArgbColor,
-    pub letter: ArgbColor,
-}
-
 #[must_use]
-pub fn resolve_picture(user_data_dir: &Path, profile: &ChromiumProfile) -> ProfilePicture {
+pub fn resolve_picture(user_data_dir: &Path, profile: &ChromiumProfile) -> Picture {
     account_picture(user_data_dir, profile)
         .or_else(|| stock_avatar(user_data_dir, profile))
-        .map_or_else(|| ProfilePicture::Mark(mark(profile)), ProfilePicture::Png)
+        .map_or_else(
+            || placeholder(profile),
+            |file| Picture::File { file, paint: None },
+        )
 }
 
 #[must_use]
@@ -112,11 +80,6 @@ pub fn stock_avatar_file(index: u32) -> Option<&'static str> {
         .get(usize::try_from(index).ok()?)
         .copied()
         .flatten()
-}
-
-#[must_use]
-pub fn read_picture(file: &PictureFile) -> Option<Vec<u8>> {
-    read_limited(&file.path).filter(|bytes| drawable(bytes))
 }
 
 fn account_picture(user_data_dir: &Path, profile: &ChromiumProfile) -> Option<PictureFile> {
@@ -139,41 +102,13 @@ fn stock_avatar(user_data_dir: &Path, profile: &ChromiumProfile) -> Option<Pictu
     read_png(&user_data_dir.join(AVATARS_FOLDER).join(file))
 }
 
-fn read_png(path: &Path) -> Option<PictureFile> {
-    let metadata = fs::metadata(path).ok().filter(Metadata::is_file)?;
-    let mut head = [0; PNG_HEAD];
-    File::open(path).ok()?.read_exact(&mut head).ok()?;
-    drawable(&head).then(|| PictureFile {
-        path: path.to_path_buf(),
-        modified: metadata.modified().ok(),
-    })
-}
-
-fn drawable(png: &[u8]) -> bool {
-    png_size(png)
-        .is_some_and(|(width, height)| width == height && (1..=LARGEST_SIDE).contains(&width))
-}
-
-#[must_use]
-pub fn initial(name: &str) -> String {
-    name.graphemes(true).next().unwrap_or_default().to_owned()
-}
-
-fn mark(profile: &ChromiumProfile) -> Mark {
+fn placeholder(profile: &ChromiumProfile) -> Picture {
     let fields = &profile.picture;
-    Mark {
-        initial: initial(&profile.name),
-        fill: fields
+    Picture::Drawing {
+        drawing: Drawing::ChromiumPlaceholder,
+        paint: fields
             .fill
-            .or(fields.highlight)
-            .unwrap_or_else(|| fallback_fill(profile.key.as_str())),
-        letter: fields.stroke.unwrap_or(WHITE),
+            .zip(fields.stroke)
+            .map(|(fill, ink)| Paint { fill, ink }),
     }
-}
-
-fn fallback_fill(key: &str) -> ArgbColor {
-    let hash = key.bytes().fold(FNV_OFFSET_BASIS, |hash, byte| {
-        (hash ^ u32::from(byte)).wrapping_mul(FNV_PRIME)
-    });
-    FALLBACK_FILLS[hash as usize % FALLBACK_FILLS.len()]
 }
