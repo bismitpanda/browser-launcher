@@ -1,4 +1,4 @@
-use super::{Events, Held, Message, Slot, stacked};
+use super::{Events, Held, Lines, Message, Slot, card_lines, card_tip, stacked};
 use crate::link::Pending;
 
 fn note(text: &str) -> Message {
@@ -100,4 +100,31 @@ fn a_browser_silent_too_long_is_told_where_the_reading_card_stands_and_can_be_di
         .collect();
 
     assert_eq!(stack, [(Slot::Slow, true), (Slot::Unread, false)]);
+}
+
+#[test]
+fn a_card_takes_one_line_two_lines_or_is_cut_past_two() {
+    assert_eq!(
+        [0, 1, 2, 3, 7].map(card_lines),
+        [Lines::One, Lines::One, Lines::Two, Lines::Cut, Lines::Cut]
+    );
+}
+
+#[test]
+fn a_card_cut_past_two_lines_tells_its_whole_sentence_and_cause_in_its_tooltip() {
+    let message = Message {
+        cause: Some("Kiln’s folder is on a drive that is not connected.".to_owned()),
+        ..note("the profiles of Kiln are not shown.")
+    };
+    assert_eq!(
+        card_tip(&message, Lines::Cut).as_deref(),
+        Some(
+            "Wren: the profiles of Kiln are not shown. Kiln’s folder is on a drive that is not \
+             connected."
+        )
+    );
+    assert_eq!(
+        card_tip(&message, Lines::Two).as_deref(),
+        Some("Kiln’s folder is on a drive that is not connected.")
+    );
 }

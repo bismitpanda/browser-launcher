@@ -16,7 +16,7 @@ use crate::metrics::{
     MARK_GLYPH, NAME_LINE, NAME_TOP, RADIUS_XS, RING, SMALL, SPACE_M, SPACE_XS, TEXT, TILE_HEIGHT,
     TILE_RADIUS, TILE_WIDTH,
 };
-use crate::name::{NameLines, lay_out};
+use crate::name::{Fit, NameLines, lay_out};
 use crate::palette::{Palette, Swatch};
 
 const PERSON: gpui_kit::Pixels = gpui_kit::px(46.);
@@ -48,7 +48,7 @@ pub struct Name {
     pub emphasis: Vec<Range<usize>>,
     pub matching: bool,
     pub stand_in: bool,
-    pub cut: bool,
+    pub fit: Fit,
 }
 
 pub struct Handlers<O, M, H, B> {
@@ -251,7 +251,7 @@ fn name_element(name: Name, marked: bool, palette: &Palette) -> impl IntoElement
         emphasis,
         matching,
         stand_in,
-        cut,
+        fit,
     } = name;
     let base = if matching || stand_in {
         palette.secondary
@@ -326,7 +326,15 @@ fn name_element(name: Name, marked: bool, palette: &Palette) -> impl IntoElement
             })
             .into_any_element();
     }
-    let unbroken = cut && !text.contains('\n');
+    if fit == Fit::CutOnOneLine {
+        return placed
+            .whitespace_nowrap()
+            .overflow_x_hidden()
+            .text_ellipsis()
+            .child(styled(&text, 0))
+            .into_any_element();
+    }
+    let unbroken = fit == Fit::Cut && !text.contains('\n');
     placed
         .map(|mut this| {
             this.text_style().line_clamp = Some(NAME_LINES);
@@ -364,10 +372,13 @@ fn digit_cap(digit: usize, selected: bool, palette: &Palette) -> impl IntoElemen
 
 pub fn name_lines(name: &str, marked: bool, window: &Window, family: &SharedString) -> NameLines {
     let measure = |text: &str| measure::width(text, TEXT, FontWeight::MEDIUM, family, window);
+    let breaks =
+        |text: &str| measure::breaks_inside(text, TEXT, FontWeight::MEDIUM, family, window);
     let room = TILE_WIDTH - SPACE_XS * 2.;
     lay_out(
         name,
         if marked { room - MARK - SPACE_XS } else { room },
         measure,
+        breaks,
     )
 }

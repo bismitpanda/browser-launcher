@@ -131,6 +131,7 @@ fn button(
         palette: *draw.palette,
         click,
         tip: Rc::clone(draw.tip),
+        with: None,
     }
 }
 
@@ -208,6 +209,7 @@ pub fn folders_view(
                             ringed: draw.rings(&form.new_name),
                             lead: None,
                             trail: counter(&form.new_name, palette, cx),
+                            cut: None,
                         },
                         palette,
                         window,
@@ -303,6 +305,7 @@ pub fn folders_view(
                 ringed: draw.rings(&form.name),
                 lead: None,
                 trail: counter(&form.name, palette, cx),
+                cut: None,
             },
             palette,
             window,

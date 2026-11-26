@@ -18,8 +18,8 @@ use gpui_kit::{
 
 use crate::bounded::{Bound, bounded};
 use crate::controls::{
-    Field, IconButton, Look, OnClick, OnTip, TextButton, Tone, field, keyed, ring, shown_when,
-    tab_stop,
+    Field, IconButton, Look, OnClick, OnTip, TextButton, Tone, field, held, keyed, ring,
+    shown_when, tab_stop,
 };
 use crate::mark::Mark;
 use crate::metrics::{
@@ -29,13 +29,15 @@ use crate::metrics::{
     SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, SWITCH_RADIUS, TEXT, TILE_HEIGHT, TILE_RADIUS,
     TILE_WIDTH,
 };
+use crate::name::Fit;
 use crate::palette::Palette;
 use crate::picker::{Picker, clicked};
+use crate::preferences::{Refusal, RefusalLines};
 use crate::sections::{boxed, group, quiet_line, refusal_line, row};
 use crate::text::shown;
 use crate::theme::{THEMES, label};
 use crate::tile::{Face, Ground, Likeness, Name, likeness};
-use crate::tip::{Tip, TipOwner};
+use crate::tip::{Side, Tip, TipOwner, Width, tip_layer};
 
 pub const TITLE: &str = "Settings";
 const PROGRAM: &str = "Program";
@@ -93,7 +95,7 @@ pub struct SettingsForm {
     pub switch: FocusHandle,
     pub adding: bool,
     pub checking: Option<Task<()>>,
-    pub refusal: Option<(Group, String)>,
+    pub refusal: Option<(Group, Refusal)>,
     pub icon_menu: Option<BrowserId>,
     pub icon_menu_at: Rc<Cell<Bounds<Pixels>>>,
 }
@@ -123,13 +125,6 @@ impl SettingsForm {
             PathField::DataFolder => &self.data_folder,
             PathField::Icon => &self.icon,
         }
-    }
-
-    fn refusal_for(&self, group: Group) -> Option<String> {
-        self.refusal
-            .as_ref()
-            .filter(|(refused, _)| *refused == group)
-            .map(|(_, line)| line.clone())
     }
 }
 
@@ -161,12 +156,26 @@ pub struct Facts<'a> {
     pub sample: Sample,
     pub added: Vec<Added>,
     pub rules: Vec<Rule>,
-    pub data_folder: Option<String>,
+    pub data_folder: Option<(String, String)>,
+    pub fields: [Option<String>; 3],
     pub unknown_folder: String,
     pub form: &'a SettingsForm,
     pub preview: Option<Arc<RenderImage>>,
-    pub refusal: Option<(String, String)>,
+    pub refusal: Option<(Group, Said)>,
     pub mono: SharedString,
+}
+
+pub enum Said {
+    Plain(String),
+    Line {
+        shown: String,
+        full: String,
+    },
+    Path {
+        lines: RefusalLines,
+        path: String,
+        full: String,
+    },
 }
 
 pub struct Draw<'a> {
@@ -199,16 +208,23 @@ pub fn settings_view(
         marks(facts, draw, window, cx),
         browsers(facts, draw, window, cx),
         sites(facts, draw, cx),
-        data(facts, draw, cx),
+        data(facts, draw, window, cx),
     ]
 }
 
-fn with_refusal(body: Div, refusal: Option<String>, palette: &Palette) -> Div {
+fn with_refusal(body: Div, group: Group, facts: &Facts<'_>, draw: &Draw<'_>) -> Div {
+    let refusal = facts
+        .refusal
+        .as_ref()
+        .filter(|(refused, _)| {
+            *refused == group && !(group == Group::Browsers && facts.form.adding)
+        })
+        .map(|(_, refusal)| said(refusal, "group-refusal", facts, draw));
     v_flex()
         .gap(SPACE_M)
         .child(body)
-        .when_some(refusal, |this, line| {
-            this.child(div().px(SPACE_XL).child(refusal_line(line, palette)))
+        .when_some(refusal, |this, refusal| {
+            this.child(div().px(SPACE_XL).child(refusal))
         })
 }
 
@@ -234,6 +250,7 @@ fn icon_button(
         palette: *draw.palette,
         click,
         tip: Rc::clone(draw.tip),
+        with: None,
     }
 }
 
@@ -242,6 +259,61 @@ fn tipped(
     owner: &str,
     text: String,
     mono: Option<SharedString>,
+    tip: &OnTip,
+) -> Stateful<Div> {
+    tipped_as(element, owner, text, (mono, Width::Fit), tip)
+}
+
+fn path_at(owner: &str, window: &mut Window, cx: &mut App) -> Entity<Bounds<Pixels>> {
+    window.use_keyed_state(SharedString::from(format!("{owner}-at")), cx, |_, _| {
+        Bounds::default()
+    })
+}
+
+fn remember(at: &Entity<Bounds<Pixels>>, over: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    if *at.read(cx) != over {
+        at.update(cx, |at, _| *at = over);
+        window.refresh();
+    }
+}
+
+fn path_tip(owner: &str, text: &str, over: Bounds<Pixels>, mono: &SharedString, side: Side) -> Tip {
+    let mut tip = Tip::above(
+        TipOwner::Button(SharedString::from(owner.to_owned())),
+        text.to_owned(),
+        over,
+    );
+    tip.mono = Some(mono.clone());
+    tip.side = side;
+    tip
+}
+
+fn tipped_path(
+    element: Stateful<Div>,
+    owner: &str,
+    path: String,
+    mono: &SharedString,
+    tip: &OnTip,
+) -> Stateful<Div> {
+    let hidden = Tip::above(
+        TipOwner::Button(SharedString::from(owner.to_owned())),
+        path.clone(),
+        Bounds::default(),
+    );
+    let hide = Rc::clone(tip);
+    tipped_as(element, owner, path, (Some(mono.clone()), Width::Fit), tip).on_mouse_down(
+        MouseButton::Left,
+        move |_, window, cx| {
+            hide(false, hidden.clone(), window, cx);
+        },
+    )
+}
+
+fn tipped_as(
+    element: Stateful<Div>,
+    owner: &str,
+    text: String,
+    (mono, width): (Option<SharedString>, Width),
     tip: &OnTip,
 ) -> Stateful<Div> {
     let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
@@ -253,6 +325,7 @@ fn tipped(
         .on_hover(move |hovered, window, cx| {
             let mut shown = Tip::above(owner.clone(), text.clone(), bounds.get());
             shown.mono.clone_from(&mono);
+            shown.width = width;
             tip(*hovered, shown, window, cx);
         })
 }
@@ -338,11 +411,7 @@ fn general(
     group(
         "General",
         None,
-        with_refusal(
-            boxed(rows, palette),
-            facts.form.refusal_for(Group::General),
-            palette,
-        ),
+        with_refusal(boxed(rows, palette), Group::General, facts, draw),
         palette,
     )
 }
@@ -425,7 +494,7 @@ fn marks(
                                             emphasis: Vec::new(),
                                             matching: false,
                                             stand_in: false,
-                                            cut: false,
+                                            fit: Fit::Whole,
                                         },
                                     },
                                     palette,
@@ -474,11 +543,7 @@ fn marks(
     group(
         "Profiles an organisation manages",
         None,
-        with_refusal(
-            v_flex().child(body),
-            facts.form.refusal_for(Group::Marks),
-            palette,
-        ),
+        with_refusal(v_flex().child(body), Group::Marks, facts, draw),
         palette,
     )
 }
@@ -588,40 +653,65 @@ fn browsers(
             "{PROGRAM}\n{}\n{DATA_FOLDER}\n{}",
             added.program, added.data_folder
         );
-        let text = tipped(
-            v_flex()
-                .id(SharedString::from(format!("browser-paths-{}", id.0)))
-                .flex_1()
-                .min_w_0()
-                .child(div().truncate().child(shown(&added.name)))
-                .child(
-                    div()
-                        .whitespace_nowrap()
-                        .overflow_hidden()
-                        .font_family(facts.mono.clone())
-                        .text_size(SMALL)
-                        .text_color(palette.secondary)
-                        .child(added.program_shown.clone()),
-                ),
-            &format!("browser-paths-{}", id.0),
-            details,
-            Some(facts.mono.clone()),
-            draw.tip,
+        let owner = format!("browser-paths-{}", id.0);
+        let at = path_at(&owner, window, cx);
+        let measured = at.clone();
+        let hovered = at.clone();
+        let tip = Rc::clone(draw.tip);
+        let (hover_details, mono) = (details.clone(), facts.mono.clone());
+        let cut = added.program_shown != shown(&added.program);
+        let below = cut.then(|| path_tip(&owner, &details, *at.read(cx), &facts.mono, Side::Above));
+        let icon_keyed = keyed(
+            &held(&SharedString::from(browser_icon_button(id)), window, cx)
+                .read(cx)
+                .focus,
+            window,
         );
+        let text = v_flex()
+            .id(SharedString::from(owner.clone()))
+            .flex_1()
+            .min_w_0()
+            .child(div().truncate().child(shown(&added.name)))
+            .child(
+                div()
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .font_family(facts.mono.clone())
+                    .text_size(SMALL)
+                    .text_color(palette.secondary)
+                    .on_prepaint(move |over, window, cx| remember(&measured, over, window, cx))
+                    .child(added.program_shown.clone()),
+            )
+            .on_hover(move |hovering, window, cx| {
+                let shown = path_tip(
+                    &owner,
+                    &hover_details,
+                    *hovered.read(cx),
+                    &mono,
+                    Side::Above,
+                );
+                tip(*hovering, shown, window, cx);
+            })
+            .when_some(below.clone().filter(|_| icon_keyed), |this, below| {
+                this.child(tip_layer(&below, palette, window, cx))
+            });
         rows.push(
             row(true)
                 .child(icon)
                 .child(text)
-                .child(icon_button(
-                    browser_trash(id),
-                    IconName::Trash,
-                    format!("Remove {}", shown(&added.name)),
-                    true,
-                    draw,
-                    clicked(cx, move |picker, window, cx| {
-                        picker.remove_browser(id, window, cx);
-                    }),
-                ))
+                .child(IconButton {
+                    with: below,
+                    ..icon_button(
+                        browser_trash(id),
+                        IconName::Trash,
+                        format!("Remove {}", shown(&added.name)),
+                        true,
+                        draw,
+                        clicked(cx, move |picker, window, cx| {
+                            picker.remove_browser(id, window, cx);
+                        }),
+                    )
+                })
                 .when(opened, |this| {
                     this.child(icon_menu(id, facts, draw, window, cx))
                 })
@@ -632,9 +722,6 @@ fn browsers(
     if rows.is_empty() && !adding {
         rows.push(quiet_line("No browser is added by hand.", palette));
     }
-    let refusal = (!adding)
-        .then(|| facts.form.refusal_for(Group::Browsers))
-        .flatten();
     let plus = icon_button(
         ADD_BROWSER,
         IconName::Plus,
@@ -668,7 +755,7 @@ fn browsers(
             }
             .into_any_element(),
         ),
-        with_refusal(body, refusal, palette),
+        with_refusal(body, Group::Browsers, facts, draw),
         palette,
     )
 }
@@ -798,6 +885,31 @@ fn form(
         };
         let state = facts.form.field(path);
         let filled = !state.read(cx).value().is_empty();
+        let cut = facts.fields[match path {
+            PathField::Program => 0,
+            PathField::DataFolder => 1,
+            PathField::Icon => 2,
+        }]
+        .clone()
+        .map(|kept| {
+            let owner = format!("{id}-path");
+            tipped_path(
+                div()
+                    .id(SharedString::from(owner.clone()))
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .font_family(facts.mono.clone())
+                    .child(kept),
+                &owner,
+                shown(&state.read(cx).value()),
+                &facts.mono,
+                draw.tip,
+            )
+            .into_any_element()
+        });
         let (lead, trail) = if path == PathField::Icon {
             let clear_id = SharedString::from("clear-icon");
             let clear_focus = tab_stop(&clear_id, window, cx);
@@ -851,6 +963,7 @@ fn form(
                     ringed: draw.rings(state),
                     lead,
                     trail,
+                    cut,
                 },
                 palette,
                 window,
@@ -873,21 +986,12 @@ fn form(
         path_row(PathField::DataFolder),
         path_row(PathField::Icon),
     ];
-    if let Some((line, full)) = facts.refusal.clone() {
+    if let Some((Group::Browsers, refusal)) = facts.refusal.as_ref() {
+        let said = said(refusal, "form-refusal", facts, draw);
         rows.push(
             form_row()
                 .child(div().w(FORM_LABEL).flex_shrink_0())
-                .child(tipped(
-                    div()
-                        .id("form-refusal")
-                        .flex_1()
-                        .min_w_0()
-                        .child(refusal_line(line, palette)),
-                    "form-refusal",
-                    full,
-                    None,
-                    draw.tip,
-                ))
+                .child(said)
                 .child(div().w(ICON_BUTTON).flex_shrink_0())
                 .into_any_element(),
         );
@@ -922,6 +1026,58 @@ fn form(
             .into_any_element(),
     );
     rows
+}
+
+fn said(refusal: &Said, id: &str, facts: &Facts<'_>, draw: &Draw<'_>) -> AnyElement {
+    let palette = draw.palette;
+    match refusal {
+        Said::Plain(line) => refusal_line(line.clone(), palette).into_any_element(),
+        Said::Line { shown, full } => tipped(
+            div()
+                .id(SharedString::from(id.to_owned()))
+                .flex_1()
+                .min_w_0()
+                .child(refusal_line(shown.clone(), palette)),
+            id,
+            full.clone(),
+            None,
+            draw.tip,
+        )
+        .into_any_element(),
+        Said::Path { lines, path, full } => {
+            let owner = format!("{id}-path");
+            let named = div()
+                .id(SharedString::from(owner.clone()))
+                .flex_shrink_0()
+                .child(lines.path.clone());
+            let named = if lines.cut {
+                tipped_path(named, &owner, path.clone(), &facts.mono, draw.tip)
+            } else {
+                named
+            };
+            let said = v_flex()
+                .id(SharedString::from(id.to_owned()))
+                .flex_1()
+                .min_w_0()
+                .text_size(SMALL)
+                .line_height(LINE)
+                .text_color(palette.error)
+                .when_some(lines.above.clone(), ParentElement::child)
+                .child(
+                    h_flex()
+                        .whitespace_nowrap()
+                        .child(lines.before.clone())
+                        .child(named)
+                        .child(lines.after.clone()),
+                )
+                .when_some(lines.below.clone(), ParentElement::child);
+            if lines.cut {
+                said.into_any_element()
+            } else {
+                tipped(said, id, full.clone(), None, draw.tip).into_any_element()
+            }
+        }
+    }
 }
 
 fn form_row() -> Div {
@@ -1038,50 +1194,75 @@ fn sites(facts: &Facts<'_>, draw: &Draw<'_>, cx: &Context<Picker>) -> AnyElement
     group(
         "Sites that always open in a profile",
         None,
-        with_refusal(
-            boxed(rows, palette),
-            facts.form.refusal_for(Group::Sites),
-            palette,
-        ),
+        with_refusal(boxed(rows, palette), Group::Sites, facts, draw),
         palette,
     )
 }
 
-fn data(facts: &Facts<'_>, draw: &Draw<'_>, cx: &Context<Picker>) -> AnyElement {
+fn data(
+    facts: &Facts<'_>,
+    draw: &Draw<'_>,
+    window: &mut Window,
+    cx: &mut Context<Picker>,
+) -> AnyElement {
     let palette = draw.palette;
+    let at = path_at("data-folder-path", window, cx);
     let line = facts.data_folder.as_ref().map_or_else(
         || quiet_line(facts.unknown_folder.clone(), palette),
-        |path| {
-            row(false)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_family(facts.mono.clone())
-                        .text_size(SMALL)
-                        .line_height(LINE)
-                        .child(path.clone()),
+        |(shown, whole)| {
+            let measured = at.clone();
+            let below = (shown != whole).then(|| {
+                path_tip(
+                    "data-folder-path",
+                    whole,
+                    *at.read(cx),
+                    &facts.mono,
+                    Side::Above,
                 )
-                .child(icon_button(
-                    OPEN_DATA_FOLDER,
-                    IconName::FolderOpen,
-                    "Open the data folder",
-                    false,
-                    draw,
-                    clicked(cx, |picker, _, cx| picker.open_data_folder(cx)),
-                ))
+            });
+            let path = div()
+                .id("data-folder-path")
+                .on_prepaint(move |over, window, cx| remember(&measured, over, window, cx))
+                .flex_1()
+                .min_w_0()
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .font_family(facts.mono.clone())
+                .text_size(SMALL)
+                .line_height(LINE)
+                .child(shown.clone());
+            row(false)
+                .map(|this| {
+                    if shown == whole {
+                        this.child(path)
+                    } else {
+                        this.child(tipped_path(
+                            path,
+                            "data-folder-path",
+                            whole.clone(),
+                            &facts.mono,
+                            draw.tip,
+                        ))
+                    }
+                })
+                .child(IconButton {
+                    with: below,
+                    ..icon_button(
+                        OPEN_DATA_FOLDER,
+                        IconName::FolderOpen,
+                        "Open the data folder",
+                        false,
+                        draw,
+                        clicked(cx, |picker, _, cx| picker.open_data_folder(cx)),
+                    )
+                })
                 .into_any_element()
         },
     );
     group(
         "Where the data is kept",
         None,
-        with_refusal(
-            boxed(vec![line], palette),
-            facts.form.refusal_for(Group::Data),
-            palette,
-        ),
+        with_refusal(boxed(vec![line], palette), Group::Data, facts, draw),
         palette,
     )
 }

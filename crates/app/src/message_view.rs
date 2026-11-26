@@ -14,10 +14,11 @@ use gpui_kit::{
 use crate::address::{Address, fitted, fitted_middle};
 use crate::controls::{press_keeps_focus, ring};
 use crate::measure;
-use crate::message::{Message, Slot};
+use crate::message::{Lines, Message, Slot, card_lines};
 use crate::metrics::{
     CARD, CARD_GAP, CARD_INSET, CARD_INSET_BESIDE_BUTTON, CARD_RADIUS, CHECK_EDGE, CHECK_GAP,
-    CHECK_INSET, CHECK_MARK, FOCUS_RING, GUTTER, ICON, ICON_BUTTON, LINE, RADIUS, RADIUS_XS, TEXT,
+    CHECK_INSET, CHECK_MARK, FOCUS_RING, GUTTER, ICON, ICON_BUTTON, LINE, RADIUS, RADIUS_XS,
+    SPACE_L, SPACE_S, TEXT,
 };
 use crate::palette::Palette;
 
@@ -25,6 +26,7 @@ pub const ALWAYS_USE: &str = "Always use this profile";
 pub const DISMISS: &str = "Dismiss";
 const OPEN_LINK: &str = "Choose a profile to open";
 const TURN_AT_REST: f32 = std::f32::consts::FRAC_PI_6;
+const CARD_LINES: usize = 2;
 
 pub enum Content {
     Link { address: Address, always: bool },
@@ -35,6 +37,7 @@ pub struct CardLook {
     pub index: usize,
     pub slot: Slot,
     pub content: Content,
+    pub lines: Lines,
 }
 
 pub type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -63,6 +66,7 @@ pub fn card(look: CardLook, palette: &Palette, handlers: CardHandlers) -> AnyEle
         dismiss,
     } = handlers;
     let error = matches!(look.content, Content::Text(_)) && !look.slot.neutral();
+    let wraps = look.lines != Lines::One;
     let name = match &look.content {
         Content::Link { address, .. } => format!(
             "{OPEN_LINK} {}{}{}",
@@ -96,22 +100,43 @@ pub fn card(look: CardLook, palette: &Palette, handlers: CardHandlers) -> AnyEle
             .child(checkbox(always, &check, palette, toggle))
             .into_any_element(),
         Content::Text(message) => {
-            let tells = message.cause.is_some();
+            let tells = message.cause.is_some() || look.lines == Lines::Cut;
             div()
                 .id(("card-text", look.index))
                 .flex_1()
                 .min_w_0()
-                .truncate()
+                .map(|this| {
+                    if wraps {
+                        this.text_ellipsis().map(|mut this| {
+                            this.text_style().line_clamp = Some(CARD_LINES);
+                            this
+                        })
+                    } else {
+                        this.truncate()
+                    }
+                })
                 .text_color(palette.text)
                 .child(lead_and_text(&message, palette))
                 .when(tells, |this| this.on_hover(hover).on_prepaint(bounds))
                 .into_any_element()
         }
     };
+    let dismiss = dismiss.map(|button| {
+        div()
+            .flex_shrink_0()
+            .when(wraps, |this| this.mt(-SPACE_S))
+            .child(button)
+    });
     h_flex()
         .id(look.slot.id())
         .flex_shrink_0()
-        .h(CARD)
+        .map(|this| {
+            if wraps {
+                this.items_start().min_h(CARD).py(SPACE_L)
+            } else {
+                this.h(CARD)
+            }
+        })
         .pl(CARD_INSET)
         .pr(right_inset(dismiss.is_some()))
         .gap(CARD_GAP)
@@ -259,6 +284,23 @@ fn body_room(window: &Window, dismissible: bool) -> Pixels {
         - CARD_GAP
         - button
         - right_inset(dismissible)
+}
+
+#[must_use]
+pub fn text_lines(
+    message: &Message,
+    dismissible: bool,
+    family: &SharedString,
+    window: &Window,
+) -> Lines {
+    card_lines(measure::lines(
+        &shown(message),
+        message.lead.len(),
+        TEXT,
+        family,
+        body_room(window, dismissible),
+        window,
+    ))
 }
 
 fn width(text: &str, weight: FontWeight, family: &SharedString, window: &Window) -> Pixels {

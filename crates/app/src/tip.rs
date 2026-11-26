@@ -11,7 +11,7 @@ use gpui_kit::{
 use crate::measure;
 use crate::metrics::{
     LINE, RADIUS, RADIUS_XS, SMALL, SPACE_L, SPACE_M, SPACE_S, SPACE_XS, TIP_GAP, TIP_MARGIN,
-    TIP_MOST, TIP_PATHS,
+    TIP_MOST, TIP_PATH,
 };
 use crate::palette::Palette;
 pub use crate::tip_place::Side;
@@ -77,7 +77,7 @@ fn estimated(tip: &Tip, window: &Window, cx: &App) -> Size<Pixels> {
         SPACE_M + SPACE_XS * 2. + measure(key, FontWeight::MEDIUM)
     });
     let most = match (&tip.mono, tip.width) {
-        (Some(_), _) => TIP_PATHS,
+        (Some(_), _) => TIP_PATH,
         (None, Width::Most(width) | Width::Fixed(width)) => width,
         (None, Width::Fit) => TIP_MOST,
     };
@@ -159,7 +159,7 @@ pub fn tip_layer(tip: &Tip, palette: &Palette, window: &Window, cx: &App) -> Any
             .child(
                 h_flex()
                     .map(|this| match (&tip.mono, tip.width) {
-                        (Some(mono), _) => this.max_w(TIP_PATHS).font_family(mono.clone()),
+                        (Some(mono), _) => this.max_w(TIP_PATH).font_family(mono.clone()),
                         (None, Width::Fixed(width)) => this.w(width),
                         (None, Width::Most(width)) => this.max_w(width),
                         (None, Width::Fit) => this.max_w(TIP_MOST),

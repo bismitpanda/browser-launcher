@@ -4,6 +4,7 @@ mod tests;
 use gpui_kit::SharedString;
 
 use crate::link::Pending;
+use crate::notice::told;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
@@ -154,4 +155,29 @@ pub fn stacked<'a>(held: Held, events: &Events, link: Option<&'a Pending>) -> Ve
         body: Body::Link(pending),
     }));
     cards
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lines {
+    One,
+    Two,
+    Cut,
+}
+
+#[must_use]
+pub const fn card_lines(wrapped: usize) -> Lines {
+    match wrapped {
+        0 | 1 => Lines::One,
+        2 => Lines::Two,
+        _ => Lines::Cut,
+    }
+}
+
+#[must_use]
+pub fn card_tip(message: &Message, lines: Lines) -> Option<String> {
+    if lines == Lines::Cut {
+        Some(told(message))
+    } else {
+        message.cause.clone()
+    }
 }

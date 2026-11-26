@@ -4,7 +4,7 @@ mod views;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, is_separator};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -38,7 +38,7 @@ use gpui_kit::{
 };
 
 use crate::action::{Hint, OPEN};
-use crate::address::{fitted_keeping_end, fitted_longest_word};
+use crate::address::{fitted_halves, fitted_keeping_end, fitted_longest_word, fitted_path};
 use crate::avatar::{Avatar, avatar, initials, swatch};
 use crate::controls::{
     IconButton, Look as ButtonLook, OnClick, OnTip, TextButton, Tone, keyed, ring,
@@ -57,31 +57,34 @@ use crate::images::Images;
 use crate::keys::{self, MENU, Place, SETTINGS, cap};
 use crate::link::{BARE_START_GRACE, Opened, Pending};
 use crate::mark::{in_footer, on_tile};
-use crate::message::{Body, Card, Events, Held, Message, Slot, stacked};
+use crate::message::{Body, Card, Events, Held, Lines, Message, Slot, card_tip, stacked};
 use crate::message_view::{
     CardHandlers, CardLook, Check, Content, DISMISS, card, fitted_address, fitted_message,
+    text_lines,
 };
 use crate::metrics::{
-    AVATAR, BADGE, DOMAIN, FIELD_ICON, FILTER_MOST, FORM_LABEL, GUTTER, HAIRLINE, HEADING, ICON,
-    ICON_BUTTON, LINE, MINI_AVATAR, NAME_TILE_LIFT, RADIUS, REASON_ICON, SEARCH_LEAST,
-    SENTENCE_MOST, SMALL, SPACE_2XL, SPACE_2XS, SPACE_3XL, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS,
-    TEXT, TILE_HEIGHT, TIP_MARGIN, TIP_SKIPPED, TIP_WIDE, VIEW_COLUMN, VIEW_HEADER,
-    columns as columns_for, submenu_width,
+    AVATAR, BADGE, CLEAR, DOMAIN, FIELD_ICON, FILTER_LABEL, FILTER_MOST, FORM_LABEL, GUTTER,
+    HAIRLINE, HEADING, ICON, ICON_BUTTON, LINE, MINI_AVATAR, NAME_TILE_LIFT, RADIUS, REASON_ICON,
+    SEARCH_LEAST, SENTENCE_MOST, SMALL, SPACE_2XL, SPACE_2XS, SPACE_3XL, SPACE_L, SPACE_M, SPACE_S,
+    SPACE_XL, SPACE_XS, TEXT, TILE_HEIGHT, TIP_MARGIN, TIP_SKIPPED, TIP_WIDE, VIEW_COLUMN,
+    VIEW_HEADER, columns as columns_for, submenu_width,
 };
-use crate::more_menu::{MoreMenu, OnMore, more_layer};
-use crate::name::NameLines;
+use crate::more_menu::{
+    Folded, MoreMenu, OnMore, label_room as more_label_room, more_layer, row_owner,
+};
+use crate::name::{Fit, NameLines};
 use crate::notice::{
     self, explained, handed_refusal, unclaimed, unfonted, unplaced, unread, unreadable,
 };
 use crate::palette::{self, Palette};
 use crate::placement::{frame, framing};
-use crate::preferences::data_folder_line;
+use crate::preferences::{data_folder_line, refusal_lines};
 use crate::progress::{
     Pending as Waited, Progress, SHOWN_AFTER, SLOW, chosen, dismissed, progress,
 };
 use crate::reading::{Reach, Unread, unread as unread_reason};
 use crate::settings_view::{
-    self, Added, Draw, Facts, Group, Rule, Sample, SettingsForm, settings_view,
+    self, Added, Draw, Facts, Group, PathField, Rule, Said, Sample, SettingsForm, settings_view,
 };
 use crate::text::{label, shown as cleaned};
 use crate::tile::{Face, Handlers, Look, Name, name_lines, tile};
@@ -845,6 +848,7 @@ impl Picker {
             let menu = MoreMenu {
                 cursor: chosen.unwrap_or_default(),
                 scroll: ScrollHandle::new(),
+                lit: Rc::default(),
             };
             if keyboard || chosen.is_some() {
                 menu.scroll.scroll_to_item(menu.cursor);
@@ -1295,7 +1299,12 @@ impl Picker {
                 Added {
                     id: browser.id,
                     name: browser.name.clone(),
-                    program_shown: fitted_keeping_end(&cleaned(&program), path_room, measure_mono),
+                    program_shown: fitted_path(
+                        &cleaned(&program),
+                        is_separator,
+                        path_room,
+                        measure_mono,
+                    ),
                     program,
                     data_folder: browser.data_dir.display().to_string(),
                     icon: session
@@ -1350,20 +1359,51 @@ impl Picker {
         let form_room = VIEW_COLUMN - SPACE_XL * 3. - FORM_LABEL - ICON_BUTTON - SPACE_S;
         let measure_small =
             |text: &str| measure::width(text, SMALL, FontWeight::NORMAL, &family, window);
-        let refusal = self
-            .settings
-            .refusal
-            .as_ref()
-            .filter(|(group, _)| *group == Group::Browsers && self.settings.adding)
-            .map(|(_, line)| {
-                let line = cleaned(line);
-                if measure_small(&line) <= form_room * 2. {
-                    (line.clone(), line)
-                } else {
-                    (fitted_longest_word(&line, form_room, measure_small), line)
-                }
-            });
+        let adding = self.settings.adding;
+        let refusal = self.settings.refusal.as_ref().map(|(group, refusal)| {
+            let form = *group == Group::Browsers && adding;
+            let room = if form {
+                form_room
+            } else {
+                VIEW_COLUMN - SPACE_XL * 2.
+            };
+            if let Some(lines) = refusal_lines(refusal, is_separator, room, measure_small) {
+                let path = refusal
+                    .path
+                    .clone()
+                    .map_or_else(String::new, |path| refusal.line[path].to_owned());
+                let said = Said::Path {
+                    lines,
+                    path,
+                    full: cleaned(&refusal.line),
+                };
+                return (*group, said);
+            }
+            if !form {
+                return (*group, Said::Plain(refusal.line.clone()));
+            }
+            let line = cleaned(&refusal.line);
+            let shown = if measure_small(&line) <= form_room * 2. {
+                line.clone()
+            } else {
+                fitted_longest_word(&line, form_room, measure_small)
+            };
+            (*group, Said::Line { shown, full: line })
+        });
+        let field_room = form_room - HAIRLINE * 2. - SPACE_L * 2.;
+        let fields = [PathField::Program, PathField::DataFolder, PathField::Icon].map(|path| {
+            let state = self.settings.field(path).read(cx);
+            let value = cleaned(&state.value());
+            let room = if path == PathField::Icon {
+                field_room + SPACE_L - SPACE_XS - FIELD_ICON - SPACE_M * 2. - CLEAR
+            } else {
+                field_room
+            };
+            let shown = fitted_path(&value, is_separator, room, measure_mono);
+            (!state.focus_handle(cx).is_focused(window) && shown != value).then_some(shown)
+        });
         let launcher_dir = session.launcher_dir();
+        let data_room = VIEW_COLUMN - SPACE_XL * 2. - SPACE_S - ICON_BUTTON;
         let facts = Facts {
             theme: session.settings().theme,
             close: session.settings().close_after_launch,
@@ -1371,7 +1411,14 @@ impl Picker {
             sample,
             added,
             rules,
-            data_folder: launcher_dir.map(|dir| dir.display().to_string()),
+            data_folder: launcher_dir.map(|dir| {
+                let whole = cleaned(&dir.display().to_string());
+                (
+                    fitted_path(&whole, is_separator, data_room, measure_mono),
+                    whole,
+                )
+            }),
+            fields,
             unknown_folder: data_folder_line(launcher_dir),
             form: &self.settings,
             preview,
@@ -1658,9 +1705,13 @@ impl Picker {
         let muted = palette.secondary;
         let every = entries(layout);
         let measure = |text: &str| measure::width(text, TEXT, FontWeight::MEDIUM, &family, window);
-        let widths: Vec<Pixels> = every
+        let labels: Vec<String> = every
             .iter()
-            .map(|entry| segment_width(measure(&entry.label)))
+            .map(|entry| fitted_halves(&entry.label, FILTER_LABEL, measure))
+            .collect();
+        let widths: Vec<Pixels> = labels
+            .iter()
+            .map(|label| segment_width(measure(label)))
             .collect();
         let room = (window.viewport_size().width - GUTTER * 2. - SEARCH_LEAST - SPACE_XL)
             .min(FILTER_MOST)
@@ -1678,15 +1729,43 @@ impl Picker {
             toggle: Rc::clone(&toggle_more),
             bounds: Rc::clone(more_bounds),
         });
+        let measure_row =
+            |text: &str| measure::width(text, TEXT, FontWeight::NORMAL, &family, window);
+        let folded_labels: Vec<String> = folded
+            .iter()
+            .map(|entry| {
+                let room = more_label_room(entry.filter == *filter);
+                fitted_halves(&entry.label, room, measure_row)
+            })
+            .collect();
+        let keyed_row = more.as_ref().and_then(|menu| {
+            let entry = folded.get(menu.cursor)?;
+            let lit = menu.lit.get();
+            (window.last_input_was_keyboard()
+                && lit != Bounds::default()
+                && folded_labels.get(menu.cursor) != Some(&entry.label))
+            .then(|| {
+                tip_layer(
+                    &Tip::above(row_owner(menu.cursor), entry.label.clone(), lit),
+                    &palette,
+                    window,
+                    cx,
+                )
+            })
+        });
         let more_menu = more.as_ref().map(|menu| {
             more_layer(
                 menu,
-                folded,
-                *filter,
+                Folded {
+                    entries: folded,
+                    labels: &folded_labels,
+                    selected: *filter,
+                },
                 more_bounds.get(),
                 window.viewport_size(),
                 &palette,
                 &on_more,
+                tip,
             )
         });
         let top = top_row(
@@ -1694,6 +1773,8 @@ impl Picker {
             search.read(cx).value().is_empty(),
             Filters {
                 entries: &every[..shown_entries],
+                labels: &labels[..shown_entries],
+                tip,
                 selected: *filter,
                 select: &select,
                 more: more_segment,
@@ -1751,6 +1832,7 @@ impl Picker {
         shown_children.push(footer(detail, hints, buttons, &palette, tip, cx).into_any_element());
         shown_children.extend(menu);
         shown_children.extend(more_menu);
+        shown_children.extend(keyed_row);
         shown_children
     }
 }
@@ -1875,7 +1957,7 @@ fn tile_element(
     };
     let mark = on_tile(profile.is_managed, drawing.mark);
     let marked = mark == crate::mark::Mark::BeforeName;
-    let NameLines { text, kept, cut } =
+    let NameLines { text, kept, fit } =
         drawing
             .names
             .lines(&labelled.text, marked, window, drawing.family);
@@ -1904,7 +1986,7 @@ fn tile_element(
             emphasis,
             matching: drawing.matching,
             stand_in: labelled.stand_in,
-            cut,
+            fit,
         },
     };
     let handlers = Handlers {
@@ -1915,7 +1997,7 @@ fn tile_element(
             picker.open_menu(menu_id.clone(), event.position, cx);
         }),
         hover: cx.listener(move |picker, hovered: &bool, _, cx| {
-            if cut {
+            if fit != Fit::Whole {
                 let mut tip = Tip::above(owner.clone(), full_name.clone(), hovered_bounds.get());
                 tip.lift = NAME_TILE_LIFT;
                 picker.hover_tip(*hovered, tip, cx);
@@ -2011,11 +2093,12 @@ impl Picker {
             .into_iter()
             .enumerate()
             .map(|(index, Card { slot, body })| {
-                let (content, cause) = match body {
+                let (content, cause, lines) = match body {
                     Body::Text(message) => {
-                        let cause = message.cause.clone();
                         let message = fitted_message(message, slot.dismissible(), family, window);
-                        (Content::Text(message), cause)
+                        let lines = text_lines(&message, slot.dismissible(), family, window);
+                        let cause = card_tip(&message, lines);
+                        (Content::Text(message), cause, lines)
                     }
                     Body::Link(pending) => (
                         Content::Link {
@@ -2023,6 +2106,7 @@ impl Picker {
                             always: pending.always,
                         },
                         None,
+                        Lines::One,
                     ),
                 };
                 let bounds = Rc::new(Cell::new(Bounds::default()));
@@ -2069,6 +2153,7 @@ impl Picker {
                                 picker.dismiss(slot, window, cx);
                             }),
                             tip: Rc::clone(tip),
+                            with: None,
                         }
                         .into_any_element()
                     }),
@@ -2078,6 +2163,7 @@ impl Picker {
                         index,
                         slot,
                         content,
+                        lines,
                     },
                     palette,
                     handlers,
@@ -2112,6 +2198,7 @@ impl Picker {
             palette: *palette,
             click: clicked(cx, open),
             tip: Rc::clone(tip),
+            with: None,
         }
         .into_any_element()
     }

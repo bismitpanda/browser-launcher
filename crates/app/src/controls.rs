@@ -40,14 +40,15 @@ pub struct IconButton {
     pub palette: Palette,
     pub click: OnClick,
     pub tip: OnTip,
+    pub with: Option<Tip>,
 }
 
-struct Held {
-    focus: FocusHandle,
-    bounds: Bounds<Pixels>,
+pub struct Held {
+    pub focus: FocusHandle,
+    pub bounds: Bounds<Pixels>,
 }
 
-fn held(id: &SharedString, window: &mut Window, cx: &mut App) -> Entity<Held> {
+pub fn held(id: &SharedString, window: &mut Window, cx: &mut App) -> Entity<Held> {
     window.use_keyed_state(id.clone(), cx, |_, cx| Held {
         focus: cx.focus_handle().tab_stop(true),
         bounds: Bounds::default(),
@@ -115,6 +116,7 @@ impl RenderOnce for IconButton {
             palette,
             click,
             tip,
+            with,
         } = self;
         let state = held(&id, window, cx);
         let (focus, over) = {
@@ -203,7 +205,14 @@ impl RenderOnce for IconButton {
             })
             .child(Icon::new(icon).size(ICON))
             .when(keyed, |this| {
-                this.child(tip_layer(&shown, &palette, window, cx))
+                let keyed_tip = match with {
+                    Some(mut with) => {
+                        with.text = format!("{}\n{}", shown.text, with.text).into();
+                        with
+                    }
+                    None => shown,
+                };
+                this.child(tip_layer(&keyed_tip, &palette, window, cx))
             })
     }
 }
@@ -330,6 +339,7 @@ pub struct Field<'a> {
     pub ringed: bool,
     pub lead: Option<AnyElement>,
     pub trail: Option<AnyElement>,
+    pub cut: Option<AnyElement>,
 }
 
 pub fn field(field: Field<'_>, palette: &Palette, window: &Window, cx: &App) -> Div {
@@ -342,6 +352,7 @@ pub fn field(field: Field<'_>, palette: &Palette, window: &Window, cx: &App) -> 
         ringed,
         lead,
         trail,
+        cut,
     } = field;
     let input = state.read(cx);
     let focused = input.focus_handle(cx).is_focused(window);
@@ -375,8 +386,19 @@ pub fn field(field: Field<'_>, palette: &Palette, window: &Window, cx: &App) -> 
                         .text_size(size)
                         .when_some(mono.clone(), Styled::font_family)
                         .when_some(paste, |input, paste| input.on_paste(pasting(state, paste)))
+                        .when(cut.is_some(), |input| input.opacity(0.))
                         .aria_label(label),
                 )
+                .when_some(cut, |this, cut| {
+                    this.child(
+                        h_flex()
+                            .absolute()
+                            .inset_0()
+                            .text_size(size)
+                            .text_color(palette.text)
+                            .child(cut),
+                    )
+                })
                 .when(empty, |this| {
                     this.child(
                         h_flex()

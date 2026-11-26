@@ -13,13 +13,14 @@ use gpui_kit::{
 };
 
 use crate::bounded::{Bound, bounded, pasting};
-use crate::controls::{keyed, press_keeps_focus, ring, tab_stop};
+use crate::controls::{OnTip, held, keyed, press_keeps_focus, ring, tab_stop};
 use crate::filter_row::Entry;
 use crate::metrics::{
     CONTROL, FILTER_LABEL, GUTTER, HAIRLINE, ICON, RADIUS, RADIUS_M, SEARCH_LEAST, SEARCH_TEXT,
     SEGMENT, SPACE_2XL, SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, TEXT,
 };
 use crate::palette::Palette;
+use crate::tip::{Tip, TipOwner, tip_layer};
 
 pub type Select = Rc<dyn Fn(&Filter, &mut Window, &mut App)>;
 pub type Toggle = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -41,6 +42,8 @@ pub struct More {
 
 pub struct Filters<'a> {
     pub entries: &'a [Entry],
+    pub labels: &'a [String],
+    pub tip: &'a OnTip,
     pub selected: Filter,
     pub select: &'a Select,
     pub more: Option<More>,
@@ -109,6 +112,8 @@ pub fn top_row(
 fn segments(filters: Filters<'_>, palette: &Palette) -> impl IntoElement {
     let Filters {
         entries,
+        labels,
+        tip,
         selected,
         select,
         more,
@@ -123,13 +128,21 @@ fn segments(filters: Filters<'_>, palette: &Palette) -> impl IntoElement {
         .gap(SPACE_XS)
         .rounded(RADIUS)
         .bg(palette.track)
-        .children(entries.iter().enumerate().map(|(index, entry)| Segment {
-            id: format!("filter-{index}").into(),
-            entry: entry.clone(),
-            chosen: entry.filter == selected,
-            palette: *palette,
-            select: Rc::clone(select),
-        }))
+        .children(
+            entries
+                .iter()
+                .zip(labels)
+                .enumerate()
+                .map(|(index, (entry, shown))| Segment {
+                    id: format!("filter-{index}").into(),
+                    entry: entry.clone(),
+                    shown: shown.clone(),
+                    tip: Rc::clone(tip),
+                    chosen: entry.filter == selected,
+                    palette: *palette,
+                    select: Rc::clone(select),
+                }),
+        )
         .children(more.map(|more| MoreSegment {
             more,
             palette: *palette,
@@ -139,6 +152,8 @@ fn segments(filters: Filters<'_>, palette: &Palette) -> impl IntoElement {
 struct Segment {
     id: SharedString,
     entry: Entry,
+    shown: String,
+    tip: OnTip,
     chosen: bool,
     palette: Palette,
     select: Select,
@@ -157,11 +172,22 @@ impl RenderOnce for Segment {
         let Self {
             id,
             entry,
+            shown,
+            tip,
             chosen,
             palette,
             select,
         } = self;
-        let focus = tab_stop(&id, window, cx);
+        let state = held(&id, window, cx);
+        let focus = state.read(cx).focus.clone();
+        let keyed = keyed(&focus, window);
+        let cut = shown != entry.label;
+        let whole = Tip::above(
+            TipOwner::Button(id.clone()),
+            entry.label.clone(),
+            state.read(cx).bounds,
+        );
+        let (hovering, measuring) = (state.clone(), state);
         let filter = entry.filter;
         press_keeps_focus(h_flex().id(id).track_focus(&focus))
             .relative()
@@ -190,13 +216,27 @@ impl RenderOnce for Segment {
                         .hover(move |style| style.text_color(text))
                 }
             })
-            .when(keyed(&focus, window), |this| {
+            .when(keyed, |this| {
                 let gap = if chosen { HAIRLINE } else { Pixels::ZERO };
                 this.child(ring(RADIUS_M, gap, &palette))
             })
             .on_click(move |_, window, cx| select(&filter, window, cx))
+            .on_prepaint(move |bounds, _, cx| {
+                measuring.update(cx, |held, _| held.bounds = bounds);
+            })
+            .when(cut, |this| {
+                let hovered_tip = whole.clone();
+                this.on_hover(move |hovered, window, cx| {
+                    let mut shown = hovered_tip.clone();
+                    shown.over = hovering.read(cx).bounds;
+                    tip(*hovered, shown, window, cx);
+                })
+            })
             .child(Icon::new(entry.icon).size(ICON))
-            .child(div().max_w(FILTER_LABEL).truncate().child(entry.label))
+            .child(div().whitespace_nowrap().child(shown))
+            .when(cut && keyed, |this| {
+                this.child(tip_layer(&whole, &palette, window, cx))
+            })
     }
 }
 

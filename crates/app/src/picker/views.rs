@@ -23,10 +23,10 @@ use crate::folders::{filed_count, folder_refusal, icon_index, stepped_icon};
 use crate::folders_view::{Chooser, IconFor, NEW_FOLDER_ICON, delete_button, rename_button};
 use crate::images::decodes;
 use crate::notice::{
-    Undone, added_browser, chooser_line, dead_rule, deleted_folder, edit_line, not_undone,
-    removed_browser, removed_rule, unopened_line,
+    Undone, added_browser, chooser_line, dead_rule, deleted_folder, not_undone, removed_browser,
+    removed_rule, unopened_line,
 };
-use crate::preferences::{browser_refusal, browser_to_add};
+use crate::preferences::{browser_refusal, browser_to_add, edit_refusal};
 use crate::settings_view::{
     ADD_BROWSER, CHOOSE_ICON, Group, OPEN_DATA_FOLDER, PathField, browser_trash, rule_trash,
 };
@@ -489,7 +489,7 @@ impl Picker {
         let adding = match browser_to_add(&program, &data_folder, &icon) {
             Ok(adding) => adding,
             Err(line) => {
-                self.settings.refusal = Some((Group::Browsers, line.to_owned()));
+                self.settings.refusal = Some((Group::Browsers, line.into()));
                 cx.notify();
                 return;
             }
@@ -589,7 +589,7 @@ impl Picker {
                 );
             }
             Err(error) => {
-                self.settings.refusal = Some((Group::Browsers, edit_line(&error)));
+                self.settings.refusal = Some((Group::Browsers, edit_refusal(&error)));
             }
         }
         cx.notify();
@@ -632,7 +632,7 @@ impl Picker {
                     }
                 }
             }
-            Err(error) => self.settings.refusal = Some((Group::Sites, edit_line(&error))),
+            Err(error) => self.settings.refusal = Some((Group::Sites, edit_refusal(&error))),
         }
         cx.notify();
     }
@@ -701,11 +701,12 @@ impl Picker {
                     }
                     Ok(Err(error)) => {
                         picker.settings.refusal =
-                            Some((Group::Browsers, chooser_line(error.as_ref())));
+                            Some((Group::Browsers, chooser_line(error.as_ref()).into()));
                         cx.notify();
                     }
                     Err(error) => {
-                        picker.settings.refusal = Some((Group::Browsers, chooser_line(&error)));
+                        picker.settings.refusal =
+                            Some((Group::Browsers, chooser_line(&error).into()));
                         cx.notify();
                     }
                 })
@@ -721,7 +722,7 @@ impl Picker {
         self.settings.refusal = opener()
             .open_folder(folder)
             .err()
-            .map(|error| (Group::Data, unopened_line(&error)));
+            .map(|error| (Group::Data, unopened_line(&error).into()));
         cx.notify();
     }
 
@@ -759,16 +760,19 @@ impl Picker {
                 }
             }
             Ok(Err(error)) => {
-                self.settings.refusal = Some((Group::Browsers, chooser_line(error.as_ref())));
+                self.settings.refusal =
+                    Some((Group::Browsers, chooser_line(error.as_ref()).into()));
             }
-            Err(error) => self.settings.refusal = Some((Group::Browsers, chooser_line(&error))),
+            Err(error) => {
+                self.settings.refusal = Some((Group::Browsers, chooser_line(&error).into()));
+            }
         }
         cx.notify();
     }
 
     fn edit_settings(&mut self, edit: &SettingsEdit, group: Group, cx: &mut Context<Self>) -> bool {
         let refused = self.session.edit_settings(edit).err();
-        self.settings.refusal = refused.as_ref().map(|error| (group, edit_line(error)));
+        self.settings.refusal = refused.as_ref().map(|error| (group, edit_refusal(error)));
         cx.notify();
         refused.is_none()
     }
