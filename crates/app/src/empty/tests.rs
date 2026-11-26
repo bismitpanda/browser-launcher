@@ -106,6 +106,7 @@ fn a_machine_where_no_browser_was_found_says_so_and_offers_to_add_one_by_hand() 
             sentence: "No browser was found in the usual places on this computer.".to_owned(),
             detail: None,
             remedy: Some(Remedy::AddBrowser),
+            gear: false,
         })
     );
 }
@@ -125,6 +126,7 @@ fn browsers_found_without_a_profile_are_named_and_asked_for_one() {
                     .to_owned()
             ),
             remedy: None,
+            gear: true,
         })
     );
 }
@@ -158,6 +160,7 @@ fn browsers_whose_profiles_could_not_be_read_are_named_each_once_and_offer_their
                 .to_owned(),
             detail: Some("Point at a browser to see what to do.".to_owned()),
             remedy: None,
+            gear: true,
         })
     );
 }
@@ -168,6 +171,19 @@ fn one_browser_whose_profiles_could_not_be_read_is_told_in_the_singular() {
         alone(&[browser("Kestrel")], &[], &["Kestrel"]).map(|alone| alone.sentence),
         Some("Kestrel was found, but its profiles could not be read.".to_owned())
     );
+}
+
+#[test]
+fn every_empty_window_but_the_one_with_no_browser_shows_the_settings_gear() {
+    let found = [browser("Kestrel")];
+    let gears = [
+        alone(&[], &[], &[]),
+        alone(&found, &[], &[]),
+        alone(&found, &[], &["Kestrel"]),
+    ]
+    .map(|alone| alone.map(|alone| alone.gear));
+
+    assert_eq!(gears, [Some(false), Some(true), Some(true)]);
 }
 
 #[test]

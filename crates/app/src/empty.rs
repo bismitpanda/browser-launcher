@@ -25,6 +25,7 @@ pub struct Alone {
     pub sentence: String,
     pub detail: Option<String>,
     pub remedy: Option<Remedy>,
+    pub gear: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +55,7 @@ pub fn alone(browsers: &[Browser], profiles: &[Profile], unread: &[&str]) -> Opt
             sentence: "No browser was found in the usual places on this computer.".to_owned(),
             detail: None,
             remedy: Some(Remedy::AddBrowser),
+            gear: false,
         });
     }
     let mut unread_names: Vec<&str> = Vec::new();
@@ -76,6 +78,7 @@ pub fn alone(browsers: &[Browser], profiles: &[Profile], unread: &[&str]) -> Opt
             ),
             detail: Some("Point at a browser to see what to do.".to_owned()),
             remedy: None,
+            gear: true,
         });
     }
     let mut names: Vec<&str> = Vec::new();
@@ -106,6 +109,7 @@ pub fn alone(browsers: &[Browser], profiles: &[Profile], unread: &[&str]) -> Opt
         sentence,
         detail: Some(detail.to_owned()),
         remedy: None,
+        gear: true,
     })
 }
 

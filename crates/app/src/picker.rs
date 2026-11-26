@@ -1259,6 +1259,7 @@ impl Picker {
             } else {
                 Vec::new()
             };
+            let gear = empty.gear;
             shown.push(
                 first_run(
                     FirstRun {
@@ -1272,6 +1273,22 @@ impl Picker {
                 )
                 .into_any_element(),
             );
+            if gear {
+                shown.push(
+                    div()
+                        .absolute()
+                        .right(SPACE_XL)
+                        .bottom(SPACE_M)
+                        .child(Self::footer_button(
+                            SETTINGS_BUTTON,
+                            Some(cap(SETTINGS, cx)),
+                            palette,
+                            tip,
+                            cx,
+                        ))
+                        .into_any_element(),
+                );
+            }
         }
         shown
     }
