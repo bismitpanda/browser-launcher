@@ -35,7 +35,7 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
 - **A migration runs once, on the checked copy, and the migrated copy replaces the real file**: its steps and the new stamp run in one write transaction (`Upgrade::apply`), the copy is read whole and closed, then renamed over the real file, which is opened only after that.
   - The scratch folder is inside the launcher's folder, so the rename is one atomic step on one file system: a launcher stopped at any point leaves the old file or the migrated one, never part of each.
   - A step that fails (`MigrationFailed`), a result this version cannot read, or a rename that fails (`Unswappable`) leaves the real file's bytes as they were.
-  - The migrated file keeps the permissions `fs::copy` carried from the real file to the copy; the copy is closed before the rename because Windows renames no open file.
+  - The migrated file keeps the permissions `fs::copy` carried from the real file to the copy; the copy is closed before the rename, so the open that follows finds no lock held on the file.
   - The swap relies on one launcher having the database, which the single-instance claim provides; [instance.md](instance.md) holds the two ways that can fail.
 - **A migration is a module under `crates/core/src/store/migration/` named for the line it starts from, such as `from_0_4`**, exporting one constant `MIGRATION` built with `Migration::new`.
   - It reads the old tables through table definitions of its own, since `layout_tables` and `settings_tables` describe the running version's tables only.
@@ -81,4 +81,6 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
 ## Deliberate limits
 
 - **No test makes a write or the rename of a migrated copy fail**, so a failed write or rename leaving the file as it was rests on reading `save`, the edit functions and `open_database`.
-- **The `InUse` case after a failed copy happens on Windows**, where an open file cannot be copied; it is run by CI only.
+- **Whether Windows copies a database another launcher holds open is unconfirmed, and only CI runs it.**
+  - The database library opens its file with the standard library's sharing and locks single bytes far past the data, so the copy may succeed there as on Linux.
+  - Where the copy fails, `uncopyable` reports `InUse`; where it succeeds, the open that follows does (`open_failure`).
