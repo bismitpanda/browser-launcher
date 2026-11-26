@@ -18,32 +18,21 @@ pub struct UnreadableBrowser {
     pub reason: DataDirError,
 }
 
-#[derive(Debug, Default)]
-pub struct AddedSources {
-    pub sources: Vec<Source>,
-    pub unreadable: Vec<UnreadableBrowser>,
-}
-
-#[must_use]
-pub fn added_sources(added: &[AddedBrowser]) -> AddedSources {
-    let mut found = AddedSources::default();
-    for browser in added {
-        match data_dir_family(&browser.data_dir) {
-            Ok(family) => found.sources.push(Source {
-                browser: browser.name.clone(),
-                family,
-                launch: family.launch_arguments(),
-                command: browser.command(),
-                data_dir: browser.data_dir.clone(),
-                icon: browser.icon.as_deref().and_then(read_image),
-            }),
-            Err(reason) => found.unreadable.push(UnreadableBrowser {
-                browser: browser.id,
-                name: browser.name.clone(),
-                data_dir: browser.data_dir.clone(),
-                reason,
-            }),
-        }
+pub fn added_source(browser: &AddedBrowser) -> Result<Source, UnreadableBrowser> {
+    match data_dir_family(&browser.data_dir) {
+        Ok(family) => Ok(Source {
+            browser: browser.name.clone(),
+            family,
+            launch: family.launch_arguments(),
+            command: browser.command(),
+            data_dir: browser.data_dir.clone(),
+            icon: browser.icon.as_deref().and_then(read_image),
+        }),
+        Err(reason) => Err(UnreadableBrowser {
+            browser: browser.id,
+            name: browser.name.clone(),
+            data_dir: browser.data_dir.clone(),
+            reason,
+        }),
     }
-    found
 }

@@ -349,7 +349,7 @@ impl Picker {
         };
         match done {
             Ok(()) => {
-                self.forget_images();
+                self.browsers_changed(cx);
                 self.claim = match &restore {
                     Restore::Folder(_) => Some(
                         self.session
@@ -504,7 +504,7 @@ impl Picker {
         }
         match self.session.edit_settings(&edit) {
             Ok(()) => {
-                self.forget_images();
+                self.browsers_changed(cx);
                 self.cancel_adding(window, cx);
                 if let Some(added) = self.session.settings().added.last() {
                     let (id, name) = (added.id, added.name.clone());
@@ -541,7 +541,7 @@ impl Picker {
             Ok(removed) => {
                 self.settings.refusal = None;
                 self.settings.icon_menu = None;
-                self.forget_images();
+                self.browsers_changed(cx);
                 let added = &self.session.settings().added;
                 self.claim = Some(
                     after_removal(position, added.len())
@@ -621,7 +621,7 @@ impl Picker {
         self.settings.refusal = refused
             .as_ref()
             .map(|error| (Group::Browsers, browser_refusal(error)));
-        self.forget_images();
+        self.browsers_changed(cx);
         cx.notify();
     }
 

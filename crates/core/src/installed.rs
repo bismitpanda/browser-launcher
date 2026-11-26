@@ -55,6 +55,16 @@ pub struct Installation {
 
 pub trait InstalledBrowsers {
     fn list(&self) -> Vec<Installation>;
+
+    fn registrations(&self) -> Vec<Registration> {
+        self.list().into_iter().filter_map(registered).collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found {
+    Known(Installation),
+    Unlisted(Registration),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -69,7 +79,7 @@ pub enum DataDirError {
     Firefox(BrowserDirError),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Match {
     Entry {
         entry: &'static BrowserEntry,
@@ -80,7 +90,7 @@ pub enum Match {
     },
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Registration {
     pub name: String,
     pub command: Command,
@@ -134,6 +144,67 @@ pub fn installations(registrations: impl IntoIterator<Item = Registration>) -> V
         }
     }
     found
+}
+
+pub fn found(registrations: impl IntoIterator<Item = Registration>) -> Vec<Found> {
+    let mut found: Vec<Found> = Vec::new();
+    for registration in registrations {
+        let same = found
+            .iter()
+            .position(|earlier| earlier.command() == &registration.command);
+        match (registration.matched, same) {
+            (Match::Entry { entry, through }, same) => {
+                let known = Found::Known(Installation {
+                    name: registration.name,
+                    command: registration.command,
+                    listing: Listing::Known {
+                        id: entry.id,
+                        through,
+                    },
+                    icon: registration.icon,
+                });
+                match same {
+                    None => found.push(known),
+                    Some(at) if matches!(found[at], Found::Unlisted(_)) => found[at] = known,
+                    Some(_) => {}
+                }
+            }
+            (matched @ Match::Unlisted { .. }, None) => found.push(Found::Unlisted(Registration {
+                matched,
+                ..registration
+            })),
+            (Match::Unlisted { .. }, Some(_)) => {}
+        }
+    }
+    found
+}
+
+impl Found {
+    #[must_use]
+    pub const fn command(&self) -> &Command {
+        match self {
+            Self::Known(installation) => &installation.command,
+            Self::Unlisted(registration) => &registration.command,
+        }
+    }
+}
+
+fn registered(installation: Installation) -> Option<Registration> {
+    let matched = match installation.listing {
+        Listing::Known { id, through } => Match::Entry {
+            entry: crate::table::browser(id)?,
+            through,
+        },
+        Listing::Unlisted { data_dir, .. } => Match::Unlisted {
+            candidate_data_dirs: vec![data_dir],
+        },
+    };
+    Some(Registration {
+        name: installation.name,
+        command: installation.command,
+        matched,
+        icon: installation.icon,
+    })
 }
 
 fn listing(matched: Match) -> Option<Listing> {

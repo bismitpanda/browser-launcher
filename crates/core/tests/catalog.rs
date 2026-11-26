@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -6,8 +5,8 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use browser_launcher_core::DirectoryError;
 use browser_launcher_core::catalog::{
-    Catalog, CatalogError, FirefoxPicture, LONGEST_NAME, Picture, Profile, ProfileId, Source,
-    cut_name, read_catalog,
+    CatalogError, FirefoxPicture, FolderRead, LONGEST_NAME, Picture, Profile, ProfileId, Source,
+    cut_name, read_folder,
 };
 use browser_launcher_core::chromium::{ArgbColor, Mark, ProfilePicture, UserDataError};
 use browser_launcher_core::firefox::{
@@ -99,7 +98,7 @@ fn firefox_dir(root: &Path, name: &str) -> PathBuf {
     dir
 }
 
-fn names(catalog: &Catalog) -> Vec<(&str, &str)> {
+fn names(catalog: &FolderRead) -> Vec<(&str, &str)> {
     catalog
         .profiles
         .iter()
@@ -169,7 +168,7 @@ fn a_profile_name_longer_than_the_longest_is_cut_when_read() {
     )
     .unwrap();
 
-    let catalog = read_catalog(&[source("Tidewater", Family::Chromium, &dir)]);
+    let catalog = read_folder(&source("Tidewater", Family::Chromium, &dir));
 
     assert_eq!(catalog.profiles[0].name, name[..LONGEST_NAME]);
 }
@@ -183,7 +182,7 @@ fn each_profile_of_a_source_carries_the_sources_icon() {
         ..source("Kestrel", Family::Chromium, &dir)
     };
 
-    let catalog = read_catalog(&[with_icon]);
+    let catalog = read_folder(&with_icon);
 
     assert_eq!(
         catalog
@@ -208,7 +207,7 @@ fn the_profiles_of_a_source_share_the_bytes_of_its_icon_rather_than_copying_them
         ..source("Kestrel", Family::Chromium, &dir)
     };
 
-    let catalog = read_catalog(&[with_icon]);
+    let catalog = read_folder(&with_icon);
 
     assert!(catalog.profiles.iter().all(|profile| {
         profile
@@ -223,7 +222,7 @@ fn a_chromium_source_lists_each_profile_with_what_a_launch_needs() {
     let root = TempDir::new().unwrap();
     let dir = chromium_dir(root.path(), "Tidewater");
 
-    let catalog = read_catalog(&[source("Kestrel", Family::Chromium, &dir)]);
+    let catalog = read_folder(&source("Kestrel", Family::Chromium, &dir));
 
     assert_eq!(
         catalog.profiles,
@@ -280,7 +279,7 @@ fn a_firefox_source_lists_each_profile_with_its_directory_as_the_selector_and_it
     let root = TempDir::new().unwrap();
     let dir = firefox_dir(root.path(), "Fernhollow");
 
-    let catalog = read_catalog(&[source("Wolfsbane", Family::Firefox, &dir)]);
+    let catalog = read_folder(&source("Wolfsbane", Family::Firefox, &dir));
 
     assert_eq!(
         catalog.profiles,
@@ -333,49 +332,6 @@ fn a_firefox_source_lists_each_profile_with_its_directory_as_the_selector_and_it
 }
 
 #[test]
-fn the_profiles_of_each_source_follow_those_of_the_source_before_it() {
-    let root = TempDir::new().unwrap();
-    let firefox = firefox_dir(root.path(), "Fernhollow");
-    let chromium = chromium_dir(root.path(), "Tidewater");
-
-    let catalog = read_catalog(&[
-        source("Wolfsbane", Family::Firefox, &firefox),
-        source("Kestrel", Family::Chromium, &chromium),
-    ]);
-
-    assert_eq!(
-        names(&catalog),
-        [
-            ("Wolfsbane", "Kiln Rota"),
-            ("Wolfsbane", "Quarry Accounts"),
-            ("Kestrel", "Saltmarsh Ledger"),
-            ("Kestrel", "Harbour Lights"),
-        ]
-    );
-}
-
-#[test]
-fn a_folder_claimed_by_two_sources_that_cannot_be_read_is_reported_once_for_the_first() {
-    let root = TempDir::new().unwrap();
-    let file = root.path().join("Tidewater");
-    fs::write(&file, "").unwrap();
-
-    let catalog = read_catalog(&[
-        source("Kestrel", Family::Chromium, &file),
-        source("Kestrel Flatpak", Family::Chromium, &file),
-    ]);
-
-    assert!(
-        matches!(
-            catalog.failures.as_slice(),
-            [CatalogError::Chromium { browser, .. }] if browser == "Kestrel"
-        ),
-        "{:?}",
-        catalog.failures
-    );
-}
-
-#[test]
 fn a_profile_directory_listed_twice_in_one_folder_is_listed_once() {
     let root = TempDir::new().unwrap();
     let dir = root.path().join("Fernhollow");
@@ -387,7 +343,7 @@ fn a_profile_directory_listed_twice_in_one_folder_is_listed_once() {
     )
     .unwrap();
 
-    let catalog = read_catalog(&[source("Wolfsbane", Family::Firefox, &dir)]);
+    let catalog = read_folder(&source("Wolfsbane", Family::Firefox, &dir));
 
     assert_eq!(names(&catalog), [("Wolfsbane", "Kiln Rota")]);
 }
@@ -396,11 +352,11 @@ fn a_profile_directory_listed_twice_in_one_folder_is_listed_once() {
 fn a_chromium_source_whose_folder_does_not_exist_lists_nothing_and_reports_nothing() {
     let root = TempDir::new().unwrap();
 
-    let catalog = read_catalog(&[source(
+    let catalog = read_folder(&source(
         "Kestrel",
         Family::Chromium,
         &root.path().join("Never Run"),
-    )]);
+    ));
 
     assert!(catalog.profiles.is_empty(), "{:?}", catalog.profiles);
     assert!(catalog.failures.is_empty(), "{:?}", catalog.failures);
@@ -410,32 +366,25 @@ fn a_chromium_source_whose_folder_does_not_exist_lists_nothing_and_reports_nothi
 fn a_firefox_source_whose_folder_does_not_exist_lists_nothing_and_reports_nothing() {
     let root = TempDir::new().unwrap();
 
-    let catalog = read_catalog(&[source(
+    let catalog = read_folder(&source(
         "Wolfsbane",
         Family::Firefox,
         &root.path().join("Never Run"),
-    )]);
+    ));
 
     assert!(catalog.profiles.is_empty(), "{:?}", catalog.profiles);
     assert!(catalog.failures.is_empty(), "{:?}", catalog.failures);
 }
 
 #[test]
-fn a_chromium_source_whose_folder_is_a_file_is_reported_and_the_other_sources_are_listed() {
+fn a_chromium_folder_that_is_a_file_is_reported() {
     let root = TempDir::new().unwrap();
     let file = root.path().join("Tidewater");
     fs::write(&file, "").unwrap();
-    let firefox = firefox_dir(root.path(), "Fernhollow");
 
-    let catalog = read_catalog(&[
-        source("Kestrel", Family::Chromium, &file),
-        source("Wolfsbane", Family::Firefox, &firefox),
-    ]);
+    let catalog = read_folder(&source("Kestrel", Family::Chromium, &file));
 
-    assert_eq!(
-        names(&catalog),
-        [("Wolfsbane", "Kiln Rota"), ("Wolfsbane", "Quarry Accounts")]
-    );
+    assert!(catalog.profiles.is_empty(), "{:?}", catalog.profiles);
     assert!(
         matches!(
             catalog.failures.as_slice(),
@@ -451,24 +400,14 @@ fn a_chromium_source_whose_folder_is_a_file_is_reported_and_the_other_sources_ar
 }
 
 #[test]
-fn a_firefox_source_whose_folder_is_a_file_is_reported_and_the_other_sources_are_listed() {
+fn a_firefox_folder_that_is_a_file_is_reported() {
     let root = TempDir::new().unwrap();
     let file = root.path().join("Fernhollow");
     fs::write(&file, "").unwrap();
-    let chromium = chromium_dir(root.path(), "Tidewater");
 
-    let catalog = read_catalog(&[
-        source("Wolfsbane", Family::Firefox, &file),
-        source("Kestrel", Family::Chromium, &chromium),
-    ]);
+    let catalog = read_folder(&source("Wolfsbane", Family::Firefox, &file));
 
-    assert_eq!(
-        names(&catalog),
-        [
-            ("Kestrel", "Saltmarsh Ledger"),
-            ("Kestrel", "Harbour Lights")
-        ]
-    );
+    assert!(catalog.profiles.is_empty(), "{:?}", catalog.profiles);
     assert!(
         matches!(
             catalog.failures.as_slice(),
@@ -490,7 +429,7 @@ fn a_firefox_group_database_that_cannot_be_read_is_reported_and_the_listed_profi
     let database = dir.join("Profile Groups").join("5be0c2d4.sqlite");
     fs::write(&database, "not a database at all").unwrap();
 
-    let catalog = read_catalog(&[source("Wolfsbane", Family::Firefox, &dir)]);
+    let catalog = read_folder(&source("Wolfsbane", Family::Firefox, &dir));
 
     assert_eq!(names(&catalog), [("Wolfsbane", "Kiln Rota")]);
     assert!(
@@ -519,7 +458,7 @@ fn a_firefox_profile_skipped_for_its_path_is_reported_and_its_folder_is_not_read
     )
     .unwrap();
 
-    let catalog = read_catalog(&[source("Wolfsbane", Family::Firefox, &dir)]);
+    let catalog = read_folder(&source("Wolfsbane", Family::Firefox, &dir));
 
     assert_eq!(names(&catalog), [("Wolfsbane", "Kiln Rota")]);
     assert!(
@@ -536,67 +475,43 @@ fn a_firefox_profile_skipped_for_its_path_is_reported_and_its_folder_is_not_read
         "{:?}",
         catalog.failures
     );
-    assert_eq!(catalog.read_whole, BTreeSet::new());
+    assert!(!catalog.whole);
 }
 
 #[test]
-fn a_folder_named_again_through_a_parent_reference_is_read_once_by_its_first_source() {
-    let root = TempDir::new().unwrap();
-    let dir = chromium_dir(root.path(), "Tidewater");
-    fs::create_dir(dir.join("Default")).unwrap();
-
-    let catalog = read_catalog(&[
-        source("Kestrel", Family::Chromium, &dir),
-        source(
-            "Heronwick",
-            Family::Chromium,
-            &dir.join("Default").join(".."),
-        ),
-    ]);
-
-    assert_eq!(
-        names(&catalog),
-        [
-            ("Kestrel", "Saltmarsh Ledger"),
-            ("Kestrel", "Harbour Lights")
-        ]
-    );
-}
-
-#[test]
-fn every_folder_read_without_a_failure_is_read_whole() {
+fn a_folder_of_either_family_read_without_a_failure_is_read_whole() {
     let root = TempDir::new().unwrap();
     let firefox = firefox_dir(root.path(), "Fernhollow");
     let chromium = chromium_dir(root.path(), "Tidewater");
 
-    let catalog = read_catalog(&[
-        source("Wolfsbane", Family::Firefox, &firefox),
-        source("Kestrel", Family::Chromium, &chromium),
-    ]);
+    let whole = [
+        read_folder(&source("Wolfsbane", Family::Firefox, &firefox)).whole,
+        read_folder(&source("Kestrel", Family::Chromium, &chromium)).whole,
+    ];
 
-    assert_eq!(
-        catalog.read_whole,
-        BTreeSet::from([
-            root.path().join("Fernhollow"),
-            root.path().join("Tidewater")
-        ])
-    );
+    assert_eq!(whole, [true, true]);
 }
 
 #[test]
 fn a_folder_that_does_not_exist_is_not_read_whole() {
     let root = TempDir::new().unwrap();
 
-    let catalog = read_catalog(&[
-        source("Kestrel", Family::Chromium, &root.path().join("Never Run")),
-        source(
+    let whole = [
+        read_folder(&source(
+            "Kestrel",
+            Family::Chromium,
+            &root.path().join("Never Run"),
+        ))
+        .whole,
+        read_folder(&source(
             "Wolfsbane",
             Family::Firefox,
             &root.path().join("Never Run Either"),
-        ),
-    ]);
+        ))
+        .whole,
+    ];
 
-    assert_eq!(catalog.read_whole, BTreeSet::new());
+    assert_eq!(whole, [false, false]);
 }
 
 #[test]
@@ -607,12 +522,12 @@ fn a_folder_that_cannot_be_read_is_not_read_whole() {
     let firefox = root.path().join("Fernhollow");
     fs::write(&firefox, "").unwrap();
 
-    let catalog = read_catalog(&[
-        source("Kestrel", Family::Chromium, &chromium),
-        source("Wolfsbane", Family::Firefox, &firefox),
-    ]);
+    let whole = [
+        read_folder(&source("Kestrel", Family::Chromium, &chromium)).whole,
+        read_folder(&source("Wolfsbane", Family::Firefox, &firefox)).whole,
+    ];
 
-    assert_eq!(catalog.read_whole, BTreeSet::new());
+    assert_eq!(whole, [false, false]);
 }
 
 #[test]
@@ -625,25 +540,7 @@ fn a_firefox_folder_whose_group_database_cannot_be_read_is_not_read_whole() {
     )
     .unwrap();
 
-    let catalog = read_catalog(&[source("Wolfsbane", Family::Firefox, &dir)]);
+    let catalog = read_folder(&source("Wolfsbane", Family::Firefox, &dir));
 
-    assert_eq!(catalog.read_whole, BTreeSet::new());
-}
-
-#[test]
-fn a_failure_in_one_folder_leaves_the_folders_read_after_it_read_whole() {
-    let root = TempDir::new().unwrap();
-    let file = root.path().join("Tidewater");
-    fs::write(&file, "").unwrap();
-    let firefox = firefox_dir(root.path(), "Fernhollow");
-
-    let catalog = read_catalog(&[
-        source("Kestrel", Family::Chromium, &file),
-        source("Wolfsbane", Family::Firefox, &firefox),
-    ]);
-
-    assert_eq!(
-        catalog.read_whole,
-        BTreeSet::from([root.path().join("Fernhollow")])
-    );
+    assert!(!catalog.whole);
 }

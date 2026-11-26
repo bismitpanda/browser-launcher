@@ -1,20 +1,25 @@
 mod arrival;
+mod reader;
+mod reading;
 mod selection;
 #[cfg(test)]
 mod tests;
 mod view;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::error::Error;
-use std::iter;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
+use std::{iter, mem};
 
 pub use self::arrival::{Asking, Delivered, Opening, Unruled};
+pub use self::reader::Reader;
+use self::reading::{Answer, Got, Listed, Shelf, Wanted};
+pub use self::reading::{Answered, Finding, Read, Ticket, Waiting};
 pub use self::selection::{Arriving, Step, arriving, by_digit, default_selection, kept, moved};
 pub use self::view::{Filter, QUICK_ROW, View, view};
-use crate::catalog::{CatalogError, Profile, ProfileId, Source, read_catalog, sources};
+use crate::catalog::{CatalogError, Profile, ProfileId, Source};
 use crate::directory::folder_identity;
 use crate::icon::Icon;
 use crate::installed::{Installation, InstalledBrowsers, Listing};
@@ -25,7 +30,6 @@ use crate::locate::Directories;
 use crate::order::Order;
 use crate::settings::{
     AddedBrowser, BrowserId, RemovedBrowser, Settings, SettingsEdit, UnreadableBrowser,
-    added_sources,
 };
 use crate::store::{EditError, Store, StoreError};
 use crate::table::{Family, browser};
@@ -76,22 +80,24 @@ pub enum Shown {
 }
 
 pub struct Session<D, I, S> {
-    directories: D,
-    installed: I,
+    directories: Arc<D>,
+    installed: Arc<I>,
     starter: S,
     store: Store,
+    installations: Vec<Installation>,
+    found: Vec<Wanted>,
+    listing: Option<Ticket>,
+    listed_before: bool,
+    shelves: Vec<Shelf>,
+    queued: Vec<Read>,
+    tickets: u64,
     profiles: Vec<Profile>,
+    positions: HashMap<ProfileId, usize>,
     browsers: Vec<Browser>,
-    found: Vec<Found>,
-    failures: Vec<RefreshFailure>,
+    described: Vec<Vec<String>>,
     read_whole: BTreeSet<PathBuf>,
     dropped_rules: Vec<Site>,
     removed: Removed,
-}
-
-struct Found {
-    browser: String,
-    folder: PathBuf,
 }
 
 #[derive(Default)]
@@ -101,24 +107,36 @@ struct Removed {
     browsers: Order<PathBuf>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    Every,
+    Idle,
+    New,
+}
+
 impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
-    pub fn start(directories: D, installed: I, starter: S) -> Self {
+    pub fn open(directories: D, installed: I, starter: S) -> Self {
         let store = Store::open(&directories);
-        let mut session = Self {
-            directories,
-            installed,
+        Self {
+            directories: Arc::new(directories),
+            installed: Arc::new(installed),
             starter,
             store,
-            profiles: Vec::new(),
-            browsers: Vec::new(),
+            installations: Vec::new(),
             found: Vec::new(),
-            failures: Vec::new(),
+            listing: None,
+            listed_before: false,
+            shelves: Vec::new(),
+            queued: Vec::new(),
+            tickets: 0,
+            profiles: Vec::new(),
+            positions: HashMap::new(),
+            browsers: Vec::new(),
+            described: Vec::new(),
             read_whole: BTreeSet::new(),
             dropped_rules: Vec::new(),
             removed: Removed::default(),
-        };
-        session.refresh();
-        session
+        }
     }
 
     #[must_use]
@@ -127,13 +145,28 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
     }
 
     #[must_use]
+    pub fn position(&self, profile: &ProfileId) -> Option<usize> {
+        self.positions.get(profile).copied()
+    }
+
+    #[must_use]
     pub fn browsers(&self) -> &[Browser] {
         &self.browsers
     }
 
     #[must_use]
-    pub fn failures(&self) -> &[RefreshFailure] {
-        &self.failures
+    pub fn failures(&self) -> Vec<&RefreshFailure> {
+        self.shelves
+            .iter()
+            .filter_map(|held| held.answer.as_ref())
+            .flat_map(|got| {
+                got.folders
+                    .iter()
+                    .filter(|folder| folder.counted)
+                    .flat_map(|folder| &folder.failures)
+                    .chain(&got.failures)
+            })
+            .collect()
     }
 
     #[must_use]
@@ -158,41 +191,118 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
 
     #[must_use]
     pub fn arriving(&self, link: &Link) -> Arriving {
+        if self.awaits(link) {
+            return Arriving::Awaited;
+        }
         arriving(link, self.layout(), &self.profiles, &self.dropped_rules)
     }
 
-    pub fn refresh(&mut self) -> Shown {
-        let installations = self.installed.list();
-        let added = added_sources(&self.store.settings().added);
-        let browsers = browsers(&installations, &self.store.settings().added, &added.sources);
-        let mut read_from = sources(installations, &self.directories);
-        self.found = read_from
+    pub fn reads(&mut self) -> Vec<Read> {
+        mem::take(&mut self.queued)
+    }
+
+    #[must_use]
+    pub fn still_reading(&self) -> Vec<Waiting<'_>> {
+        self.shelves
             .iter()
-            .map(|source| Found {
-                browser: source.browser.clone(),
-                folder: folder_identity(&source.data_dir),
+            .filter_map(|held| {
+                Some(Waiting {
+                    browser: held.wanted.browser(),
+                    ticket: held.asked?,
+                    answered_before: held.answer.is_some(),
+                })
             })
-            .collect();
-        read_from.extend(added.sources);
-        let catalog = read_catalog(&read_from);
-        let failures: Vec<RefreshFailure> = catalog
-            .failures
-            .into_iter()
-            .map(RefreshFailure::from)
-            .chain(added.unreadable.into_iter().map(RefreshFailure::from))
-            .collect();
-        let shown = if catalog.profiles == self.profiles
+            .collect()
+    }
+
+    #[must_use]
+    pub fn finding(&self) -> Option<Finding> {
+        self.listing.map(|ticket| Finding {
+            ticket,
+            found_before: self.listed_before,
+        })
+    }
+
+    #[must_use]
+    pub fn nothing_answered(&self) -> bool {
+        self.shelves
+            .iter()
+            .all(|held| held.answer.as_ref().is_none_or(Got::is_empty))
+    }
+
+    #[must_use]
+    pub fn awaits(&self, link: &Link) -> bool {
+        self.layout().rule_for(&link.host()).is_some_and(|ruled| {
+            let unread = !self.positions.contains_key(ruled);
+            self.listing.is_some()
+                || self.shelves.iter().any(|held| {
+                    held.asked.is_some()
+                        && (held.holds(&ruled.data_dir) || (unread && held.answer.is_none()))
+                })
+        })
+    }
+
+    fn found_now(&mut self, listed: Listed) {
+        self.installations = listed.installations;
+        self.found = listed.found;
+        self.listed_before = true;
+    }
+
+    const fn ticket(&mut self) -> Ticket {
+        self.tickets += 1;
+        Ticket(self.tickets)
+    }
+
+    fn gather(&mut self) -> Shown {
+        let mut seen: HashSet<PathBuf> = HashSet::new();
+        let mut profiles = Vec::new();
+        let mut read_whole = BTreeSet::new();
+        let (mut readable, mut unlisted) = (Vec::new(), Vec::new());
+        for held in &mut self.shelves {
+            let Some(got) = &mut held.answer else {
+                continue;
+            };
+            if let Some(source) = &got.source {
+                match held.wanted {
+                    Wanted::Unlisted(_) => unlisted.push(source.clone()),
+                    Wanted::Installed(_) | Wanted::Added(_) => readable.push(source.clone()),
+                }
+            }
+            for folder in &mut got.folders {
+                folder.counted = seen.insert(folder.identity.clone());
+                if !folder.counted {
+                    continue;
+                }
+                profiles.extend(folder.profiles.iter().cloned());
+                if folder.whole {
+                    read_whole.insert(folder.data_dir.clone());
+                }
+            }
+        }
+        let browsers = browsers(
+            &self.installations,
+            &unlisted,
+            &self.store.settings().added,
+            &readable,
+        );
+        let described = described(self.failures());
+        let shown = if profiles == self.profiles
             && browsers == self.browsers
-            && described(&failures) == described(&self.failures)
+            && described == self.described
         {
             Shown::Unchanged
         } else {
             Shown::Changed
         };
-        self.profiles = catalog.profiles;
+        self.positions = profiles
+            .iter()
+            .enumerate()
+            .map(|(at, profile)| (profile.id.clone(), at))
+            .collect();
+        self.profiles = profiles;
         self.browsers = browsers;
-        self.failures = failures;
-        self.read_whole = catalog.read_whole;
+        self.described = described;
+        self.read_whole = read_whole;
         let ruled = self.store.layout().rules.clone();
         self.store.reconcile(&self.catalog(), &self.read_whole);
         let kept = &self.store.layout().rules;
@@ -204,20 +314,6 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
     pub fn edit_layout(&mut self, edit: &Edit) -> Result<(), SessionError> {
         let catalog = self.catalog();
         self.store.edit_layout(edit, &catalog, &self.read_whole)?;
-        Ok(())
-    }
-
-    pub fn edit_settings(&mut self, edit: &SettingsEdit) -> Result<(), SessionError> {
-        for path in edit.paths() {
-            path_fits(&self.starter, path)?;
-        }
-        if let SettingsEdit::AddBrowser { data_dir, .. } = edit {
-            self.data_dir_not_found(data_dir)?;
-        }
-        let added = self.store.settings().added.clone();
-        if self.store.edit_settings(edit)?.added != added {
-            self.refresh();
-        }
         Ok(())
     }
 
@@ -236,13 +332,6 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
             self.store
                 .remove_rule(host, &self.removed.rules, &catalog, &self.read_whole)?;
         self.removed.rules = removed.order().clone();
-        Ok(removed)
-    }
-
-    pub fn remove_browser(&mut self, browser: BrowserId) -> Result<RemovedBrowser, SessionError> {
-        let removed = self.store.remove_browser(browser, &self.removed.browsers)?;
-        self.removed.browsers = removed.order().clone();
-        self.refresh();
         Ok(removed)
     }
 
@@ -278,12 +367,34 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
 
     fn data_dir_not_found(&self, data_dir: &Path) -> Result<(), SessionError> {
         let folder = folder_identity(data_dir);
-        self.found
+        let listed_now;
+        let found = if self.listed_before {
+            &self.found
+        } else {
+            listed_now = Listed::read(&*self.installed).found;
+            &listed_now
+        };
+        found
             .iter()
-            .find(|found| found.folder == folder)
-            .map_or(Ok(()), |found| {
+            .find(|wanted| {
+                let answered = self
+                    .shelves
+                    .iter()
+                    .find(|held| held.wanted == **wanted)
+                    .and_then(|held| held.answer.as_ref());
+                answered.map_or_else(
+                    || {
+                        wanted
+                            .folders(&*self.directories)
+                            .iter()
+                            .any(|candidate| folder_identity(candidate) == folder)
+                    },
+                    |got| got.folders.iter().any(|read| read.identity == folder),
+                )
+            })
+            .map_or(Ok(()), |wanted| {
                 Err(SessionError::DataDirFound {
-                    name: found.browser.clone(),
+                    name: wanted.browser().to_owned(),
                     data_dir: data_dir.to_path_buf(),
                 })
             })
@@ -297,8 +408,144 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
     }
 }
 
+impl<D, I, S> Session<D, I, S>
+where
+    D: Directories + Send + Sync + 'static,
+    I: InstalledBrowsers,
+    S: Starter,
+{
+    pub fn start(directories: D, installed: I, starter: S) -> Self {
+        let mut session = Self::open(directories, installed, starter);
+        session.refresh();
+        session
+    }
+
+    pub fn refresh(&mut self) -> Shown {
+        self.queued.clear();
+        self.listing = None;
+        let listed = Listed::read(&*self.installed);
+        self.found_now(listed);
+        let mut shown = self.shelve(Asked::Every);
+        for read in self.reads() {
+            if self.take(read.answer()) == Shown::Changed {
+                shown = Shown::Changed;
+            }
+        }
+        shown
+    }
+
+    pub fn take(&mut self, answered: Answered) -> Shown {
+        match answered.got {
+            Answer::Listed(listed) => {
+                if self.listing != Some(answered.ticket) {
+                    return Shown::Unchanged;
+                }
+                self.listing = None;
+                self.found_now(listed);
+                self.shelve(Asked::Idle)
+            }
+            Answer::Browser(got) => {
+                let Some(held) = self
+                    .shelves
+                    .iter_mut()
+                    .find(|held| held.asked == Some(answered.ticket))
+                else {
+                    return Shown::Unchanged;
+                };
+                held.asked = None;
+                held.answer = Some(got);
+                self.gather()
+            }
+        }
+    }
+
+    fn read_of(&self, wanted: &Wanted, ticket: Ticket) -> Read {
+        let (wanted, directories) = (wanted.clone(), Arc::clone(&self.directories));
+        Read {
+            ticket,
+            work: Box::new(move || Answer::Browser(wanted.read(&*directories))),
+            finds: false,
+        }
+    }
+
+    fn shelve(&mut self, asked: Asked) -> Shown {
+        let wanted = self.found.iter().cloned().chain(
+            self.store
+                .settings()
+                .added
+                .iter()
+                .cloned()
+                .map(Wanted::Added),
+        );
+        let wanted: Vec<Wanted> = wanted.collect();
+        let mut kept = mem::take(&mut self.shelves);
+        for wanted in wanted {
+            let mut held = kept
+                .iter()
+                .position(|held| held.wanted == wanted)
+                .map_or_else(|| Shelf::new(wanted), |at| kept.remove(at));
+            let asks = match asked {
+                Asked::Every => true,
+                Asked::Idle => held.asked.is_none(),
+                Asked::New => held.asked.is_none() && held.answer.is_none(),
+            };
+            if asks {
+                let ticket = self.ticket();
+                held.asked = Some(ticket);
+                let read = self.read_of(&held.wanted, ticket);
+                self.queued.push(read);
+            }
+            self.shelves.push(held);
+        }
+        self.gather()
+    }
+
+    pub fn edit_settings(&mut self, edit: &SettingsEdit) -> Result<(), SessionError> {
+        for path in edit.paths() {
+            path_fits(&self.starter, path)?;
+        }
+        if let SettingsEdit::AddBrowser { data_dir, .. } = edit {
+            self.data_dir_not_found(data_dir)?;
+        }
+        let added = self.store.settings().added.clone();
+        if self.store.edit_settings(edit)?.added != added {
+            self.shelve(Asked::New);
+        }
+        Ok(())
+    }
+
+    pub fn remove_browser(&mut self, browser: BrowserId) -> Result<RemovedBrowser, SessionError> {
+        let removed = self.store.remove_browser(browser, &self.removed.browsers)?;
+        self.removed.browsers = removed.order().clone();
+        self.shelve(Asked::New);
+        Ok(removed)
+    }
+}
+
+impl<D, I, S> Session<D, I, S>
+where
+    D: Directories + Send + Sync + 'static,
+    I: InstalledBrowsers + Send + Sync + 'static,
+    S: Starter,
+{
+    pub fn reread(&mut self) {
+        if self.listing.is_none() {
+            let ticket = self.ticket();
+            self.listing = Some(ticket);
+            let installed = Arc::clone(&self.installed);
+            self.queued.push(Read {
+                ticket,
+                work: Box::new(move || Answer::Listed(Listed::read(&*installed))),
+                finds: true,
+            });
+        }
+        self.shelve(Asked::Idle);
+    }
+}
+
 fn browsers(
     installations: &[Installation],
+    unlisted: &[Source],
     added: &[AddedBrowser],
     readable: &[Source],
 ) -> Vec<Browser> {
@@ -313,6 +560,11 @@ fn browsers(
             icon: installation.icon.clone(),
         })
     });
+    let unlisted = unlisted.iter().map(|source| Browser {
+        name: source.browser.clone(),
+        family: Some(source.family),
+        icon: source.icon.clone(),
+    });
     let added = added.iter().map(|added| {
         let source = readable
             .iter()
@@ -324,7 +576,7 @@ fn browsers(
         }
     });
     let mut browsers: Vec<Browser> = Vec::new();
-    for found in installed.chain(added) {
+    for found in installed.chain(unlisted).chain(added) {
         if !browsers
             .iter()
             .any(|listed| listed.name == found.name && listed.family == found.family)
@@ -335,9 +587,9 @@ fn browsers(
     browsers
 }
 
-fn described(failures: &[RefreshFailure]) -> Vec<Vec<String>> {
+fn described(failures: Vec<&RefreshFailure>) -> Vec<Vec<String>> {
     failures
-        .iter()
+        .into_iter()
         .map(|failure| {
             iter::successors(Some(failure as &(dyn Error + 'static)), |error| {
                 (*error).source()

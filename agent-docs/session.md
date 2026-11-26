@@ -8,6 +8,7 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 | Concern           | Where                                                                                                                                      |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Session           | `crates/core/src/session.rs` → `Session`, `Launched`, `Shown`, `Browser`, `RefreshFailure`, `SessionError`, `browsers`, `described`        |
+| Reading           | `crates/core/src/session/reading.rs` → `Read`, `Answered`, `Ticket`, `Waiting`, `Shelf`; `crates/core/src/session/reader.rs` → `Reader`     |
 | View              | `crates/core/src/session/view.rs` → `view`, `View`, `Filter`, `QUICK_ROW`                                                                  |
 | Selection         | `crates/core/src/session/selection.rs` → `default_selection`, `kept`, `moved`, `Step`, `by_digit`, `arriving`, `Arriving`                  |
 | Arriving links    | `crates/core/src/session/arrival.rs` → `Session::deliver`, `Session::arrive`, `Session::start_unasked`, `Opening` ([instance.md](instance.md)) |
@@ -19,12 +20,26 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 
 - **The session owns the store, the catalog's profiles, the browsers found, the failures of the last refresh and the folders read whole**, over the three capability traits `core` names and `platform` implements.
   - It is synchronous and generic over the traits, so its tests run on handwritten fakes and temporary folders.
-- **Starting the session opens the store and refreshes** (`Session::start`).
-- **A refresh writes nothing.** It lists the installations, turns them and the browsers added by hand into sources, reads the catalog, reconciles the layout in memory and reports whether what is shown changed (`Shown`).
+- **Opening the session opens the store and reads nothing** (`Session::open`); starting it also refreshes, every folder read in place (`Session::start`, `Session::refresh`), which the tests and the quit path use.
+- **The window's session reads each browser on a thread of its own, so a browser whose folder is slow or not connected holds back no other and no frame** (`Session::reread`, `Session::reads`, `Reader`).
+  - Finding the browsers touches no browser's folder: it takes the system's registrations (`InstalledBrowsers::registrations`) and sorts them into browsers (`installed::found`), without the family of an unlisted one or whether a data folder is there.
+  - Everything that touches one browser's folders is that browser's own read (`Wanted::read`): which of its data folders are there (`sources`, through `Directories::data_dirs`), the family of an unlisted one (`family_of`) or one added by hand (`added_source`), and its profiles.
+  - `reread` asks for the browsers to be found unless they already are being (`finding`), and asks again at once for each browser found before that is not being read, so a slow listing holds back no re-read.
+  - When the browsers are found, each found browser and each one added by hand is one shelf, and each shelf not already being read is asked for (`shelve`).
+  - A `Read` carries its work and a `Ticket`; `Reader::ask` answers each on a thread of its own, and `Session::take` accepts an answer only while its ticket is the one waited for, so an answer a later refresh replaced changes nothing.
+  - A browser still being read is not asked for again: a folder on a drive that never answers holds one thread, not one per activation.
+  - The threads hold the installed browsers and the directories through an `Arc`, so they are `Send` and `Sync`.
+- **What is shown is gathered from the shelves' answers in shelf order, after every answer** (`gather`): a shelf being read again keeps its earlier answer until the new one arrives, and a shelf never answered shows nothing.
+  - A folder that an earlier answer already holds, by its canonical path, counts once, as in [catalog.md](catalog.md); until the earlier browser answers, the later one shows its profiles.
+  - An unlisted browser joins `browsers()` once its read finds its family.
+  - `still_reading` lists the shelves waiting for an answer, with the browser, the ticket and whether an earlier answer shows; `finding` tells the browsers being found and whether they were found before; `nothing_answered` says no shelf has an answer yet.
+  - `position` gives a profile's place among the profiles shown, kept with them, so the grid carries a tile's place rather than looking for it.
+- **A refresh writes nothing.** It reconciles the layout in memory after every answer and reports whether what is shown changed (`Shown`); a folder not yet answered is not read whole, so reconciling keeps its keys ([store.md](store.md)).
   - What is shown is the profiles, the browsers and the text of each failure (`described`), so a failure that keeps its wording is no change, and another icon for a browser is one.
 - **Every change goes through the session, and a refused change leaves it as it was.**
   - A layout edit is checked against the current catalog and the folders read whole.
-  - A settings edit that changes the browsers added by hand refreshes at once.
+  - A settings edit that changes the browsers added by hand asks at once for each folder never read and not being read, leaving the reads for the caller to take.
+  - A folder added by hand is refused when it is, by its real location, the data folder of a browser found, also while that browser's first read is out; before the browsers are first found, the check finds them in place (`data_dir_not_found`).
   - A settings edit naming a path is checked against the system's limits first, through the starter (`path_fits`, `SessionError::Path`, [launch.md](launch.md)).
 - **A launch names a profile by id**, and an id the catalog does not hold is refused (`SessionError::NoSuchProfile`); the profile's own command and arguments do the rest ([launch.md](launch.md)).
 - **A start that succeeded is recorded; one that failed records nothing** (`Session::launch`): the caller passes the time and whether "always use this profile" was chosen, and nothing in `core` reads a clock.
@@ -34,7 +49,7 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 - **What is recorded is read from the layout**: the uses (`Layout::uses`), the rules (`Layout::rules`, `rule_for`) and the profile last used for a host (`last_opened_for`); with a database that failed to open they are empty.
 - **The session keeps the rules each refresh's reconciling dropped**, in memory, so an arriving link for such a site is told its profile is gone rather than asked as if it had no rule (`Session::arriving`, [instance.md](instance.md)).
 - **Each delete through the session gives back the value that restores it, and keeping or dropping it is the caller's choice**: a folder (`Session::delete_folder`, restored by `Edit::RestoreFolder`), a site rule (`Session::remove_rule`, `Edit::RestoreRule`) and a browser added by hand (`Session::remove_browser`, `SettingsEdit::RestoreBrowser`).
-  - Removing or restoring a browser added by hand refreshes at once, so its profiles leave and come back with it.
+  - Removing or restoring a browser added by hand changes the shelves at once, so its profiles leave at once and come back when its folder answers.
   - The session remembers, in memory, the order of each kind as it stood before every removal, and each removal record carries it, so Undos taken in any order restore the original order ([store.md](store.md)).
 - **`browsers()` lists every installation found and every browser added by hand, without repeats**, the latter with no family when its folder cannot be read, so the window tells "no browser found" from "no profile".
   - A repeat is a name and family listed before, and the first one's icon is kept.
@@ -52,4 +67,6 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 
 ## How it works
 
-- **A refresh happens at start, on each activation of the window after the first, and when a browser is added or removed by hand** ([window.md](window.md)).
+- **The window's reads start before the window opens, again on each activation after the first, when a link arrives at the open window, and when a browser is added or removed by hand** ([window.md](window.md), [instance.md](instance.md)).
+  - `awaits` says a link's rule waits for a read: the browsers are being found, the browser whose earlier answer holds the rule's folder is being read, or the rule's profile is not shown and a browser never answered is being read; `arriving` then gives `Arriving::Awaited`, and `deliver` asks for the link held (`Asking::held`).
+  - `main` takes every answer already in before the window opens, so a quick read draws in the first frame.

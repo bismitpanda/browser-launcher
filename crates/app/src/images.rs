@@ -27,6 +27,11 @@ impl Images {
         self.files.clear();
     }
 
+    pub fn forget(&mut self, data_dir: &Path) {
+        self.pictures.retain(|(id, _), _| id.data_dir != data_dir);
+        self.icons.retain(|(folder, _), _| folder != data_dir);
+    }
+
     pub fn picture(
         &mut self,
         profile: &Profile,

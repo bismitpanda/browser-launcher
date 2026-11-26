@@ -76,19 +76,15 @@ impl Picker {
             Command::Always => self.toggle_always(cx),
             Command::Menu => {
                 if self.menu.take().is_none() {
-                    self.open_menu_by_key(window, cx);
+                    self.open_menu_by_key(false, window, cx);
                 }
                 cx.notify();
             }
             Command::Move => {
                 if self.menu.is_none() {
-                    self.open_menu_by_key(window, cx);
-                }
-                if let Some(menu) = self.menu.as_mut() {
-                    menu.cursor = opened(&menu.lines, menu.cursor);
-                    if let Some(sub) = menu.cursor.sub {
-                        menu.scroll.scroll_to_item(sub);
-                    }
+                    self.open_menu_by_key(true, window, cx);
+                } else {
+                    self.open_move();
                 }
                 cx.notify();
             }
@@ -300,8 +296,34 @@ impl Picker {
         }
     }
 
-    fn open_menu_by_key(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let (Some(id), Some(bounds)) = (self.current(), self.selected_bounds.get()) else {
+    fn open_move(&mut self) {
+        if let Some(menu) = self.menu.as_mut() {
+            menu.cursor = opened(&menu.lines, menu.cursor);
+            if let Some(sub) = menu.cursor.sub {
+                menu.scroll.scroll_to_item(sub);
+            }
+        }
+    }
+
+    fn open_menu_by_key(&mut self, moving: bool, window: &Window, cx: &mut Context<Self>) {
+        let Some(id) = self.current() else {
+            return;
+        };
+        let Some(bounds) = self.selected_bounds.get() else {
+            self.reveal = true;
+            let picker = cx.weak_entity();
+            window.on_next_frame(move |window, _| {
+                window.on_next_frame(move |window, cx| {
+                    picker
+                        .update(cx, |picker, cx| {
+                            if picker.menu.is_none() && picker.selected_bounds.get().is_some() {
+                                picker.open_menu_by_key(moving, window, cx);
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                });
+            });
             return;
         };
         let right = bounds.right() + SPACE_XS;
@@ -313,6 +335,9 @@ impl Picker {
         };
         let at = point(left, bounds.top());
         self.menu = Some(self.menu_for(id, at, !fits_right));
+        if moving {
+            self.open_move();
+        }
         self.hide_tip(cx);
     }
 

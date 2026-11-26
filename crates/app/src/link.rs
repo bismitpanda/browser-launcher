@@ -42,6 +42,7 @@ pub struct Opened {
     pub refused: Option<Message>,
     pub unrecorded: Option<Message>,
     pub bare: bool,
+    pub for_link: bool,
 }
 
 impl Opened {
@@ -51,8 +52,11 @@ impl Opened {
             Arrival::Refused(message, _) => Some(message.clone()),
             Arrival::Nothing | Arrival::Pending(_) => opening.refused.map(handed_refusal),
         };
+        let held = opening.asking.as_ref().is_some_and(|asking| asking.held);
+        let linked = awaits_callback || !matches!(arrival, Arrival::Nothing);
         Self {
             bare: awaits_callback && opening.asking.is_none() && refused.is_none(),
+            for_link: held && linked && refused.is_none(),
             unrecorded: opening.unrecorded.first().map(unrecorded),
             asking: opening.asking,
             refused,

@@ -22,6 +22,7 @@ pub enum Unruled {
 pub struct Asking {
     pub link: Link,
     pub unruled: Option<Unruled>,
+    pub held: bool,
 }
 
 #[derive(Debug)]
@@ -50,6 +51,13 @@ impl Opening {
 impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
     pub fn deliver(&mut self, link: Link, at: SystemTime) -> Delivered {
         let unruled = match self.arriving(&link) {
+            Arriving::Awaited => {
+                return Delivered::Asking(Asking {
+                    link,
+                    unruled: None,
+                    held: true,
+                });
+            }
             Arriving::Ask => None,
             Arriving::RuleGone => Some(Unruled::Gone),
             Arriving::RuleUnread => Some(Unruled::Unread),
@@ -58,7 +66,11 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
                 Err(error) => Some(Unruled::NotStarted { profile, error }),
             },
         };
-        Delivered::Asking(Asking { link, unruled })
+        Delivered::Asking(Asking {
+            link,
+            unruled,
+            held: false,
+        })
     }
 
     pub fn arrive(&mut self, opening: &mut Opening, request: Request, at: SystemTime) {
@@ -78,7 +90,14 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
             },
         }
     }
+}
 
+impl<D, I, S> Session<D, I, S>
+where
+    D: Directories + Send + Sync + 'static,
+    I: InstalledBrowsers,
+    S: Starter,
+{
     pub fn start_unasked(
         &mut self,
         link: &Link,
@@ -87,7 +106,7 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
         self.refresh();
         let profile = match self.arriving(link) {
             Arriving::ByRule(profile) => profile,
-            Arriving::Ask | Arriving::RuleUnread | Arriving::RuleGone => {
+            Arriving::Ask | Arriving::Awaited | Arriving::RuleUnread | Arriving::RuleGone => {
                 let shown = view(self.profiles(), self.layout(), "", Filter::Every);
                 default_selection(&shown, self.layout(), Some(link))?
                     .id

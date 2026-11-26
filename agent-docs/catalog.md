@@ -7,8 +7,8 @@ Where the sources come from is in [browsers.md](browsers.md), what each family's
 
 | Concern  | Where                                                                                                                  |
 | -------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Sources  | `crates/core/src/catalog/source.rs` → `Source`, `sources`; `crates/core/src/settings/sources.rs` → `added_sources`     |
-| Reading  | `crates/core/src/catalog/read.rs` → `read_catalog`, `Catalog`, `CatalogError`                                          |
+| Sources  | `crates/core/src/catalog/source.rs` → `Source`, `sources`; `crates/core/src/settings/sources.rs` → `added_source`      |
+| Reading  | `crates/core/src/catalog/read.rs` → `read_folder`, `FolderRead`, `CatalogError`                                        |
 | Profiles | `crates/core/src/catalog/profile.rs` → `Profile`, `ProfileId`, `Picture`, `FirefoxPicture`, `cut_name`, `LONGEST_NAME`  |
 | Search   | `crates/core/src/catalog/search.rs` → `search`, `Found`                                                                |
 | Folding  | `crates/core/src/catalog/fold.rs` → `fold`                                                                             |
@@ -18,14 +18,15 @@ Where the sources come from is in [browsers.md](browsers.md), what each family's
 ## Rules
 
 - **The catalog is read from sources, and a source is a browser name, a family, launch arguments, a command, one data folder and the browser's icon** (`Source`), so a browser from anywhere joins it without a change.
-  - `sources` gives each installation one source per data folder of its install kind; `added_sources` gives each browser added by hand one.
+  - `sources` gives each installation one source per data folder of its install kind; `added_source` gives each browser added by hand one, reading its folder for its family.
 - **A data folder is read once: the first source that names it lists its profiles, and they start with that source's command.**
+  - One folder is read by `read_folder`, on a thread of its own in the window, and the session gathers the answers in source order, a folder named again counting once for the first source that names it ([session.md](session.md)).
   - A folder is identified by where it is, its canonical path (`folder_identity` in `crates/core/src/directory.rs`), so a link to it or a path through `..` names the same folder; a path that cannot be resolved stands for itself.
   - The profile id keeps the path as its source spells it.
 - **A profile's id is its data folder and its selector** (`ProfileId`): the Chromium profile key, or the Firefox profile's folder.
   - It is the key the database keeps ([store.md](store.md)) and the id a launch names; a selector listed twice in one folder is listed once.
 - **A profile carries everything its start needs**: the browser's name, its family, its launch arguments and its command ([launch.md](launch.md)).
-- **A profile's name is cut at `LONGEST_NAME` characters as it is read** (`read_catalog`, `cut_name`), the length Chrome's own name field takes, whichever family and file it came from.
+- **A profile's name is cut at `LONGEST_NAME` characters as it is read** (`read_folder`, `cut_name`), the length Chrome's own name field takes, whichever family and file it came from.
   - Every cap counts Unicode code points, because one letter can carry any number of marks; the cut keeps the longest run of whole grapheme clusters that fits (`crates/core/src/limits.rs` → `characters`, `first_characters`), so it never splits a letter from its marks, and a cluster longer than the cap ends the name there.
 - **A profile carries its source's icon, sharing the source's bytes rather than copying them** ([browsers.md](browsers.md)).
 - **A source that cannot be read is a value, not an end**: it is kept as a `CatalogError` naming the browser and the folder, and the other sources are still read.

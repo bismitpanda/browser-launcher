@@ -109,7 +109,7 @@ pub fn alone(browsers: &[Browser], profiles: &[Profile], unread: &[&str]) -> Opt
     })
 }
 
-fn listed(names: &[&str]) -> String {
+pub fn listed(names: &[&str]) -> String {
     match names {
         [] => String::new(),
         [one] => (*one).to_owned(),

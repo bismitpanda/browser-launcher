@@ -3,17 +3,21 @@ mod views;
 
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::mem;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
+use std::{iter, mem};
 
 use browser_launcher_core::catalog::{Profile, ProfileId};
 use browser_launcher_core::instance::{ClaimError, Holder, Request, Requests};
+use browser_launcher_core::launch::Link;
 use browser_launcher_core::layout::{FolderIcon, Layout};
-use browser_launcher_core::session::{Asking, Delivered, Filter, Session, Shown, View, kept, view};
+use browser_launcher_core::session::{
+    Answered, Asking, Delivered, Filter, Reader, Session, Shown, Ticket, View, default_selection,
+    kept, view,
+};
 use browser_launcher_core::settings::{SettingsEdit, Theme, WorkMark};
 use browser_launcher_core::window::{Activations, Frame, SETTLING, Settle, settle};
 use browser_launcher_platform::{SystemBrowsers, SystemDirectories, SystemStarter};
@@ -21,13 +25,16 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::{ActiveTheme, FocusableExt, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, FocusableExt, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, AppContext, Bounds, ClickEvent, Context, Div, Entity, EntityId, FocusHandle,
     Focusable, FontWeight, InteractiveElement, IntoElement, MouseDownEvent, MouseMoveEvent,
-    ParentElement, Pixels, PlatformInput, Point, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Task, Window, div, point, px,
+    ParentElement, Pixels, PlatformInput, Point, Render, ScrollHandle, ScrollStrategy,
+    SharedString, Size, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, point,
+    px, size,
 };
 
 use crate::action::{Hint, OPEN};
@@ -58,8 +65,8 @@ use crate::metrics::{
     AVATAR, BADGE, DOMAIN, FIELD_ICON, FILTER_MOST, FORM_LABEL, GUTTER, HAIRLINE, HEADING, ICON,
     ICON_BUTTON, LINE, MINI_AVATAR, NAME_TILE_LIFT, RADIUS, REASON_ICON, SEARCH_LEAST,
     SENTENCE_MOST, SMALL, SPACE_2XL, SPACE_2XS, SPACE_3XL, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS,
-    TEXT, TIP_MARGIN, TIP_SKIPPED, TIP_WIDE, VIEW_COLUMN, VIEW_HEADER, columns as columns_for,
-    submenu_width,
+    TEXT, TILE_HEIGHT, TIP_MARGIN, TIP_SKIPPED, TIP_WIDE, VIEW_COLUMN, VIEW_HEADER,
+    columns as columns_for, submenu_width,
 };
 use crate::more_menu::{MoreMenu, OnMore, more_layer};
 use crate::name::NameLines;
@@ -69,6 +76,9 @@ use crate::notice::{
 use crate::palette::{self, Palette};
 use crate::placement::{frame, framing};
 use crate::preferences::data_folder_line;
+use crate::progress::{
+    Pending as Waited, Progress, SHOWN_AFTER, SLOW, chosen, dismissed, progress,
+};
 use crate::reading::{Reach, Unread, unread as unread_reason};
 use crate::settings_view::{
     self, Added, Draw, Facts, Group, Rule, Sample, SettingsForm, settings_view,
@@ -126,7 +136,8 @@ pub struct Picker {
     search: Entity<InputState>,
     query: String,
     filter: Filter,
-    scroll: ScrollHandle,
+    scroll: VirtualListScrollHandle,
+    grid: Rc<Grid>,
     drawn: Option<Criteria>,
     folders: FolderForm,
     settings: SettingsForm,
@@ -136,6 +147,7 @@ pub struct Picker {
     settling: Option<Task<()>>,
     activations: Activations,
     selected: Option<ProfileId>,
+    defaulted: Option<ProfileId>,
     columns: usize,
     reveal: bool,
     menu: Option<TileMenu>,
@@ -147,6 +159,12 @@ pub struct Picker {
     folded: Vec<Entry>,
     names: Names,
     dismissed: Vec<(PathBuf, String)>,
+    reader: Arc<Reader>,
+    asked: HashMap<Ticket, Instant>,
+    hidden: Vec<Ticket>,
+    holding: Vec<(Link, Instant)>,
+    held: Option<HeldIn>,
+    following: bool,
     _subscriptions: [Subscription; 14],
 }
 
@@ -201,8 +219,8 @@ impl Picker {
         session: SystemSession,
         setbacks: Setbacks,
         opened: Opened,
-        holder: Rc<Option<Holder>>,
-        requests: Arc<Requests>,
+        (holder, requests, reader): (Rc<Option<Holder>>, Arc<Requests>, Arc<Reader>),
+        asked_at: HashMap<Ticket, Instant>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -215,6 +233,17 @@ impl Picker {
             change: opened.unrecorded,
             ..Events::default()
         };
+        let held = opened
+            .asking
+            .as_ref()
+            .filter(|asking| asking.held)
+            .map(|_| {
+                if opened.for_link {
+                    HeldIn::ItsOwnWindow
+                } else {
+                    HeldIn::AWindowInUse
+                }
+            });
         let link = opened
             .asking
             .map(|asking| asked(&mut events, asking, session.profiles()));
@@ -284,7 +313,7 @@ impl Picker {
         let moved = cx.observe_window_bounds(window, |picker, window, cx| picker.moved(window, cx));
         let activated = cx.observe_window_activation(window, |picker, window, cx| {
             if picker.activations.refreshes(window.is_window_active()) {
-                picker.refresh(cx);
+                picker.read(cx);
             }
         });
         let closed = cx.on_release(|picker, _| {
@@ -295,6 +324,9 @@ impl Picker {
             async {}
         });
         let lost = cx.on_focus_lost(window, |picker, window, cx| picker.refocus(window, cx));
+        for since in asked_at.values() {
+            Self::watch(*since, cx);
+        }
         Self {
             session,
             page: Page::Grid,
@@ -316,7 +348,8 @@ impl Picker {
             search,
             query: String::new(),
             filter: Filter::Every,
-            scroll: ScrollHandle::new(),
+            scroll: VirtualListScrollHandle::new(),
+            grid: Rc::default(),
             drawn: None,
             folders,
             settings,
@@ -326,6 +359,7 @@ impl Picker {
             settling: None,
             activations: Activations::opened(window.is_window_active()),
             selected: None,
+            defaulted: None,
             columns: columns_for(window.viewport_size().width),
             reveal: false,
             menu: None,
@@ -337,6 +371,12 @@ impl Picker {
             folded: Vec::new(),
             names: Names::default(),
             dismissed: Vec::new(),
+            reader,
+            asked: asked_at,
+            hidden: Vec::new(),
+            holding: Vec::new(),
+            held,
+            following: true,
             _subscriptions: [
                 appearance,
                 searching,
@@ -360,30 +400,12 @@ impl Picker {
         let answer = match request {
             Request::Show => Answer::Forward,
             Request::Open(link) => {
-                self.refresh(cx);
-                match self.session.deliver(link, SystemTime::now()) {
-                    Delivered::Started(launched) => {
-                        if let Some(error) = launched.unrecorded {
-                            self.events.change = Some(notice::unrecorded(&error));
-                        }
-                        if self
-                            .bare
-                            .take()
-                            .is_some_and(|opened| opened.elapsed() < BARE_START_GRACE)
-                        {
-                            Answer::Close
-                        } else {
-                            Answer::Quiet
-                        }
-                    }
-                    Delivered::Asking(asking) => {
-                        self.link = Some(asked(&mut self.events, asking, self.session.profiles()));
-                        self.selected = None;
-                        self.menu = None;
-                        self.page_back(cx);
-                        Answer::Forward
-                    }
+                self.read(cx);
+                if self.session.awaits(&link) {
+                    self.holding.push((link, Instant::now()));
+                    return Answer::Held;
                 }
+                self.deliver(link, cx)
             }
             Request::Refused(refusal) => {
                 self.events.refused = Some(handed_refusal(refusal));
@@ -397,8 +419,104 @@ impl Picker {
         answer
     }
 
-    pub const fn touched(&mut self) {
+    fn deliver(&mut self, link: Link, cx: &mut Context<Self>) -> Answer {
+        let answer = match self.session.deliver(link, SystemTime::now()) {
+            Delivered::Started(launched) => {
+                if let Some(error) = launched.unrecorded {
+                    self.events.change = Some(notice::unrecorded(&error));
+                }
+                if self
+                    .bare
+                    .take()
+                    .is_some_and(|opened| opened.elapsed() < BARE_START_GRACE)
+                {
+                    Answer::Close
+                } else {
+                    Answer::Quiet
+                }
+            }
+            Delivered::Asking(asking) => {
+                self.held = asking.held.then_some(HeldIn::AWindowInUse);
+                self.link = Some(asked(&mut self.events, asking, self.session.profiles()));
+                self.selected = None;
+                self.menu = None;
+                self.page_back(cx);
+                Answer::Forward
+            }
+        };
+        if answer == Answer::Forward {
+            self.bare = None;
+        }
+        cx.notify();
+        answer
+    }
+
+    pub fn take(&mut self, answered: Answered, cx: &mut Context<Self>) -> Vec<Answer> {
+        let folders: Vec<PathBuf> = answered
+            .data_dirs()
+            .into_iter()
+            .map(Path::to_path_buf)
+            .collect();
+        if self.session.take(answered) == Shown::Changed {
+            self.shown_changed(&folders);
+            self.following = true;
+        }
+        self.ask(cx);
+        self.forget_answered();
+        cx.notify();
+        let mut answers: Vec<Answer> = self.settle_held(cx).into_iter().collect();
+        let session = &self.session;
+        let ready: Vec<Link> = self
+            .holding
+            .extract_if(.., |(link, _)| !session.awaits(link))
+            .map(|(link, _)| link)
+            .collect();
+        answers.extend(ready.into_iter().map(|link| self.deliver(link, cx)));
+        answers
+    }
+
+    pub fn overdue(&mut self, cx: &mut Context<Self>) -> Vec<Answer> {
+        let due: Vec<Link> = self
+            .holding
+            .extract_if(.., |(_, since)| since.elapsed() >= SHOWN_AFTER)
+            .map(|(link, _)| link)
+            .collect();
+        due.into_iter().map(|link| self.deliver(link, cx)).collect()
+    }
+
+    pub fn settle_held(&mut self, cx: &mut Context<Self>) -> Option<Answer> {
+        let held = self.held?;
+        let pending = self.link.as_ref()?;
+        if self.session.awaits(&pending.link) {
+            return None;
+        }
+        self.held = None;
+        let link = pending.link.clone();
+        cx.notify();
+        match self.session.deliver(link, SystemTime::now()) {
+            Delivered::Started(launched) => {
+                self.link = None;
+                if let Some(error) = launched.unrecorded {
+                    self.events.change = Some(notice::unrecorded(&error));
+                }
+                Some(match held {
+                    HeldIn::ItsOwnWindow => Answer::Close,
+                    HeldIn::AWindowInUse => Answer::Quiet,
+                })
+            }
+            Delivered::Asking(asking) => {
+                self.held = asking.held.then_some(held);
+                self.link = Some(asked(&mut self.events, asking, self.session.profiles()));
+                None
+            }
+        }
+    }
+
+    pub fn touched(&mut self) {
         self.bare = None;
+        if self.held == Some(HeldIn::ItsOwnWindow) {
+            self.held = Some(HeldIn::AWindowInUse);
+        }
     }
 
     pub fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
@@ -410,6 +528,9 @@ impl Picker {
         let mut stays = false;
         while let Some(request) = self.requests.take() {
             stays |= self.answer(request, cx) == Answer::Forward;
+        }
+        for (link, _) in mem::take(&mut self.holding) {
+            stays |= self.deliver(link, cx) == Answer::Forward;
         }
         if stays {
             if let Some(holder) = holder {
@@ -428,21 +549,28 @@ impl Picker {
         if let Some(holder) = holder {
             holder.stop_answering();
         }
-        while let Some(request) = self.requests.take() {
-            if let Request::Open(link) = request {
-                match self.session.start_unasked(&link, SystemTime::now()) {
-                    Some(Ok(_)) => {}
-                    Some(Err(error)) => eprintln!(
-                        "{} arrived as the launcher quit and did not open. {}",
-                        link.as_str(),
-                        explained(&error)
-                    ),
-                    None => eprintln!(
-                        "{} arrived as the launcher quit and did not open, because no profile is \
-                         found.",
-                        link.as_str()
-                    ),
-                }
+        let waiting = iter::from_fn(|| self.requests.take()).filter_map(|request| match request {
+            Request::Open(link) => Some(link),
+            Request::Show | Request::Refused(_) => None,
+        });
+        let links: Vec<Link> = mem::take(&mut self.holding)
+            .into_iter()
+            .map(|(link, _)| link)
+            .chain(waiting)
+            .collect();
+        for link in links {
+            match self.session.start_unasked(&link, SystemTime::now()) {
+                Some(Ok(_)) => {}
+                Some(Err(error)) => eprintln!(
+                    "{} arrived as the launcher quit and did not open. {}",
+                    link.as_str(),
+                    explained(&error)
+                ),
+                None => eprintln!(
+                    "{} arrived as the launcher quit and did not open, because no profile is \
+                     found.",
+                    link.as_str()
+                ),
             }
         }
         release(holder);
@@ -451,6 +579,14 @@ impl Picker {
     fn dismiss(&mut self, slot: Slot, window: &mut Window, cx: &mut Context<Self>) {
         match slot {
             Slot::Link => self.link = None,
+            Slot::Slow => {
+                let (tickets, waited) = self.waited();
+                let hidden: Vec<Ticket> = dismissed(&waited)
+                    .into_iter()
+                    .filter_map(|index| tickets.get(index).copied())
+                    .collect();
+                self.hidden.extend(hidden);
+            }
             Slot::Skipped(index) => {
                 if let Some(unread) = self.skipped().into_iter().nth(index)
                     && let Reach::One(profile) = unread.reach
@@ -513,26 +649,123 @@ impl Picker {
         }
     }
 
-    fn forget_images(&mut self) {
+    fn browsers_changed(&mut self, cx: &Context<Self>) {
         self.images.clear();
+        self.ask(cx);
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.session.refresh() == Shown::Changed {
-            self.forget_images();
-            let reported: Vec<(PathBuf, String)> = self
-                .session
-                .failures()
-                .iter()
-                .map(unread_reason)
-                .filter_map(|unread| match unread.reach {
-                    Reach::One(profile) => Some((unread.data_dir, profile.written)),
-                    Reach::Every | Reach::Some => None,
-                })
-                .collect();
-            self.dismissed.retain(|key| reported.contains(key));
-            cx.notify();
+    fn read(&mut self, cx: &Context<Self>) {
+        self.session.reread();
+        self.ask(cx);
+    }
+
+    fn ask(&mut self, cx: &Context<Self>) {
+        let reads = self.session.reads();
+        if reads.is_empty() {
+            return;
         }
+        let now = Instant::now();
+        self.asked
+            .extend(reads.iter().map(|read| (read.ticket(), now)));
+        self.reader.ask(reads);
+        self.forget_answered();
+        Self::watch(now, cx);
+    }
+
+    fn watch(since: Instant, cx: &Context<Self>) {
+        cx.spawn(async move |picker, cx| {
+            for moment in [SHOWN_AFTER, SLOW] {
+                let wait = (since + moment).saturating_duration_since(Instant::now());
+                cx.background_executor().timer(wait).await;
+                if picker.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn forget_answered(&mut self) {
+        let waiting: Vec<Ticket> = self
+            .session
+            .still_reading()
+            .iter()
+            .map(|waiting| waiting.ticket)
+            .chain(self.session.finding().map(|finding| finding.ticket))
+            .collect();
+        self.asked.retain(|ticket, _| waiting.contains(ticket));
+        self.hidden.retain(|ticket| waiting.contains(ticket));
+    }
+
+    fn shown_changed(&mut self, folders: &[PathBuf]) {
+        for folder in folders {
+            self.images.forget(folder);
+        }
+        let reported: Vec<(PathBuf, String)> = self
+            .session
+            .failures()
+            .into_iter()
+            .map(unread_reason)
+            .filter_map(|unread| match unread.reach {
+                Reach::One(profile) => Some((unread.data_dir, profile.written)),
+                Reach::Every | Reach::Some => None,
+            })
+            .collect();
+        self.dismissed.retain(|key| reported.contains(key));
+    }
+
+    fn waited(&self) -> (Vec<Ticket>, Vec<Waited<'_>>) {
+        let now = Instant::now();
+        let waited = |ticket: Ticket| {
+            self.asked.get(&ticket).map_or(Duration::ZERO, |asked| {
+                now.saturating_duration_since(*asked)
+            })
+        };
+        let finding = self.session.finding().map(|finding| {
+            (
+                finding.ticket,
+                Waited {
+                    browser: None,
+                    waited: waited(finding.ticket),
+                    answered_before: finding.found_before,
+                    hidden: self.hidden.contains(&finding.ticket),
+                },
+            )
+        });
+        finding
+            .into_iter()
+            .chain(self.session.still_reading().into_iter().map(|waiting| {
+                (
+                    waiting.ticket,
+                    Waited {
+                        browser: Some(waiting.browser),
+                        waited: waited(waiting.ticket),
+                        answered_before: waiting.answered_before,
+                        hidden: self.hidden.contains(&waiting.ticket),
+                    },
+                )
+            }))
+            .unzip()
+    }
+
+    fn progress(&self) -> Option<Progress> {
+        let (_, waited) = self.waited();
+        progress(&waited, self.session.nothing_answered())
+    }
+
+    fn first_reading(&self) -> bool {
+        self.session
+            .finding()
+            .is_some_and(|finding| !finding.found_before)
+            || self
+                .session
+                .still_reading()
+                .iter()
+                .any(|waiting| !waiting.answered_before)
+    }
+
+    fn alone(&self) -> bool {
+        self.session.profiles().is_empty() && !self.first_reading()
     }
 
     fn moved(&mut self, window: &Window, cx: &Context<Self>) {
@@ -615,13 +848,24 @@ impl Picker {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeldIn {
+    ItsOwnWindow,
+    AWindowInUse,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
     Quiet,
+    Held,
     Forward,
     Close,
 }
 
-fn asked(events: &mut Events, Asking { link, unruled }: Asking, profiles: &[Profile]) -> Pending {
+fn asked(
+    events: &mut Events,
+    Asking { link, unruled, .. }: Asking,
+    profiles: &[Profile],
+) -> Pending {
     if let Some(why) = unruled {
         events.start = Some(notice::unruled(&link, &why, profiles));
     }
@@ -659,55 +903,80 @@ struct Placed<'a> {
     emphasis: &'a [Range<usize>],
 }
 
-enum Block<'a> {
+#[derive(Default)]
+struct Grid {
+    lines: Vec<Line>,
+    tight: bool,
+    matching: bool,
+}
+
+enum Line {
     Label(String),
-    Row(Vec<Placed<'a>>),
+    Tiles(Vec<Spot>),
     Separator,
 }
 
-fn blocks<'a>(shown: &'a View<'a>, columns: usize) -> Vec<Block<'a>> {
-    let placed = |profile, digit| Placed {
-        profile,
+struct Spot {
+    index: Option<usize>,
+    digit: Option<usize>,
+    emphasis: Vec<Range<usize>>,
+}
+
+impl Line {
+    fn height(&self, tight: bool) -> Pixels {
+        match self {
+            Self::Label(_) => LINE + label_gap(tight),
+            Self::Tiles(_) => TILE_HEIGHT,
+            Self::Separator => between(tight) * 2.,
+        }
+    }
+}
+
+fn lines(
+    shown: &View<'_>,
+    columns: usize,
+    session: &SystemSession,
+    first_reading: bool,
+) -> Vec<Line> {
+    let spot = |profile: &Profile, digit, emphasis: &[Range<usize>]| Spot {
+        index: session.position(&profile.id),
         digit,
-        emphasis: &[],
+        emphasis: emphasis.to_vec(),
     };
     match shown {
         View::Zones { quick, rest } => {
-            let mut blocks = Vec::new();
+            let mut lines = Vec::new();
             if !quick.is_empty() {
-                blocks.push(Block::Label(QUICK_ROW_TITLE.to_owned()));
-                blocks.push(Block::Row(
+                lines.push(Line::Label(QUICK_ROW_TITLE.to_owned()));
+                lines.push(Line::Tiles(
                     quick
                         .iter()
                         .enumerate()
-                        .map(|(index, profile)| placed(*profile, Some(index + 1)))
+                        .map(|(index, profile)| spot(profile, Some(index + 1), &[]))
                         .collect(),
                 ));
                 if !rest.is_empty() {
-                    blocks.push(Block::Separator);
+                    lines.push(Line::Separator);
                 }
             }
-            blocks.extend(
-                rest.chunks(columns).map(|row| {
-                    Block::Row(row.iter().map(|profile| placed(*profile, None)).collect())
-                }),
-            );
-            blocks
+            lines.extend(rest.chunks(columns).map(|row| {
+                Line::Tiles(row.iter().map(|profile| spot(profile, None, &[])).collect())
+            }));
+            lines
         }
         View::Matches(found) => {
-            let mut blocks = vec![Block::Label(matches_label(found.len()))];
-            blocks.extend(found.chunks(columns).map(|row| {
-                Block::Row(
+            let mut lines: Vec<Line> = (!first_reading || !found.is_empty())
+                .then(|| Line::Label(matches_label(found.len())))
+                .into_iter()
+                .collect();
+            lines.extend(found.chunks(columns).map(|row| {
+                Line::Tiles(
                     row.iter()
-                        .map(|found| Placed {
-                            profile: found.profile,
-                            digit: None,
-                            emphasis: &found.emphasis,
-                        })
+                        .map(|found| spot(found.profile, None, &found.emphasis))
                         .collect(),
                 )
             }));
-            blocks
+            lines
         }
     }
 }
@@ -748,7 +1017,7 @@ impl Render for Picker {
                     .ok();
             })
         };
-        let alone = self.page == Page::Grid && self.session.profiles().is_empty();
+        let alone = self.page == Page::Grid && self.alone();
         cx.set_global(TipFloor(if self.page == Page::Grid {
             TIP_MARGIN
         } else {
@@ -832,7 +1101,7 @@ fn rehover(window: &mut Window, cx: &mut App) {
 impl Picker {
     fn place(&self, window: &Window, cx: &App) -> Place {
         match self.page {
-            Page::Grid if self.session.profiles().is_empty() => Place::Alone,
+            Page::Grid if self.alone() => Place::Alone,
             Page::Grid if self.search.focus_handle(cx).is_focused(window) => Place::Search,
             Page::Grid => Place::Grid,
             Page::Settings | Page::Folders if self.chooser.is_some() => Place::Choosing,
@@ -849,7 +1118,7 @@ impl Picker {
 
     fn drawn_page(&self) -> Drawn {
         match self.page {
-            Page::Grid if self.session.profiles().is_empty() => Drawn::FirstRun,
+            Page::Grid if self.alone() => Drawn::FirstRun,
             Page::Grid => Drawn::Grid,
             Page::Settings => Drawn::Settings,
             Page::Folders => Drawn::Folders,
@@ -889,7 +1158,12 @@ impl Picker {
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let family = cx.theme().font_family.clone();
-        let unread: Vec<Unread> = self.session.failures().iter().map(unread_reason).collect();
+        let unread: Vec<Unread> = self
+            .session
+            .failures()
+            .into_iter()
+            .map(unread_reason)
+            .collect();
         let names: Vec<&str> = unread
             .iter()
             .map(|unread| unread.browser.as_str())
@@ -1210,7 +1484,6 @@ impl Picker {
         let family = cx.theme().font_family.clone();
         let cards = self.cards(&palette, &family, tip, true, window, cx);
         let tight = !cards.is_empty();
-        let mut children: Vec<AnyElement> = Vec::new();
         let buttons = vec![
             Self::footer_button(FOLDERS_BUTTON, None, &palette, tip, cx),
             Self::footer_button(SETTINGS_BUTTON, Some(cap(SETTINGS, cx)), &palette, tip, cx),
@@ -1235,10 +1508,10 @@ impl Picker {
                 .update(cx, |picker, cx| picker.toggle_more(keyboard, cx))
                 .ok();
         });
+        let first_reading = self.first_reading();
         let Self {
             session,
             images,
-            names,
             more,
             more_bounds,
             folded,
@@ -1247,8 +1520,11 @@ impl Picker {
             query,
             filter,
             scroll,
+            grid,
             drawn,
             selected,
+            defaulted,
+            following,
             reveal,
             menu,
             selected_bounds,
@@ -1258,15 +1534,16 @@ impl Picker {
         let shown = shown(session, query, filter);
         scroll_to_top_on_change(
             drawn,
-            scroll,
+            scroll.base_handle(),
             Criteria {
                 query: query.clone(),
                 filter: *filter,
             },
         );
         let pending = link.as_ref().map(|pending| &pending.link);
-        *selected =
-            kept(selected.as_ref(), &shown, layout, pending).map(|profile| profile.id.clone());
+        let from = chosen(selected.as_ref(), defaulted.as_ref(), mem::take(following));
+        *selected = kept(from, &shown, layout, pending).map(|profile| profile.id.clone());
+        *defaulted = default_selection(&shown, layout, pending).map(|profile| profile.id.clone());
         let current = selected.as_ref().and_then(|id| {
             shown
                 .profiles()
@@ -1279,53 +1556,44 @@ impl Picker {
         {
             *menu = None;
         }
-        let empty = empty_state(&shown, query, *filter, layout);
-        let mut drawing = Drawing {
-            images,
-            names,
-            mark: session.settings().work_mark,
-            layout,
-            selected: selected.as_ref(),
-            shared: selected_bounds,
-            family: &family,
-            palette: &palette,
-            matching: matches!(shown, View::Matches(_)),
+        let empty = if first_reading {
+            None
+        } else {
+            empty_state(&shown, query, *filter, layout)
         };
+        let built = lines(&shown, columns, session, first_reading);
         let (mut first_row, mut revealed) = (None, None);
-        for block in blocks(&shown, columns) {
-            let element = match block {
-                Block::Label(text) => zone_label(text, tight, &palette).into_any_element(),
-                Block::Separator => div()
-                    .mt(between(tight))
-                    .mb(between(tight) - HAIRLINE)
-                    .mx(SPACE_M)
-                    .h(HAIRLINE)
-                    .bg(palette.line)
-                    .into_any_element(),
-                Block::Row(placed) => {
-                    first_row.get_or_insert(children.len());
-                    if placed
-                        .iter()
-                        .any(|placed| Some(&placed.profile.id) == drawing.selected)
-                    {
-                        revealed = Some(children.len());
-                    }
-                    let tiles: Vec<AnyElement> = placed
-                        .iter()
-                        .map(|placed| tile_element(placed, &mut drawing, window, cx))
-                        .collect();
-                    h_flex().items_start().children(tiles).into_any_element()
+        for (index, line) in built.iter().enumerate() {
+            if let Line::Tiles(spots) = line {
+                first_row.get_or_insert(index);
+                if spots.iter().any(|spot| {
+                    spot.index
+                        .and_then(|index| session.profiles().get(index))
+                        .is_some_and(|profile| Some(&profile.id) == selected.as_ref())
+                }) {
+                    revealed = Some(index);
                 }
-            };
-            children.push(element);
+            }
         }
         if let Some(index) = revealed.filter(|_| mem::take(reveal)) {
             if Some(index) == first_row {
                 scroll.set_offset(Point::default());
             } else {
-                scroll.scroll_to_item(index);
+                scroll.scroll_to_item(index, ScrollStrategy::Top);
             }
         }
+        let sizes: Rc<Vec<Size<Pixels>>> = Rc::new(
+            built
+                .iter()
+                .map(|line| size(Pixels::ZERO, line.height(tight)))
+                .collect(),
+        );
+        *grid = Rc::new(Grid {
+            lines: built,
+            tight,
+            matching: matches!(shown, View::Matches(_)),
+        });
+        selected_bounds.set(None);
         let remedy_keyed =
             remedy_focus.contains_focused(window, cx) && window.last_input_was_keyboard();
         let remedy = empty.as_ref().and_then(|empty| empty.remedy).map(|remedy| {
@@ -1346,10 +1614,10 @@ impl Picker {
                 })
         });
         let detail = current.map(|profile| Detail {
-            icon: drawing.images.icon(profile, ICON, window, cx),
+            icon: images.icon(profile, ICON, window, cx),
             browser: profile.browser.clone(),
             account: profile.account.clone(),
-            managed: in_footer(profile.is_managed, drawing.mark),
+            managed: in_footer(profile.is_managed, session.settings().work_mark),
         });
         let hints = [
             Some((Hint::Enter, OPEN)),
@@ -1431,39 +1699,107 @@ impl Picker {
                     .into_any_element(),
             );
         }
+        let top = if tight { SPACE_XL } else { SPACE_3XL };
+        let list = match empty {
+            Some(empty) => div()
+                .id("profiles")
+                .size_full()
+                .track_scroll(scroll.base_handle())
+                .overflow_y_scroll()
+                .px(GUTTER)
+                .pt(top)
+                .pb(SPACE_2XL)
+                .child(
+                    v_flex()
+                        .pt_16()
+                        .items_center()
+                        .gap_3()
+                        .child(div().text_color(muted).child(empty.sentence))
+                        .children(remedy),
+                )
+                .into_any_element(),
+            None => v_virtual_list(cx.entity(), "profiles", sizes, Self::grid_lines)
+                .track_scroll(scroll)
+                .px(GUTTER)
+                .pt(top)
+                .pb(SPACE_2XL)
+                .into_any_element(),
+        };
         shown_children.push(
             div()
                 .relative()
                 .flex_1()
                 .min_h_0()
-                .child(
-                    div()
-                        .id("profiles")
-                        .size_full()
-                        .track_scroll(scroll)
-                        .overflow_y_scroll()
-                        .px(GUTTER)
-                        .pt(if tight { SPACE_XL } else { SPACE_3XL })
-                        .pb(SPACE_2XL)
-                        .children(children)
-                        .when_some(empty, |this, empty| {
-                            this.child(
-                                v_flex()
-                                    .pt_16()
-                                    .items_center()
-                                    .gap_3()
-                                    .child(div().text_color(muted).child(empty.sentence))
-                                    .children(remedy),
-                            )
-                        }),
-                )
-                .vertical_scrollbar(scroll)
+                .child(list)
+                .vertical_scrollbar(&*scroll)
                 .into_any_element(),
         );
         shown_children.push(footer(detail, hints, buttons, &palette, tip, cx).into_any_element());
         shown_children.extend(menu);
         shown_children.extend(more_menu);
         shown_children
+    }
+}
+
+impl Picker {
+    fn grid_lines(
+        &mut self,
+        range: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let palette = palette::current(cx);
+        let family = cx.theme().font_family.clone();
+        let lines = Rc::clone(&self.grid);
+        let Self {
+            session,
+            images,
+            names,
+            selected,
+            selected_bounds,
+            ..
+        } = self;
+        let profiles = session.profiles();
+        let mut drawing = Drawing {
+            images,
+            names,
+            mark: session.settings().work_mark,
+            layout: session.layout(),
+            selected: selected.as_ref(),
+            shared: selected_bounds,
+            family: &family,
+            palette: &palette,
+            matching: lines.matching,
+        };
+        let tight = lines.tight;
+        lines
+            .lines
+            .get(range)
+            .unwrap_or_default()
+            .iter()
+            .map(|line| match line {
+                Line::Label(text) => zone_label(text.clone(), tight, &palette).into_any_element(),
+                Line::Separator => div()
+                    .h(line.height(tight))
+                    .pt(between(tight))
+                    .child(div().mx(SPACE_M).h(HAIRLINE).bg(palette.line))
+                    .into_any_element(),
+                Line::Tiles(spots) => {
+                    let tiles: Vec<AnyElement> = spots
+                        .iter()
+                        .filter_map(|spot| {
+                            let placed = Placed {
+                                profile: profiles.get(spot.index?)?,
+                                digit: spot.digit,
+                                emphasis: &spot.emphasis,
+                            };
+                            Some(tile_element(&placed, &mut drawing, window, cx))
+                        })
+                        .collect();
+                    h_flex().items_start().children(tiles).into_any_element()
+                }
+            })
+            .collect()
     }
 }
 
@@ -1585,7 +1921,7 @@ impl Picker {
     fn skipped(&self) -> Vec<Unread> {
         self.session
             .failures()
-            .iter()
+            .into_iter()
             .map(unread_reason)
             .filter(|unread| match &unread.reach {
                 Reach::One(profile) => !self
@@ -1606,16 +1942,38 @@ impl Picker {
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let failures: Vec<Unread> = if reading {
-            self.session.failures().iter().map(unread_reason).collect()
+            self.session
+                .failures()
+                .into_iter()
+                .map(unread_reason)
+                .collect()
         } else {
             Vec::new()
         };
         let skipped = if reading { self.skipped() } else { Vec::new() };
+        let (progress, slow) = match self.progress() {
+            Some(Progress { text, slow }) => {
+                let told = Message {
+                    lead: "",
+                    quote: None,
+                    text,
+                    cause: None,
+                };
+                if slow {
+                    (None, Some(told))
+                } else {
+                    (Some(told), None)
+                }
+            }
+            None => (None, None),
+        };
         let held = Held {
             unreadable: self
                 .session
                 .store_failure()
                 .map(|failure| unreadable(failure)),
+            reading: progress,
+            slow,
             unread: failures
                 .iter()
                 .filter(|unread| !matches!(unread.reach, Reach::One(_)))
@@ -1761,11 +2119,15 @@ const fn between(tight: bool) -> Pixels {
     if tight { SPACE_M } else { SPACE_2XL }
 }
 
+const fn label_gap(tight: bool) -> Pixels {
+    if tight { SPACE_XS } else { SPACE_M }
+}
+
 fn zone_label(text: String, tight: bool, palette: &Palette) -> Div {
     div()
         .flex_shrink_0()
+        .h(LINE + label_gap(tight))
         .pl(SPACE_M)
-        .mb(if tight { SPACE_XS } else { SPACE_M })
         .text_size(SMALL)
         .line_height(LINE)
         .font_weight(FontWeight::MEDIUM)

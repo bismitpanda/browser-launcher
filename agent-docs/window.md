@@ -7,8 +7,9 @@ The session it holds is in [session.md](session.md), links and the single instan
 
 | Concern                 | Where                                                                                                                                                                                                          |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Start                   | `crates/app/src/main.rs` → `main`, `open`                                                                                                                                                                      |
-| Root view               | `crates/app/src/picker.rs` → `Picker`, `Page`, `place`, `refocus`, `clicked`, `blocks`, `tile_element`; `crates/app/src/picker/commands.rs` → `key`, `run`, `menu_event`, `hover_tip`                                     |
+| Start                   | `crates/app/src/main.rs` → `main`, `open`, `Starting`, `take_answers`, `act`                                                                                                                                   |
+| Reading                 | `crates/app/src/picker.rs` → `Picker::read`, `ask`, `watch`, `take`, `overdue`, `settle_held`, `waited`, `progress`, `first_reading`, `alone`; `crates/app/src/progress.rs` → `progress`, `dismissed`, `chosen`, `Pending`, `SHOWN_AFTER`, `SLOW` |
+| Root view               | `crates/app/src/picker.rs` → `Picker`, `Page`, `place`, `refocus`, `clicked`, `lines`, `Grid`, `Line`, `grid_lines`, `tile_element`; `crates/app/src/picker/commands.rs` → `key`, `run`, `menu_event`, `hover_tip`                                     |
 | View handlers           | `crates/app/src/picker/views.rs` → `open_settings`, `open_folders`, `show_grid`, `cancel`, `delete_folder`, `remove_rule`, `remove_browser`, `add_browser`, `restore`, `Restore`, `set_browser_icon`, `choose_icon`, `open_data_folder` |
 | Keys                    | `crates/app/src/keys.rs` → `route`, `Press`, `State`, `Place`, `Command`, `Routing`, `press`, `cap`, `MENU`, `PIN`, `MOVE`, `SETTINGS`, `FOLDERS`                                                              |
 | Palette and theme       | `crates/app/src/palette.rs` → `Palette`, `light`, `dark`, `current`, `SWATCHES`; `crates/app/src/palette/tests.rs` (the contrast floors); `crates/app/src/theme.rs` → `apply`, `paint`, `mode`, `THEMES` |
@@ -35,7 +36,9 @@ The session it holds is in [session.md](session.md), links and the single instan
 ## Rules
 
 - **Decisions are pure functions with tests; drawing code holds none.**
-  - What a key does on each page, the tile menu's entries and moves, how a name, a path or an address is cut, the text drawn for a name, the messages' order, a tile's initials and fill, the mark on a managed profile, the columns for a width, the filter entries and how many stay beside "N more", the empty-state sentence, the empty window's state and the balanced width of its sentence (`alone`, `balanced`), the words for a browser not read (`reading::unread`), the icon chooser's cursor and place, each refusal's words and the command line are decided in modules with a `tests.rs`.
+  - What a key does on each page, the tile menu's entries and moves, how a name, a path or an address is cut, the text drawn for a name, the messages' order, a tile's initials and fill, the mark on a managed profile and the columns for a width are decided in modules with a `tests.rs`.
+  - So are the filter entries and how many stay beside "N more", the empty-state sentence, the reading card's words and when it shows (`progress`), and the empty window's state and the balanced width of its sentence (`alone`, `balanced`).
+  - So are the words for a browser not read (`reading::unread`), the icon chooser's cursor and place, each refusal's words and the command line.
   - Which control takes the focus after a row is removed (`after_removal`) and how far a view scrolls to show the focused control (`revealing`) are decided the same way.
   - So is what a bounded field keeps of a paste (`Bound::kept`).
   - `picker.rs`, `images.rs`, `tile.rs`, `tile_menu.rs`, `more_menu.rs`, `top_row.rs`, `footer.rs`, `caps.rs`, `tip.rs`, `toast.rs`, `controls.rs`, `sections.rs`, `message_view.rs`, `folders_view.rs`, `settings_view.rs`, `first_run.rs`, `measure.rs` and `placement.rs` draw, and are checked by looking at the window.
@@ -78,7 +81,11 @@ The session it holds is in [session.md](session.md), links and the single instan
   - A view opened by keyboard (its key, or Enter on the footer's button) hands the focus to its back control "Profiles Esc", ringed at once; leaving a view by keyboard for the empty window where no browser is found hands it to "Add a browser by hand…" (`claim_by_keyboard`). Opened by the pointer or at start, neither shows a ring.
   - The window's handle is a focus target only on a view and the empty window, so a click on the grid never takes the focus from the search field.
 - **Exactly one tile is selected whenever anything is shown**, the profile `kept` gives; a changed query clears the choice so the first match is selected.
-  - An arrow move scrolls the row that holds the selection into view (`ScrollHandle::scroll_to_item` on the rows, which are the scroll container's direct children); onto the first row it scrolls to the top, so the label and its padding show again.
+  - An arrow move scrolls the row that holds the selection into view (`VirtualListScrollHandle::scroll_to_item` on the grid's lines); onto the first row it scrolls to the top, so the label and its padding show again.
+  - The tile menu opened by its keys while the selected tile is scrolled out of view first scrolls it in, and opens two frames later beside it (`open_menu_by_key`).
+- **The grid builds only the lines in view, however many profiles there are** (`v_virtual_list` from the kit, `grid_lines`): each render turns the view into owned lines, a zone label, a row of tiles or the separator, each of a fixed height (`Line::height`), and the list asks for the ones its viewport crosses.
+  - A line names its profiles by their place in the session's profiles (`Spot`), and the list draws it in the same frame the render built it, so the place cannot go stale.
+  - A grid with nothing to list draws its empty state in a plain scrolling column instead.
 - **The columns follow the width and never drop below the quick row's length** (`columns`), and `min_size` is the width of those columns, so the quick row is always one drawn row, as `moved` counts it.
 - **A tile shows the profile's picture where the catalog has one, otherwise its initials on a fill picked by a hash of its id** (`avatar`, `swatch`), so a profile keeps its colour; the initial's colour is paired with its fill in the palette and holds at least 4.5:1 on it.
   - A name with no letter or digit for initials shows the kit's person icon in the initials' colour; a name with nothing drawable is labelled with its profile key in the secondary colour (`label`).
@@ -117,7 +124,9 @@ The session it holds is in [session.md](session.md), links and the single instan
   - Its size is estimated by measuring its words, and the estimate only chooses the side: above or below, centred or held at a margin; the anchor then follows the drawn size. The library's own snapping acts only when a tooltip overflows the window.
   - A hover that ends hides only its own tooltip, its owner being the whole profile id, the button or the card's place in the stack (`TipOwner`).
   - A card's cause shows in a tooltip of fixed width that wraps (`Tip::wide`).
-- **A render borrows the profiles it draws from the session's view; a picture is kept per profile id and a browser icon per data folder, each at its drawn size and scale factor** (`Images`, below); both caches are dropped when a refresh changes what is shown and when a browser is added or removed, since a picture can change under the same id.
+- **A render borrows the profiles it draws from the session's view; a picture is kept per profile id and a browser icon per data folder, each at its drawn size and scale factor** (`Images`, below).
+  - A folder's pictures and icon are dropped when its answer changes what is shown (`Images::forget`), and both caches whole when a browser is added or removed, since a picture can change under the same id.
+  - A picture is read and decoded only for a tile the grid draws, so only the tiles in view load one.
 - **Enter in a field adds or saves through that field's own subscription**: the new-folder field adds, the rename field saves, and either path field of the add-browser form adds.
 - **Every field the person types into holds a bounded text, and stops taking characters at its bound** (`Bound`, `bounded`): the search at `LONGEST_QUERY` characters, a folder name at `LONGEST_FOLDER_NAME`, a path of the add form at the system's bound on a path ([launch.md](launch.md)).
   - A character is a code point, as every cap counts it (`characters`), and a cut keeps whole grapheme clusters ([catalog.md](catalog.md)); a path counts in the system's own unit.
@@ -125,7 +134,7 @@ The session it holds is in [session.md](session.md), links and the single instan
   - The search stops silently. A folder name shows a counter, `52/64` in the secondary colour at the field's right, from 48 characters on (`folder_name_count`); a stored name longer than the bound enters the rename field cut to it.
   - A path field stops silently too, its bound being the system's ([launch.md](launch.md)).
   - The search field carries the kit's clear cross while it holds text (`Input::cleanable`): a click empties the query, which restores the grid, and leaves the focus in the field; the cross is not a Tab stop.
-  - A query that matches nothing draws "No profile matches" where the count of matches stands (`matches_label`), and no empty state.
+  - A query that matches nothing draws "No profile matches" where the count of matches stands (`matches_label`), and no empty state; while a browser has not answered for the first time, it draws neither.
 - **Settings and folders are views in place of the grid, each a column of boxed groups.**
   - Settings: appearance as three icon segments and closing after a start; the mark on managed profiles; the browsers added by hand with a plus beside the label; the site rules (a rule whose profile is gone still shows and can be removed); the data folder with a button that opens it ([launch.md](launch.md)).
   - The add form opens in a box of its own at the top of its group, under the plus, with Program, Data folder and an optional Icon (a preview, the path, a clear button and the chooser); after Add it closes and the Added toast shows.
@@ -147,8 +156,21 @@ The session it holds is in [session.md](session.md), links and the single instan
 - **The window opens at the recorded size and position, fitted onto the display that holds that position or else the primary one** (`fit`), and the display the fit chose is passed to the window, so fitting and opening agree.
 - **A change of size or position is recorded `SETTLING` after the last one, or at close while one is pending, and never while the window is maximised or full screen** (`settle`); nothing is recorded while the database is unavailable (`record_pending`).
 - **Each activation after the first reads the profiles again** (`Activations`), and the window redraws only when what is shown changed.
+- **The window opens at once and every read runs in the background** ([session.md](session.md)): profiles appear as each folder answers, typing filters what has arrived, and the selection stays on its profile; a selection the person has not moved follows the default after every answer that changes what is shown (`chosen`, `following`).
+  - While the browsers are first being found or a folder never answered is being read, the grid's page shows in place of the empty window, with no empty-state sentence; the empty window shows only once every folder answered with no profile (`alone`).
+- **While the browsers are first found, or a browser with nothing on screen yet is read, a neutral card in the message slot says so once that has taken `SHOWN_AFTER`, so a quick read draws no card** (`progress`, `Slot::Reading`).
+  - Its icon is the kit's loader turning once a second, held still at 30 degrees where the system asks for less motion (the library's `with_animation`).
+  - It says "Looking for the browsers on this computer…" while they are first found, then "Reading …" with their names while no browser has answered, then "Still reading …" with the browsers left and that their profiles appear when they answer.
+  - A card is one line, and every sentence it says fits one line at the default width but one naming several browsers.
+  - A read of a browser whose earlier profiles are on screen, and finding the browsers again, show no card and move nothing until `SLOW` passes.
+  - Once any read has gone `SLOW` without an answer, counted from when it was handed to its thread, the card names those reads alone: they have not answered for 30 seconds and their folders may be on a drive that is slow or not connected, with the clock icon and a dismiss (`Slot::Slow`).
+  - Finding the browsers that long says "Looking for browsers has taken over 30 seconds. A folder may be on a drive that is slow or not connected."
+  - Dismissing it hides it for those reads and keeps waiting (`dismissed`).
+  - The card goes when the reads answer, and the grid moves up by the card's room in one step, with no slide.
+  - Timers wake the window at `SHOWN_AFTER` and `SLOW` after a read is asked for (`watch`), and each answer redraws it.
 - **A window that cannot open ends the program with status 1 through `process::exit`**, after the claim is released, because `cx.quit` ends with status 0 on macOS.
-- **Everything the window tells the person is a card under the search row** (`message_view::card`): a database that could not open, a start that failed or a site's own profile not used, a refused link, a change not kept, each folder not read, each Firefox-family profile skipped, a claim not made, the font not loaded, a pending link.
+- **Everything the window tells the person is a card under the search row** (`message_view::card`).
+  - The cards: a database that could not open, a start that failed or a site's own profile not used, a refused link, a change not kept, browsers still being read, each folder not read, each Firefox-family profile skipped, a claim not made, the font not loaded, a pending link.
   - A browser not read is told in the launcher's own words (`reading::unread`): one short reason per kind of failure and a sentence naming the browser, its folder and what the person can do; no text of a library or the system reaches the window.
   - A skipped profile's card is neutral, as the link card is, and dismissible; a dismissed one stays hidden while the same profile stays skipped (`Picker::dismissed`).
   - Cards stack in that fixed order (`stacked`); a card about a moment (a start, a refused link, a change, the link) has a dismiss button, and one about a state that still holds has none.

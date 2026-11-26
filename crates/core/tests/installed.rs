@@ -5,8 +5,8 @@ use browser_launcher_core::chromium::UserDataError;
 use browser_launcher_core::firefox::BrowserDirError;
 use browser_launcher_core::icon::{Icon, IconKind};
 use browser_launcher_core::installed::{
-    Command, DataDirError, Identifier, Installation, Listing, Match, Registration, data_dir_family,
-    family_of, installations,
+    Command, DataDirError, Found, Identifier, Installation, Listing, Match, Registration,
+    data_dir_family, family_of, found, installations,
 };
 use browser_launcher_core::table::{
     BrowserEntry, Family, LaunchArguments, Linux, Macos, Native, ProfileSelector, Windows,
@@ -449,5 +449,70 @@ fn a_registration_repeating_an_earlier_command_is_listed_once() {
             },
             icon: None,
         }]
+    );
+}
+
+fn quillmere_installation(executable: &Path) -> Installation {
+    Installation {
+        name: "Quillmere".to_owned(),
+        command: command(executable),
+        listing: Listing::Known {
+            id: "quillmere",
+            through: THROUGH_DESKTOP_ID,
+        },
+        icon: None,
+    }
+}
+
+#[test]
+fn a_table_entry_listed_after_an_unlisted_registration_of_its_command_takes_its_place() {
+    let root = TempDir::new().unwrap();
+    let program = executable(root.path());
+
+    let browsers = found([
+        unlisted("Heronwick", &program, vec![root.path().join("Heronwick")]),
+        known("Quillmere", &program, THROUGH_DESKTOP_ID),
+    ]);
+
+    assert_eq!(browsers, [Found::Known(quillmere_installation(&program))]);
+}
+
+#[test]
+fn an_unlisted_registration_after_a_table_entry_of_its_command_is_left_out() {
+    let root = TempDir::new().unwrap();
+    let program = executable(root.path());
+
+    let browsers = found([
+        known("Quillmere", &program, THROUGH_DESKTOP_ID),
+        unlisted("Heronwick", &program, vec![root.path().join("Heronwick")]),
+    ]);
+
+    assert_eq!(browsers, [Found::Known(quillmere_installation(&program))]);
+}
+
+#[test]
+fn of_two_unlisted_registrations_with_one_command_the_first_is_kept() {
+    let root = TempDir::new().unwrap();
+    let program = executable(root.path());
+
+    let browsers = found([
+        unlisted("Heronwick", &program, vec![root.path().join("Heronwick")]),
+        unlisted(
+            "Heronwick Beta",
+            &program,
+            vec![root.path().join("Heronwick Beta")],
+        ),
+    ]);
+
+    assert_eq!(
+        browsers,
+        [Found::Unlisted(Registration {
+            name: "Heronwick".to_owned(),
+            command: command(&program),
+            matched: Match::Unlisted {
+                candidate_data_dirs: vec![root.path().join("Heronwick")],
+            },
+            icon: None,
+        })]
     );
 }

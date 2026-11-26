@@ -18,6 +18,8 @@ fn messages_stack_by_importance_and_only_those_naming_a_moment_can_be_dismissed(
     };
     let held = Held {
         unreadable: Some(note("the ledger is sealed.")),
+        reading: Some(note("the kiln is still warming.")),
+        slow: None,
         unread: vec![
             note("the kestrel shelf is shut."),
             note("the heron shelf is shut."),
@@ -47,6 +49,7 @@ fn messages_stack_by_importance_and_only_those_naming_a_moment_can_be_dismissed(
             (Slot::Start, true),
             (Slot::Refused, true),
             (Slot::Change, true),
+            (Slot::Reading, false),
             (Slot::Unread, false),
             (Slot::Unread, false),
             (Slot::Skipped(0), true),
@@ -59,12 +62,14 @@ fn messages_stack_by_importance_and_only_those_naming_a_moment_can_be_dismissed(
 }
 
 #[test]
-fn only_a_skipped_profile_and_a_pending_link_are_told_in_the_neutral_look() {
+fn only_reading_a_skipped_profile_and_a_pending_link_are_told_in_the_neutral_look() {
     let neutral = [
         Slot::Unreadable,
         Slot::Start,
         Slot::Refused,
         Slot::Change,
+        Slot::Reading,
+        Slot::Slow,
         Slot::Unread,
         Slot::Skipped(0),
         Slot::Unclaimed,
@@ -75,6 +80,24 @@ fn only_a_skipped_profile_and_a_pending_link_are_told_in_the_neutral_look() {
 
     assert_eq!(
         neutral,
-        [false, false, false, false, false, true, false, false, true]
+        [
+            false, false, false, false, true, true, false, true, false, false, true
+        ]
     );
+}
+
+#[test]
+fn a_browser_silent_too_long_is_told_where_the_reading_card_stands_and_can_be_dismissed() {
+    let held = Held {
+        slow: Some(note("the kiln has gone quiet.")),
+        unread: vec![note("the kestrel shelf is shut.")],
+        ..Held::default()
+    };
+
+    let stack: Vec<(Slot, bool)> = stacked(held, &Events::default(), None)
+        .iter()
+        .map(|card| (card.slot, card.slot.dismissible()))
+        .collect();
+
+    assert_eq!(stack, [(Slot::Slow, true), (Slot::Unread, false)]);
 }

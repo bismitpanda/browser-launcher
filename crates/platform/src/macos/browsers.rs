@@ -136,11 +136,15 @@ impl MacosBrowsers {
 
 impl InstalledBrowsers for MacosBrowsers {
     fn list(&self) -> Vec<Installation> {
-        installations(
-            self.bundles()
-                .iter()
-                .filter_map(|bundle| self.registration(bundle)),
-        )
+        installations(self.registrations())
+    }
+
+    fn registrations(&self) -> Vec<Registration> {
+        self.bundles()
+            .iter()
+            .filter_map(|bundle| self.registration(bundle))
+            .filter(|registration| registration.command.program_is_an_absolute_file())
+            .collect()
     }
 }
 

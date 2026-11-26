@@ -1,11 +1,14 @@
+use std::time::Duration;
+
 use browser_launcher_core::launch::Link;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ElementExt, Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, Bounds, BoxShadow, ClickEvent, FocusHandle, FontWeight, HighlightStyle,
-    InteractiveElement, IntoElement, ParentElement, Pixels, Role, SharedString,
-    StatefulInteractiveElement, Styled, StyledText, Toggled, Window, div, point,
+    Animation, AnimationExt, AnyElement, App, Bounds, BoxShadow, ClickEvent, FocusHandle,
+    FontWeight, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Pixels, Role,
+    SharedString, StatefulInteractiveElement, Styled, StyledText, Toggled, Transformation, Window,
+    div, point, radians,
 };
 
 use crate::address::{Address, fitted, fitted_middle};
@@ -21,6 +24,7 @@ use crate::palette::Palette;
 pub const ALWAYS_USE: &str = "Always use this profile";
 pub const DISMISS: &str = "Dismiss";
 const OPEN_LINK: &str = "Choose a profile to open";
+const TURN_AT_REST: f32 = std::f32::consts::FRAC_PI_6;
 
 pub enum Content {
     Link { address: Address, always: bool },
@@ -68,8 +72,20 @@ pub fn card(look: CardLook, palette: &Palette, handlers: CardHandlers) -> AnyEle
     };
     let (fill, mark, icon) = match look.content {
         Content::Text(_) if error => (palette.error_band, palette.error, IconName::CircleAlert),
+        Content::Text(_) if look.slot == Slot::Reading => {
+            (palette.band, palette.secondary, IconName::LoaderCircle)
+        }
+        Content::Text(_) if look.slot == Slot::Slow => {
+            (palette.band, palette.secondary, IconName::Clock)
+        }
         Content::Text(_) => (palette.band, palette.secondary, IconName::CircleAlert),
         Content::Link { .. } => (palette.band, palette.secondary, IconName::Link),
+    };
+    let icon = Icon::new(icon).size(ICON).text_color(mark);
+    let icon = if look.slot == Slot::Reading {
+        turning(icon)
+    } else {
+        icon.into_any_element()
     };
     let body = match look.content {
         Content::Link { address, always } => h_flex()
@@ -105,10 +121,23 @@ pub fn card(look: CardLook, palette: &Palette, handlers: CardHandlers) -> AnyEle
         .line_height(LINE)
         .role(if error { Role::Alert } else { Role::Status })
         .aria_label(name)
-        .child(Icon::new(icon).size(ICON).text_color(mark))
+        .child(icon)
         .child(body)
         .children(dismiss)
         .into_any_element()
+}
+
+fn turning(icon: Icon) -> AnyElement {
+    icon.with_animation(
+        "turning",
+        Animation::new(Duration::from_secs(1)).repeat(),
+        |icon, turned| {
+            icon.transform(Transformation::rotate(radians(
+                turned.mul_add(std::f32::consts::TAU, TURN_AT_REST),
+            )))
+        },
+    )
+    .into_any_element()
 }
 
 fn lead_and_text(message: &Message, palette: &Palette) -> StyledText {

@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use crate::catalog::profile::{FirefoxPicture, Picture, Profile, ProfileId, cut_name};
 use crate::catalog::source::Source;
 use crate::chromium::{UserDataError, read_user_data_dir, resolve_picture};
-use crate::directory::{DirectoryError, folder_identity};
+use crate::directory::DirectoryError;
 use crate::firefox::{BrowserDirError, ProfileGroupsError, SkippedProfile, read_browser_dir};
 use crate::table::Family;
 
@@ -46,13 +46,6 @@ pub enum CatalogError {
     },
 }
 
-#[derive(Debug, Default)]
-pub struct Catalog {
-    pub profiles: Vec<Profile>,
-    pub failures: Vec<CatalogError>,
-    pub read_whole: BTreeSet<PathBuf>,
-}
-
 struct Listed {
     selector: OsString,
     name: String,
@@ -63,48 +56,53 @@ struct Listed {
     is_managed: bool,
 }
 
+#[derive(Debug, Default)]
+pub struct FolderRead {
+    pub profiles: Vec<Profile>,
+    pub failures: Vec<CatalogError>,
+    pub whole: bool,
+}
+
 #[must_use]
-pub fn read_catalog(sources: &[Source]) -> Catalog {
-    let mut catalog = Catalog::default();
-    let mut read_dirs: HashSet<PathBuf> = HashSet::new();
-    let mut ids: HashSet<ProfileId> = HashSet::new();
-    for source in sources {
-        if !read_dirs.insert(folder_identity(&source.data_dir)) {
-            continue;
-        }
-        let failures_before = catalog.failures.len();
-        let Some(read) = read_source(source, &mut catalog.failures) else {
-            continue;
+pub fn read_folder(source: &Source) -> FolderRead {
+    let mut failures = Vec::new();
+    let Some(read) = read_source(source, &mut failures) else {
+        return FolderRead {
+            failures,
+            ..FolderRead::default()
         };
-        if catalog.failures.len() == failures_before {
-            catalog.read_whole.insert(source.data_dir.clone());
+    };
+    let mut ids: HashSet<ProfileId> = HashSet::new();
+    let mut profiles = Vec::new();
+    for mut listed in read {
+        listed.name.truncate(cut_name(&listed.name).len());
+        let id = ProfileId {
+            data_dir: source.data_dir.clone(),
+            selector: listed.selector,
+        };
+        if !ids.insert(id.clone()) {
+            continue;
         }
-        for mut listed in read {
-            listed.name.truncate(cut_name(&listed.name).len());
-            let id = ProfileId {
-                data_dir: source.data_dir.clone(),
-                selector: listed.selector,
-            };
-            if !ids.insert(id.clone()) {
-                continue;
-            }
-            catalog.profiles.push(Profile {
-                id,
-                browser: source.browser.clone(),
-                family: source.family,
-                launch: source.launch,
-                command: source.command.clone(),
-                icon: source.icon.clone(),
-                name: listed.name,
-                account: listed.account,
-                account_name: listed.account_name,
-                picture: listed.picture,
-                last_used: listed.last_used,
-                is_managed: listed.is_managed,
-            });
-        }
+        profiles.push(Profile {
+            id,
+            browser: source.browser.clone(),
+            family: source.family,
+            launch: source.launch,
+            command: source.command.clone(),
+            icon: source.icon.clone(),
+            name: listed.name,
+            account: listed.account,
+            account_name: listed.account_name,
+            picture: listed.picture,
+            last_used: listed.last_used,
+            is_managed: listed.is_managed,
+        });
     }
-    catalog
+    FolderRead {
+        whole: failures.is_empty(),
+        profiles,
+        failures,
+    }
 }
 
 fn read_source(source: &Source, failures: &mut Vec<CatalogError>) -> Option<Vec<Listed>> {

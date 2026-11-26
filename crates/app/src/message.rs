@@ -19,6 +19,8 @@ pub enum Slot {
     Start,
     Refused,
     Change,
+    Reading,
+    Slow,
     Unread,
     Skipped(usize),
     Unclaimed,
@@ -29,6 +31,8 @@ pub enum Slot {
 #[derive(Debug, Default)]
 pub struct Held {
     pub unreadable: Option<Message>,
+    pub reading: Option<Message>,
+    pub slow: Option<Message>,
     pub unread: Vec<Message>,
     pub skipped: Vec<Message>,
     pub unclaimed: Option<Message>,
@@ -59,13 +63,16 @@ impl Slot {
     pub const fn dismissible(self) -> bool {
         matches!(
             self,
-            Self::Start | Self::Refused | Self::Change | Self::Skipped(_) | Self::Link
+            Self::Start | Self::Refused | Self::Change | Self::Slow | Self::Skipped(_) | Self::Link
         )
     }
 
     #[must_use]
     pub const fn neutral(self) -> bool {
-        matches!(self, Self::Skipped(_) | Self::Link)
+        matches!(
+            self,
+            Self::Reading | Self::Slow | Self::Skipped(_) | Self::Link
+        )
     }
 
     #[must_use]
@@ -75,6 +82,8 @@ impl Slot {
             Self::Start => "card-start".into(),
             Self::Refused => "card-refused".into(),
             Self::Change => "card-change".into(),
+            Self::Reading => "card-reading".into(),
+            Self::Slow => "card-slow".into(),
             Self::Unread => "card-unread".into(),
             Self::Skipped(index) => format!("card-skipped-{index}").into(),
             Self::Unclaimed => "card-unclaimed".into(),
@@ -91,6 +100,8 @@ impl Events {
             Slot::Refused => self.refused = None,
             Slot::Change => self.change = None,
             Slot::Unreadable
+            | Slot::Reading
+            | Slot::Slow
             | Slot::Unread
             | Slot::Skipped(_)
             | Slot::Unclaimed
@@ -113,6 +124,8 @@ pub fn stacked<'a>(held: Held, events: &Events, link: Option<&'a Pending>) -> Ve
         text(Slot::Start, events.start.clone()),
         text(Slot::Refused, events.refused.clone()),
         text(Slot::Change, events.change.clone()),
+        text(Slot::Reading, held.reading),
+        text(Slot::Slow, held.slow),
     ]
     .into_iter()
     .flatten()

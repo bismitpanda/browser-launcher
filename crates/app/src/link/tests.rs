@@ -1,8 +1,9 @@
 use browser_launcher_core::instance::{Refusal, Request};
 use browser_launcher_core::launch::{LaunchRequest, Link};
+use browser_launcher_core::session::{Asking, Opening};
 use clap::Parser;
 
-use super::{Arguments, Arrival, arrival, closes_after_start, handed_over};
+use super::{Arguments, Arrival, Opened, arrival, closes_after_start, handed_over};
 
 fn link(text: &str) -> Link {
     text.parse().unwrap()
@@ -133,4 +134,35 @@ fn a_start_without_a_link_closes_the_window_when_the_setting_asks() {
 #[test]
 fn a_start_without_a_link_keeps_the_window_when_the_setting_does_not_ask() {
     assert!(!closes_after_start(&LaunchRequest::default(), false));
+}
+
+fn held_for(link: &str) -> Opening {
+    let mut opening = Opening::default();
+    opening.window = true;
+    opening.asking = Some(Asking {
+        link: link.parse().unwrap(),
+        unruled: None,
+        held: true,
+    });
+    opening
+}
+
+#[test]
+fn a_window_opened_for_a_held_link_given_at_start_is_that_links_own() {
+    let given = Arrival::Pending("https://tessel.example/ledger".parse().unwrap());
+
+    let opened = Opened::new(held_for("https://tessel.example/ledger"), &given, false);
+
+    assert!(opened.for_link);
+}
+
+#[test]
+fn a_window_started_plainly_is_not_a_held_links_own() {
+    let opened = Opened::new(
+        held_for("https://tessel.example/ledger"),
+        &Arrival::Nothing,
+        false,
+    );
+
+    assert!(!opened.for_link);
 }

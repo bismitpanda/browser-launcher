@@ -11,7 +11,7 @@ use crate::installed::{Command, DataDirError};
 use crate::order::Order;
 use crate::settings::{
     AddedBrowser, BrowserId, Geometry, Position, Settings, SettingsEdit, SettingsError, Size,
-    Theme, UnreadableBrowser, added_sources,
+    Theme, UnreadableBrowser, added_source,
 };
 use crate::table::{Family, LaunchArguments, ProfileSelector};
 
@@ -479,10 +479,10 @@ fn each_added_browser_is_read_and_started_as_its_folders_family_with_its_executa
         add(&machine.ospreyton, &machine.kiln),
     ]);
 
-    let found = added_sources(&settings.added);
+    let found: Result<Vec<Source>, _> = settings.added.iter().map(added_source).collect();
 
     assert_eq!(
-        found.sources,
+        found.unwrap(),
         vec![
             Source {
                 browser: "heronwick".to_owned(),
@@ -516,7 +516,6 @@ fn each_added_browser_is_read_and_started_as_its_folders_family_with_its_executa
             },
         ]
     );
-    assert!(found.unreadable.is_empty(), "{:?}", found.unreadable);
 }
 
 #[test]
@@ -528,30 +527,25 @@ fn an_added_browser_whose_folder_is_gone_is_reported_and_the_others_still_read()
     ]);
     fs::remove_dir_all(&machine.tidewater).unwrap();
 
-    let found = added_sources(&settings.added);
+    let found: Vec<_> = settings.added.iter().map(added_source).collect();
 
-    assert_eq!(
-        found
-            .sources
-            .iter()
-            .map(|source| &source.data_dir)
-            .collect::<Vec<_>>(),
-        [&machine.root.path().join("Kiln")]
+    assert!(
+        matches!(&found[1], Ok(source) if source.data_dir == machine.root.path().join("Kiln")),
+        "{found:?}"
     );
     assert!(
         matches!(
-            found.unreadable.as_slice(),
-            [UnreadableBrowser {
+            &found[0],
+            Err(UnreadableBrowser {
                 browser: BrowserId(1),
                 name,
                 data_dir,
                 reason: DataDirError::Directory(DirectoryError::Missing { path }),
-            }] if name == "heronwick"
+            }) if name == "heronwick"
                 && *data_dir == machine.root.path().join("Tidewater")
                 && *path == machine.root.path().join("Tidewater")
         ),
-        "{:?}",
-        found.unreadable
+        "{found:?}"
     );
 }
 
@@ -561,23 +555,21 @@ fn an_added_browser_whose_folder_lost_its_profile_file_is_reported() {
     let settings = applied(&[add(&machine.ospreyton, &machine.kiln)]);
     fs::remove_file(machine.kiln.join("profiles.ini")).unwrap();
 
-    let found = added_sources(&settings.added);
+    let found = added_source(&settings.added[0]);
 
-    assert!(found.sources.is_empty(), "{:?}", found.sources);
     assert!(
         matches!(
-            found.unreadable.as_slice(),
-            [UnreadableBrowser {
+            &found,
+            Err(UnreadableBrowser {
                 browser: BrowserId(1),
                 name,
                 data_dir,
                 reason: DataDirError::NotABrowserFolder { data_dir: named },
-            }] if name == "ospreyton"
+            }) if name == "ospreyton"
                 && *data_dir == machine.root.path().join("Kiln")
                 && *named == machine.root.path().join("Kiln")
         ),
-        "{:?}",
-        found.unreadable
+        "{found:?}"
     );
 }
 

@@ -8,4 +8,4 @@ pub use edit::{SettingsEdit, SettingsError};
 pub use model::{
     AddedBrowser, BrowserId, Geometry, Position, RemovedBrowser, Settings, Size, Theme, WorkMark,
 };
-pub use sources::{AddedSources, UnreadableBrowser, added_sources};
+pub use sources::{UnreadableBrowser, added_source};

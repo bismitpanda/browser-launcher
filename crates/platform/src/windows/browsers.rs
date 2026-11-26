@@ -99,11 +99,15 @@ impl WindowsBrowsers {
 
 impl InstalledBrowsers for WindowsBrowsers {
     fn list(&self) -> Vec<Installation> {
-        installations(
-            self.clients
-                .iter()
-                .filter_map(|client| self.registration(client)),
-        )
+        installations(self.registrations())
+    }
+
+    fn registrations(&self) -> Vec<Registration> {
+        self.clients
+            .iter()
+            .filter_map(|client| self.registration(client))
+            .filter(|registration| registration.command.program_is_an_absolute_file())
+            .collect()
     }
 }
 

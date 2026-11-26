@@ -36,6 +36,7 @@ pub fn default_selection<'a>(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Arriving {
     ByRule(ProfileId),
+    Awaited,
     Ask,
     RuleUnread,
     RuleGone,
