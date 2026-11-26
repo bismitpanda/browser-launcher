@@ -1,11 +1,11 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
+use std::{fs, thread};
 
 use tempfile::TempDir;
 
@@ -13,7 +13,7 @@ use crate::catalog::{CatalogError, Profile, ProfileId};
 use crate::chromium::UserDataError;
 use crate::fixture::{
     Folders, ROOMY, add, at, bytes_of, chromium_dir, executable, firefox_dir, host, launcher_at,
-    write_local_state,
+    picture, write_local_state,
 };
 use crate::icon::{Icon, IconKind};
 use crate::installed::{
@@ -26,7 +26,7 @@ use crate::layout::{Edit, Folder, FolderIcon, FolderId, Layout, LayoutError, Sit
 use crate::limits::{Limits, PathError, SystemLimits};
 use crate::locate::Directories;
 use crate::session::{
-    Answered, Arriving, Asking, Browser, Delivered, Opening, Read, Reader, RefreshFailure, Session,
+    Adding, Answered, Arriving, Asking, Browser, Delivered, Opening, Read, RefreshFailure, Session,
     SessionError, Shown, Unruled,
 };
 use crate::settings::{BrowserId, SettingsEdit, SettingsError, Theme};
@@ -1923,33 +1923,170 @@ fn a_found_folder_added_by_hand_is_refused_before_the_browsers_are_found() {
 }
 
 #[test]
-fn a_reader_answers_every_read_it_is_asked_from_threads_of_its_own() {
+fn a_browser_to_add_is_checked_away_from_the_session_and_added_when_the_check_is_taken() {
     let (desk, recording) = (desk(), Recording::default());
-    let mut session = opened(&desk, &recording);
-    let reader = Arc::new(Reader::default());
-    session.reread();
+    let mut session = Session::start(desk.folders(), shared(), &recording);
+    let check = session.check_added(&desk.heronwick, &desk.added_dir(), None);
 
-    reader.ask(session.reads());
-    session.take(reader.wait());
-    reader.ask(session.reads());
-    for _ in 0..2 {
-        session.take(reader.wait());
-    }
+    let checked = thread::spawn(move || check.run()).join().unwrap();
+    let before = session.settings().added.len();
+    let adding = session.add_checked(checked).unwrap();
 
+    let reads = session.reads().len();
+    let added: Vec<&str> = session
+        .settings()
+        .added
+        .iter()
+        .map(|added| added.name.as_str())
+        .collect();
     assert_eq!(
-        (names(session.profiles()), waiting(&session)),
-        (
-            named(&[("Kestrel", "Brackenfold"), ("Wolfsbane", "Gullhaven")]),
-            Vec::new()
-        )
+        (before, matches!(adding, Adding::Added), added, reads),
+        (0, true, vec!["heronwick"], 1)
     );
 }
 
 #[test]
-fn a_reader_waited_on_for_a_moment_with_nothing_asked_gives_nothing() {
-    let reader = Reader::default();
+fn a_browser_checked_before_another_browser_was_added_is_checked_again_instead_of_added() {
+    let (desk, recording) = (desk(), Recording::default());
+    let mut session = Session::start(desk.folders(), shared(), &recording);
+    let checked = session
+        .check_added(&desk.heronwick, &desk.added_dir(), None)
+        .run();
+    session
+        .edit_settings(&add(&desk.heronwick, &desk.added_dir()))
+        .unwrap();
 
-    assert!(reader.wait_for(Duration::from_millis(20)).is_none());
+    let Ok(Adding::Again(again)) = session.add_checked(checked) else {
+        panic!("a check made against other added browsers was not checked again");
+    };
+    let refused = session.add_checked(again.run());
+
+    assert!(
+        matches!(
+            &refused,
+            Err(SessionError::Edit(EditError::Settings(SettingsError::DataDirTaken { name, .. })))
+                if name == "heronwick"
+        ),
+        "{:?}",
+        refused.err()
+    );
+    assert_eq!(session.settings().added.len(), 1);
+}
+
+#[test]
+fn a_browser_checked_with_an_icon_is_added_with_that_icon() {
+    let (desk, recording) = (desk(), Recording::default());
+    let mut session = Session::start(desk.folders(), shared(), &recording);
+    let mark = picture(desk.root.path(), "Heronwick Mark.png");
+    let check = session.check_added(&desk.heronwick, &desk.added_dir(), Some(&mark));
+
+    let adding = session.add_checked(check.run()).unwrap();
+
+    let icons: Vec<Option<&Path>> = session
+        .settings()
+        .added
+        .iter()
+        .map(|added| added.icon.as_deref())
+        .collect();
+    assert!(matches!(adding, Adding::Added));
+    assert_eq!(
+        icons,
+        vec![Some(desk.root.path().join("Heronwick Mark.png").as_path())]
+    );
+}
+
+fn refused_by_a_check<'a>(
+    session: &mut Fake<'a, &'a Recording>,
+    executable: &Path,
+    data_dir: &Path,
+) -> SessionError {
+    let checked = session.check_added(executable, data_dir, None).run();
+    match session.add_checked(checked) {
+        Ok(_) => panic!("the check let {} through", data_dir.display()),
+        Err(refused) => refused,
+    }
+}
+
+#[test]
+fn with_a_database_that_failed_to_open_a_check_refuses_a_missing_program_as_that_failure() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    block_launcher_dir(&desk);
+    let mut session = start(&desk, &listed, &recording);
+
+    let refused = refused_by_a_check(
+        &mut session,
+        &desk.root.path().join("marrowby"),
+        &desk.added_dir(),
+    );
+
+    assert!(
+        matches!(refused, SessionError::Edit(EditError::Unavailable(_))),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn with_a_database_that_failed_to_open_a_check_still_names_the_browser_that_reads_the_folder() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    block_launcher_dir(&desk);
+    let mut session = start(&desk, &listed, &recording);
+
+    let refused = refused_by_a_check(&mut session, &desk.heronwick, &desk.kestrel);
+
+    assert!(
+        matches!(&refused, SessionError::DataDirFound { name, .. } if name == "Kestrel"),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn with_a_database_that_failed_to_open_a_check_still_refuses_a_name_too_long_for_the_system() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    block_launcher_dir(&desk);
+    let mut session = start(&desk, &listed, &recording);
+
+    let refused = refused_by_a_check(
+        &mut session,
+        &desk.heronwick,
+        &desk.root.path().join("h".repeat(256)),
+    );
+
+    assert!(
+        matches!(refused, SessionError::Path(PathError::NameTooLong { .. })),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_folder_that_appeared_after_its_browser_answered_is_not_refused_as_that_browsers_folder() {
+    let (desk, recording) = (desk(), Recording::default());
+    let installed = Shared(vec![
+        installation("Kestrel", "brave"),
+        installation("Vivaldi", "vivaldi"),
+    ]);
+    let mut session = Session::start(desk.folders(), installed, &recording);
+    let appeared = chromium_dir(desk.root.path(), "Vivaldi Never Run");
+    let check = session.check_added(&desk.heronwick, &appeared, None);
+
+    let adding = session.add_checked(check.run());
+
+    assert!(matches!(adding, Ok(Adding::Added)), "{:?}", adding.err());
+}
+
+#[test]
+fn a_check_of_a_browser_to_add_refuses_a_found_folder_before_the_browsers_are_found() {
+    let (desk, recording) = (desk(), Recording::default());
+    let mut session = opened(&desk, &recording);
+    session.reread();
+    let check = session.check_added(&desk.heronwick, &desk.kestrel, None);
+
+    let refused = session.add_checked(thread::spawn(move || check.run()).join().unwrap());
+
+    assert!(
+        matches!(&refused, Err(SessionError::DataDirFound { name, .. }) if name == "Kestrel"),
+        "{:?}",
+        refused.err()
+    );
 }
 
 #[test]

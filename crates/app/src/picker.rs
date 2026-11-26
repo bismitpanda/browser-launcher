@@ -15,8 +15,8 @@ use browser_launcher_core::instance::{ClaimError, Holder, Request, Requests};
 use browser_launcher_core::launch::Link;
 use browser_launcher_core::layout::{FolderIcon, Layout};
 use browser_launcher_core::session::{
-    Answered, Asking, Delivered, Filter, Reader, Session, Shown, Ticket, View, default_selection,
-    kept, view,
+    Answered, Asking, Delivered, Filter, Session, Shown, Ticket, View, default_selection, kept,
+    view,
 };
 use browser_launcher_core::settings::{SettingsEdit, Theme, WorkMark};
 use browser_launcher_core::window::{Activations, Frame, SETTLING, Settle, settle};
@@ -30,11 +30,11 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, AppContext, Bounds, ClickEvent, Context, Div, Entity, EntityId, FocusHandle,
-    Focusable, FontWeight, InteractiveElement, IntoElement, MouseDownEvent, MouseMoveEvent,
-    ParentElement, Pixels, PlatformInput, Point, Render, ScrollHandle, ScrollStrategy,
-    SharedString, Size, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, point,
-    px, size,
+    AnyElement, AnyWindowHandle, App, AppContext, Bounds, ClickEvent, Context, Div, Entity,
+    EntityId, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, MouseDownEvent,
+    MouseMoveEvent, ParentElement, Pixels, PlatformInput, Point, Render, ScrollHandle,
+    ScrollStrategy, SharedString, Size, StatefulInteractiveElement, Styled, Subscription, Task,
+    Window, div, point, px, size,
 };
 
 use crate::action::{Hint, OPEN};
@@ -90,7 +90,7 @@ use crate::tip::{Tip, TipFloor, TipOwner, Width, tip_layer};
 use crate::top_row::{
     Filters, More, Select, Toggle, more_label, search_field, segment_width, top_row,
 };
-use crate::{measure, sections, theme, toast};
+use crate::{act, answering, measure, sections, theme, toast};
 
 pub type SystemSession = Session<SystemDirectories, SystemBrowsers, SystemStarter>;
 
@@ -159,7 +159,7 @@ pub struct Picker {
     folded: Vec<Entry>,
     names: Names,
     dismissed: Vec<(PathBuf, String)>,
-    reader: Arc<Reader>,
+    window: AnyWindowHandle,
     asked: HashMap<Ticket, Instant>,
     hidden: Vec<Ticket>,
     holding: Vec<(Link, Instant)>,
@@ -219,8 +219,8 @@ impl Picker {
         session: SystemSession,
         setbacks: Setbacks,
         opened: Opened,
-        (holder, requests, reader): (Rc<Option<Holder>>, Arc<Requests>, Arc<Reader>),
-        asked_at: HashMap<Ticket, Instant>,
+        (holder, requests): (Rc<Option<Holder>>, Arc<Requests>),
+        (reading, asked_at): (Vec<Task<Answered>>, HashMap<Ticket, Instant>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -324,6 +324,10 @@ impl Picker {
             async {}
         });
         let lost = cx.on_focus_lost(window, |picker, window, cx| picker.refocus(window, cx));
+        let handle = window.window_handle();
+        for task in reading {
+            Self::await_answer(handle, task, cx);
+        }
         for since in asked_at.values() {
             Self::watch(*since, cx);
         }
@@ -371,7 +375,7 @@ impl Picker {
             folded: Vec::new(),
             names: Names::default(),
             dismissed: Vec::new(),
-            reader,
+            window: handle,
             asked: asked_at,
             hidden: Vec::new(),
             holding: Vec::new(),
@@ -667,9 +671,24 @@ impl Picker {
         let now = Instant::now();
         self.asked
             .extend(reads.iter().map(|read| (read.ticket(), now)));
-        self.reader.ask(reads);
+        for read in reads {
+            Self::await_answer(self.window, answering(read, cx.background_executor()), cx);
+        }
         self.forget_answered();
         Self::watch(now, cx);
+    }
+
+    fn await_answer(window: AnyWindowHandle, task: Task<Answered>, cx: &Context<Self>) {
+        cx.spawn(async move |picker, cx| {
+            let answered = task.await;
+            let answers = picker
+                .update(cx, |picker, cx| picker.take(answered, cx))
+                .unwrap_or_default();
+            for answer in answers {
+                act(window, &picker, answer, cx);
+            }
+        })
+        .detach();
     }
 
     fn watch(since: Instant, cx: &Context<Self>) {

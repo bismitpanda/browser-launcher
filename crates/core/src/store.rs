@@ -24,7 +24,9 @@ use crate::launch::Host;
 use crate::layout::{DeletedFolder, Edit, FolderId, Layout, LayoutError, RemovedRule, reconcile};
 use crate::locate::Directories;
 use crate::order::Order;
-use crate::settings::{BrowserId, RemovedBrowser, Settings, SettingsEdit, SettingsError};
+use crate::settings::{
+    BrowserId, CheckedBrowser, RemovedBrowser, Settings, SettingsEdit, SettingsError,
+};
 use crate::store::layout_tables::Unknown;
 use crate::store::migration::{Line, MIGRATIONS, Migration, steps};
 use crate::store::settings_tables::UnknownSetting;
@@ -328,6 +330,11 @@ impl Store {
 
     pub fn edit_settings(&mut self, edit: &SettingsEdit) -> Result<&Settings, EditError> {
         self.change_settings(|settings| Ok((settings.apply(edit)?, ())))?;
+        Ok(&self.settings)
+    }
+
+    pub fn add_checked(&mut self, browser: CheckedBrowser) -> Result<&Settings, EditError> {
+        self.change_settings(|settings| Ok((settings.with_checked(browser), ())))?;
         Ok(&self.settings)
     }
 

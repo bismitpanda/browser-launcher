@@ -4,7 +4,7 @@ mod sources;
 #[cfg(test)]
 mod tests;
 
-pub use edit::{SettingsEdit, SettingsError};
+pub use edit::{CheckedBrowser, SettingsEdit, SettingsError, checked_browser};
 pub use model::{
     AddedBrowser, BrowserId, Geometry, Position, RemovedBrowser, Settings, Size, Theme, WorkMark,
 };

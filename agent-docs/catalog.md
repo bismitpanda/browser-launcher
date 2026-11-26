@@ -20,7 +20,7 @@ Where the sources come from is in [browsers.md](browsers.md), what each family's
 - **The catalog is read from sources, and a source is a browser name, a family, launch arguments, a command, one data folder and the browser's icon** (`Source`), so a browser from anywhere joins it without a change.
   - `sources` gives each installation one source per data folder of its install kind; `added_source` gives each browser added by hand one, reading its folder for its family.
 - **A data folder is read once: the first source that names it lists its profiles, and they start with that source's command.**
-  - One folder is read by `read_folder`, on a thread of its own in the window, and the session gathers the answers in source order, a folder named again counting once for the first source that names it ([session.md](session.md)).
+  - One folder is read by `read_folder`, as a background task of its own in the window, and the session gathers the answers in source order, a folder named again counting once for the first source that names it ([session.md](session.md)).
   - A folder is identified by where it is, its canonical path (`folder_identity` in `crates/core/src/directory.rs`), so a link to it or a path through `..` names the same folder; a path that cannot be resolved stands for itself.
   - The profile id keeps the path as its source spells it.
 - **A profile's id is its data folder and its selector** (`ProfileId`): the Chromium profile key, or the Firefox profile's folder.

@@ -8,7 +8,8 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 | Concern           | Where                                                                                                                                      |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Session           | `crates/core/src/session.rs` → `Session`, `Launched`, `Shown`, `Browser`, `RefreshFailure`, `SessionError`, `browsers`, `described`        |
-| Reading           | `crates/core/src/session/reading.rs` → `Read`, `Answered`, `Ticket`, `Waiting`, `Shelf`; `crates/core/src/session/reader.rs` → `Reader`     |
+| Reading           | `crates/core/src/session/reading.rs` → `Read`, `Answered`, `Ticket`, `Waiting`, `Shelf`; `crates/app/src/main.rs` → `answering`             |
+| Adding by hand    | `crates/core/src/session/adding.rs` → `Session::check_added`, `Check`, `Checked`, `Session::add_checked`, `Adding`; `crates/core/src/settings/edit.rs` → `checked_browser`, `CheckedBrowser`, `Settings::with_checked` |
 | View              | `crates/core/src/session/view.rs` → `view`, `View`, `Filter`, `QUICK_ROW`                                                                  |
 | Selection         | `crates/core/src/session/selection.rs` → `default_selection`, `kept`, `moved`, `Step`, `by_digit`, `arriving`, `Arriving`                  |
 | Arriving links    | `crates/core/src/session/arrival.rs` → `Session::deliver`, `Session::arrive`, `Session::start_unasked`, `Opening` ([instance.md](instance.md)) |
@@ -21,14 +22,15 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 - **The session owns the store, the catalog's profiles, the browsers found, the failures of the last refresh and the folders read whole**, over the three capability traits `core` names and `platform` implements.
   - It is synchronous and generic over the traits, so its tests run on handwritten fakes and temporary folders.
 - **Opening the session opens the store and reads nothing** (`Session::open`); starting it also refreshes, every folder read in place (`Session::start`, `Session::refresh`), which the tests and the quit path use.
-- **The window's session reads each browser on a thread of its own, so a browser whose folder is slow or not connected holds back no other and no frame** (`Session::reread`, `Session::reads`, `Reader`).
+- **The window's session reads each browser as a task of its own on the UI library's background executor, so a browser whose folder is slow or not connected holds back no frame** (`Session::reread`, `Session::reads`, `answering` in `app`).
+  - `core` holds no thread, queue or waker for reading: a `Read` is plain work, and the window runs it and hands its answer back through `Session::take`.
   - Finding the browsers touches no browser's folder: it takes the system's registrations (`InstalledBrowsers::registrations`) and sorts them into browsers (`installed::found`), without the family of an unlisted one or whether a data folder is there.
   - Everything that touches one browser's folders is that browser's own read (`Wanted::read`): which of its data folders are there (`sources`, through `Directories::data_dirs`), the family of an unlisted one (`family_of`) or one added by hand (`added_source`), and its profiles.
   - `reread` asks for the browsers to be found unless they already are being (`finding`), and asks again at once for each browser found before that is not being read, so a slow listing holds back no re-read.
   - When the browsers are found, each found browser and each one added by hand is one shelf, and each shelf not already being read is asked for (`shelve`).
-  - A `Read` carries its work and a `Ticket`; `Reader::ask` answers each on a thread of its own, and `Session::take` accepts an answer only while its ticket is the one waited for, so an answer a later refresh replaced changes nothing.
-  - A browser still being read is not asked for again: a folder on a drive that never answers holds one thread, not one per activation.
-  - The threads hold the installed browsers and the directories through an `Arc`, so they are `Send` and `Sync`.
+  - A `Read` carries its work and a `Ticket`; the window runs each as a background task, and `Session::take` accepts an answer only while its ticket is the one waited for, so an answer a later refresh replaced changes nothing.
+  - A browser still being read is not asked for again: a folder on a drive that never answers holds one of the executor's threads, not one per activation.
+  - The tasks hold the installed browsers and the directories through an `Arc`, so they are `Send` and `Sync`.
 - **What is shown is gathered from the shelves' answers in shelf order, after every answer** (`gather`): a shelf being read again keeps its earlier answer until the new one arrives, and a shelf never answered shows nothing.
   - A folder that an earlier answer already holds, by its canonical path, counts once, as in [catalog.md](catalog.md); until the earlier browser answers, the later one shows its profiles.
   - An unlisted browser joins `browsers()` once its read finds its family.
@@ -39,7 +41,12 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 - **Every change goes through the session, and a refused change leaves it as it was.**
   - A layout edit is checked against the current catalog and the folders read whole.
   - A settings edit that changes the browsers added by hand asks at once for each folder never read and not being read, leaving the reads for the caller to take.
-  - A folder added by hand is refused when it is, by its real location, the data folder of a browser found, also while that browser's first read is out; before the browsers are first found, the check finds them in place (`data_dir_not_found`).
+  - A folder added by hand is refused when it is, by its real location, the data folder of a browser found, also while that browser's first read is out; before the browsers are first found, the check finds them itself.
+- **Adding a browser by hand is two steps: a check that reads the disk, and an addition that reads nothing and writes the launcher's database** (`Session::check_added`, `Check::run`, `Session::add_checked`), so the window runs the check as a background task.
+  - The check reads the program, the data folder, the icon, the real location of each folder it compares and, before the browsers are first found, the system's registrations.
+  - The check holds copies of what it needs: the system's limits applied to the paths, the browsers found and the folders each answered, whether the database opened, and the browsers added by hand; its refusals come in the order `edit_settings` gives them.
+  - The addition refuses what the check refused; when the browsers added by hand changed while the check ran, it adds nothing and gives a new check instead (`Adding::Again`).
+  - `edit_settings` adding a browser runs the same check in place.
   - A settings edit naming a path is checked against the system's limits first, through the starter (`path_fits`, `SessionError::Path`, [launch.md](launch.md)).
 - **A launch names a profile by id**, and an id the catalog does not hold is refused (`SessionError::NoSuchProfile`); the profile's own command and arguments do the rest ([launch.md](launch.md)).
 - **A start that succeeded is recorded; one that failed records nothing** (`Session::launch`): the caller passes the time and whether "always use this profile" was chosen, and nothing in `core` reads a clock.

@@ -7,10 +7,10 @@ use browser_launcher_core::chromium::{UserDataError, parse_local_state};
 use browser_launcher_core::firefox::BrowserDirError;
 use browser_launcher_core::installed::DataDirError;
 use browser_launcher_core::session::SessionError;
-use browser_launcher_core::settings::{SettingsEdit, SettingsError};
+use browser_launcher_core::settings::SettingsError;
 use browser_launcher_core::store::{EditError, StoreError};
 
-use super::{browser_refusal, browser_to_add, data_folder_line};
+use super::{ToAdd, browser_refusal, browser_to_add, data_folder_line};
 
 fn refused(error: SettingsError) -> SessionError {
     SessionError::Edit(EditError::Settings(error))
@@ -56,7 +56,7 @@ fn a_browser_with_a_blank_data_folder_is_not_sent_and_the_folder_is_asked_for() 
 fn a_browser_with_both_paths_given_is_sent_as_those_paths() {
     assert_eq!(
         browser_to_add("/opt/ospreyton/ospreyton", "/srv/wren/.ospreyton", " "),
-        Ok(SettingsEdit::AddBrowser {
+        Ok(ToAdd {
             executable: PathBuf::from("/opt/ospreyton/ospreyton"),
             data_dir: PathBuf::from("/srv/wren/.ospreyton"),
             icon: None,

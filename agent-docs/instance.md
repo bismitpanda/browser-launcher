@@ -11,7 +11,7 @@ What a link may be is in [launch.md](launch.md), the window that shows it in [wi
 | Private folder     | `crates/core/src/locate.rs` → `Privacy`; `crates/platform/src/unix.rs` → `UnixPrivacy`; `crates/platform/src/windows.rs` → `WindowsPrivacy`                                     |
 | Command line       | `crates/app/src/link.rs` → `Arguments`, `arrival`, `Arrival`, `handed_over`, `closes_after_start`; `crates/app/src/notice.rs` → `refused_link`, `handed_refusal`                    |
 | Arriving link      | `crates/core/src/session/selection.rs` → `arriving`, `Arriving`; `crates/core/src/session/arrival.rs` → `deliver`, `arrive`, `start_unasked`, `Delivered`, `Asking`, `Unruled`, `Opening` |
-| Wiring             | `crates/app/src/main.rs` → `main`, `Starting::take_waiting`, `Starting::held_open`, `Starting::settle`, `answer`, `act`; `crates/app/src/link.rs` → `Opened`, `BARE_START_GRACE`; `crates/app/src/picker.rs` → `answer`, `Answer`, `may_close`, `quit`, `release` |
+| Wiring             | `crates/app/src/main.rs` → `main`, `Starting::held_open`, `answer_within`, `answer`, `settle_held`, `act`; `crates/app/src/link.rs` → `Opened`, `BARE_START_GRACE`; `crates/app/src/picker.rs` → `answer`, `Answer`, `may_close`, `quit`, `release` |
 | Tests              | `crates/core/src/instance/tests.rs`, `crates/core/src/session/tests.rs`, `crates/platform/src/unix.rs`, `crates/app/src/link/tests.rs`                                            |
 
 ## Rules
@@ -45,8 +45,9 @@ What a link may be is in [launch.md](launch.md), the window that shows it in [wi
   - A rule a refresh dropped, its folder read whole without that profile, counts as one naming a profile the catalog lacks.
   - A rule whose profile is missing because its browser's profiles could not be read this time is a case of its own (`Arriving::RuleUnread`), told apart from a profile no longer there.
   - All three entrances go through `Session::deliver`, which starts the profile with the link through `Session::launch` as an ordinary open does, so the use and the site's last profile are recorded; a rule is never removed by a failed start.
-  - **At start** the link given and every request already waiting are folded into one `Opening` (`Session::arrive`); a window opens only when one of them needs it, and when none does the holder stops answering, takes what slipped in, and the program ends with no window, before the application runs.
-  - A link whose site has a rule waits, before it is decided, for the browsers to be found and the folder of the rule's profile to answer, for at most `SHOWN_AFTER` (`Session::awaits`, `Starting::settle` in `main`); a link without a rule is decided at once.
+  - **At start** the link given and every request already waiting are folded into one `Opening` (`Session::arrive`); a window opens only when one of them needs it, and when none does the holder stops answering, takes what slipped in, and the program ends with no window.
+  - That decision is made inside the application's run, before any window opens, since the reads are the UI library's tasks and exist only there; a link that needs no window still starts the library's connection to the display.
+  - A link whose site has a rule waits, before it is decided, for the browsers to be found and the folder of the rule's profile to answer, for at most `SHOWN_AFTER` (`Session::awaits`, `answer_within` in `main`); a link without a rule is decided at once.
   - A ruled link still waiting after that opens the window with its link card and the reading card (`Asking::held`), and any profile the person opens takes the link.
   - When the folder answers, the link is decided as it would have been had the folder answered when it arrived (`Picker::settle_held`); a rule whose profile is gone or unread shows its card.
   - A start by the rule then leaves a window the person opened or used as it is, and closes a window that exists for that link alone and was not touched (`HeldIn`, `Opened::for_link`).

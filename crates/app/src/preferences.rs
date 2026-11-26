@@ -7,7 +7,7 @@ use browser_launcher_core::DirectoryError;
 use browser_launcher_core::installed::DataDirError;
 use browser_launcher_core::limits::PathError;
 use browser_launcher_core::session::SessionError;
-use browser_launcher_core::settings::{SettingsEdit, SettingsError};
+use browser_launcher_core::settings::SettingsError;
 use browser_launcher_core::store::EditError;
 
 use crate::notice::edit_line;
@@ -25,18 +25,21 @@ pub fn data_folder_line(launcher_dir: Option<&Path>) -> String {
     )
 }
 
-pub fn browser_to_add(
-    program: &str,
-    data_folder: &str,
-    icon: &str,
-) -> Result<SettingsEdit, &'static str> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToAdd {
+    pub executable: PathBuf,
+    pub data_dir: PathBuf,
+    pub icon: Option<PathBuf>,
+}
+
+pub fn browser_to_add(program: &str, data_folder: &str, icon: &str) -> Result<ToAdd, &'static str> {
     if program.trim().is_empty() {
         return Err(GIVE_PROGRAM);
     }
     if data_folder.trim().is_empty() {
         return Err(GIVE_DATA_FOLDER);
     }
-    Ok(SettingsEdit::AddBrowser {
+    Ok(ToAdd {
         executable: PathBuf::from(program),
         data_dir: PathBuf::from(data_folder),
         icon: (!icon.trim().is_empty()).then(|| PathBuf::from(icon)),

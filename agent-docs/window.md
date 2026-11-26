@@ -7,8 +7,8 @@ The session it holds is in [session.md](session.md), links and the single instan
 
 | Concern                 | Where                                                                                                                                                                                                          |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Start                   | `crates/app/src/main.rs` → `main`, `open`, `Starting`, `take_answers`, `act`                                                                                                                                   |
-| Reading                 | `crates/app/src/picker.rs` → `Picker::read`, `ask`, `watch`, `take`, `overdue`, `settle_held`, `waited`, `progress`, `first_reading`, `alone`; `crates/app/src/progress.rs` → `progress`, `dismissed`, `chosen`, `Pending`, `SHOWN_AFTER`, `SLOW` |
+| Start                   | `crates/app/src/main.rs` → `main`, `open`, `Starting`, `answering`, `answer_within`, `settle_held`, `act`                                                                                                       |
+| Reading                 | `crates/app/src/picker.rs` → `Picker::read`, `ask`, `await_answer`, `watch`, `take`, `overdue`, `settle_held`, `waited`, `progress`, `first_reading`, `alone`; `crates/app/src/progress.rs` → `progress`, `dismissed`, `chosen`, `Pending`, `SHOWN_AFTER`, `SLOW` |
 | Root view               | `crates/app/src/picker.rs` → `Picker`, `Page`, `place`, `refocus`, `clicked`, `lines`, `Grid`, `Line`, `grid_lines`, `tile_element`; `crates/app/src/picker/commands.rs` → `key`, `run`, `menu_event`, `hover_tip`                                     |
 | View handlers           | `crates/app/src/picker/views.rs` → `open_settings`, `open_folders`, `show_grid`, `cancel`, `delete_folder`, `remove_rule`, `remove_browser`, `add_browser`, `restore`, `Restore`, `set_browser_icon`, `choose_icon`, `open_data_folder` |
 | Keys                    | `crates/app/src/keys.rs` → `route`, `Press`, `State`, `Place`, `Command`, `Routing`, `press`, `cap`, `MENU`, `PIN`, `MOVE`, `SETTINGS`, `FOLDERS`                                                              |
@@ -138,6 +138,7 @@ The session it holds is in [session.md](session.md), links and the single instan
 - **Settings and folders are views in place of the grid, each a column of boxed groups.**
   - Settings: appearance as three icon segments and closing after a start; the mark on managed profiles; the browsers added by hand with a plus beside the label; the site rules (a rule whose profile is gone still shows and can be removed); the data folder with a button that opens it ([launch.md](launch.md)).
   - The add form opens in a box of its own at the top of its group, under the plus, with Program, Data folder and an optional Icon (a preview, the path, a clear button and the chooser); after Add it closes and the Added toast shows.
+  - The check of what Add names runs as a background task (`add_browser`, `await_check`, `checked`, [session.md](session.md)): while it runs the form stays as typed and further presses of Add do nothing; closing the form or leaving the view drops it.
   - A refusal in the form is one line under the fields, or two where it fits two; a longer one is cut in its middle keeping its end (`fitted_keeping_end`), with the whole in a tooltip, and any change to a field clears it.
   - Each added browser's icon is a boxed button whose menu offers "Choose an icon…" and "Use the default icon"; its program path is cut in the middle keeping its end, and a tooltip shows the program and the data folder whole.
   - A rule's domain is shown in its own letters (`Host::unicode`), cut in the middle keeping its end, with the domain whole and its ASCII form in a tooltip.
@@ -163,7 +164,7 @@ The session it holds is in [session.md](session.md), links and the single instan
   - It says "Looking for the browsers on this computer…" while they are first found, then "Reading …" with their names while no browser has answered, then "Still reading …" with the browsers left and that their profiles appear when they answer.
   - A card is one line, and every sentence it says fits one line at the default width but one naming several browsers.
   - A read of a browser whose earlier profiles are on screen, and finding the browsers again, show no card and move nothing until `SLOW` passes.
-  - Once any read has gone `SLOW` without an answer, counted from when it was handed to its thread, the card names those reads alone: they have not answered for 30 seconds and their folders may be on a drive that is slow or not connected, with the clock icon and a dismiss (`Slot::Slow`).
+  - Once any read has gone `SLOW` without an answer, counted from when it was handed to the executor, the card names those reads alone: they have not answered for 30 seconds and their folders may be on a drive that is slow or not connected, with the clock icon and a dismiss (`Slot::Slow`).
   - Finding the browsers that long says "Looking for browsers has taken over 30 seconds. A folder may be on a drive that is slow or not connected."
   - Dismissing it hides it for those reads and keeps waiting (`dismissed`).
   - The card goes when the reads answer, and the grid moves up by the card's room in one step, with no slide.

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use browser_launcher_core::catalog::{Profile, ProfileId};
 use browser_launcher_core::chromium::{PictureFile, read_picture};
 use browser_launcher_core::icon::{Icon, IconKind, read_image};
-use gpui_kit::{App, DevicePixels, Pixels, RenderImage, SvgSize, Window, size};
+use gpui_kit::{App, DevicePixels, Pixels, RenderImage, SvgRenderer, SvgSize, Window, size};
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, Frame, ImageFormat, RgbaImage};
 
@@ -68,7 +68,7 @@ impl Images {
         let side = self.side(drawn, window);
         self.icons
             .entry((data_dir.to_path_buf(), side))
-            .or_insert_with(|| rendered(icon, side, cx))
+            .or_insert_with(|| rendered(icon, side, &cx.svg_renderer()))
             .clone()
     }
 
@@ -82,7 +82,7 @@ impl Images {
         let side = self.side(drawn, window);
         self.files
             .entry((path.to_path_buf(), side))
-            .or_insert_with(|| rendered(&read_image(path)?, side, cx))
+            .or_insert_with(|| rendered(&read_image(path)?, side, &cx.svg_renderer()))
             .clone()
     }
 
@@ -109,22 +109,21 @@ impl Images {
 const PROBE: u32 = 16;
 
 #[must_use]
-pub fn decodes(path: &Path, cx: &App) -> bool {
-    read_image(path).is_some_and(|icon| rendered(&icon, PROBE, cx).is_some())
+pub fn decodes(path: &Path, svg: &SvgRenderer) -> bool {
+    read_image(path).is_some_and(|icon| rendered(&icon, PROBE, svg).is_some())
 }
 
-fn rendered(icon: &Icon, side: u32, cx: &App) -> Option<Arc<RenderImage>> {
+fn rendered(icon: &Icon, side: u32, svg: &SvgRenderer) -> Option<Arc<RenderImage>> {
     match icon.kind {
         IconKind::Png => raster(&icon.bytes, ImageFormat::Png, side),
         IconKind::Ico => raster(&icon.bytes, ImageFormat::Ico, side),
         IconKind::Svg => {
             let pixels = DevicePixels(i32::try_from(side).ok()?);
-            cx.svg_renderer()
-                .render_parsed(
-                    &cx.svg_renderer().parse_svg(&icon.bytes).ok()?,
-                    SvgSize::Size(size(pixels, pixels)),
-                )
-                .ok()
+            svg.render_parsed(
+                &svg.parse_svg(&icon.bytes).ok()?,
+                SvgSize::Size(size(pixels, pixels)),
+            )
+            .ok()
         }
     }
 }

@@ -1,5 +1,5 @@
+mod adding;
 mod arrival;
-mod reader;
 mod reading;
 mod selection;
 #[cfg(test)]
@@ -13,14 +13,13 @@ use std::sync::Arc;
 use std::time::SystemTime;
 use std::{iter, mem};
 
+pub use self::adding::{Adding, Check, Checked};
 pub use self::arrival::{Asking, Delivered, Opening, Unruled};
-pub use self::reader::Reader;
 use self::reading::{Answer, Got, Listed, Shelf, Wanted};
 pub use self::reading::{Answered, Finding, Read, Ticket, Waiting};
 pub use self::selection::{Arriving, Step, arriving, by_digit, default_selection, kept, moved};
 pub use self::view::{Filter, QUICK_ROW, View, view};
 use crate::catalog::{CatalogError, Profile, ProfileId, Source};
-use crate::directory::folder_identity;
 use crate::icon::Icon;
 use crate::installed::{Installation, InstalledBrowsers, Listing};
 use crate::launch::{Host, LaunchRequest, Link, StartError, Starter, launch};
@@ -365,41 +364,6 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
         Ok(Launched { unrecorded })
     }
 
-    fn data_dir_not_found(&self, data_dir: &Path) -> Result<(), SessionError> {
-        let folder = folder_identity(data_dir);
-        let listed_now;
-        let found = if self.listed_before {
-            &self.found
-        } else {
-            listed_now = Listed::read(&*self.installed).found;
-            &listed_now
-        };
-        found
-            .iter()
-            .find(|wanted| {
-                let answered = self
-                    .shelves
-                    .iter()
-                    .find(|held| held.wanted == **wanted)
-                    .and_then(|held| held.answer.as_ref());
-                answered.map_or_else(
-                    || {
-                        wanted
-                            .folders(&*self.directories)
-                            .iter()
-                            .any(|candidate| folder_identity(candidate) == folder)
-                    },
-                    |got| got.folders.iter().any(|read| read.identity == folder),
-                )
-            })
-            .map_or(Ok(()), |wanted| {
-                Err(SessionError::DataDirFound {
-                    name: wanted.browser().to_owned(),
-                    data_dir: data_dir.to_path_buf(),
-                })
-            })
-    }
-
     fn catalog(&self) -> BTreeSet<ProfileId> {
         self.profiles
             .iter()
@@ -501,11 +465,20 @@ where
     }
 
     pub fn edit_settings(&mut self, edit: &SettingsEdit) -> Result<(), SessionError> {
+        if let SettingsEdit::AddBrowser {
+            executable,
+            data_dir,
+            icon,
+        } = edit
+        {
+            let mut check = self.check_added(executable, data_dir, icon.as_deref());
+            while let Adding::Again(again) = self.add_checked(check.run())? {
+                check = *again;
+            }
+            return Ok(());
+        }
         for path in edit.paths() {
             path_fits(&self.starter, path)?;
-        }
-        if let SettingsEdit::AddBrowser { data_dir, .. } = edit {
-            self.data_dir_not_found(data_dir)?;
         }
         let added = self.store.settings().added.clone();
         if self.store.edit_settings(edit)?.added != added {

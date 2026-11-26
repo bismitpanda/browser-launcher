@@ -1,5 +1,5 @@
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use browser_launcher_core::launch::{FolderOpener, Host};
@@ -7,13 +7,13 @@ use browser_launcher_core::layout::{
     DeletedFolder, Edit, FolderIcon, FolderId, LONGEST_FOLDER_NAME, RemovedRule,
 };
 use browser_launcher_core::limits::first_characters;
-use browser_launcher_core::session::{SessionError, Step};
+use browser_launcher_core::session::{Adding, Checked, SessionError, Step};
 use browser_launcher_core::settings::{
     BrowserId, RemovedBrowser, SettingsEdit, SettingsError, Theme, WorkMark,
 };
 use browser_launcher_core::store::EditError;
 use browser_launcher_platform::opener;
-use gpui_kit::{App, Context, PathPromptOptions, Point, Window, point};
+use gpui_kit::{Context, PathPromptOptions, Point, SvgRenderer, Task, Window, point};
 
 use super::{BACK, Page, Picker};
 use crate::controls::Shown;
@@ -42,19 +42,11 @@ pub enum Restore {
     Added(BrowserId, String),
 }
 
-fn undrawable(edit: &SettingsEdit, cx: &App) -> Option<SessionError> {
-    let (SettingsEdit::AddBrowser {
-        icon: Some(path), ..
-    }
-    | SettingsEdit::SetBrowserIcon {
-        icon: Some(path), ..
-    }) = edit
-    else {
-        return None;
-    };
-    (!decodes(path, cx)).then(|| {
+fn undrawable(icon: Option<&Path>, svg: &SvgRenderer) -> Option<SessionError> {
+    let path = icon?;
+    (!decodes(path, svg)).then(|| {
         SessionError::Edit(EditError::Settings(SettingsError::NotAnImage {
-            path: path.clone(),
+            path: path.to_path_buf(),
         }))
     })
 }
@@ -82,6 +74,7 @@ impl Picker {
         self.folders.refusal = None;
         self.folders.rename_refusal = None;
         self.settings.adding = false;
+        self.settings.checking = None;
         self.settings.icon_menu = None;
         self.settings.refusal = None;
         self.menu = None;
@@ -479,6 +472,7 @@ impl Picker {
 
     pub fn cancel_adding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.adding = false;
+        self.settings.checking = None;
         self.settings.refusal = None;
         self.clear_browser_fields(window, cx);
         self.claim = Some(ADD_BROWSER.to_owned());
@@ -486,24 +480,55 @@ impl Picker {
     }
 
     pub fn add_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.checking.is_some() {
+            return;
+        }
         let program = self.settings.program.read(cx).value().to_string();
         let data_folder = self.settings.data_folder.read(cx).value().to_string();
         let icon = self.settings.icon.read(cx).value().to_string();
-        let edit = match browser_to_add(&program, &data_folder, &icon) {
-            Ok(edit) => edit,
+        let adding = match browser_to_add(&program, &data_folder, &icon) {
+            Ok(adding) => adding,
             Err(line) => {
                 self.settings.refusal = Some((Group::Browsers, line.to_owned()));
                 cx.notify();
                 return;
             }
         };
-        if let Some(refused) = undrawable(&edit, cx) {
-            self.settings.refusal = Some((Group::Browsers, browser_refusal(&refused)));
-            cx.notify();
-            return;
+        let check =
+            self.session
+                .check_added(&adding.executable, &adding.data_dir, adding.icon.as_deref());
+        let svg = cx.svg_renderer();
+        let checking = cx.background_executor().spawn(async move {
+            undrawable(adding.icon.as_deref(), &svg).map_or_else(|| Ok(check.run()), Err)
+        });
+        self.await_check(checking, window, cx);
+    }
+
+    fn await_check(
+        &mut self,
+        checking: Task<Result<Checked, SessionError>>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) {
+        self.settings.checking = Some(cx.spawn_in(window, async move |picker, cx| {
+            let checked = checking.await;
+            picker
+                .update_in(cx, |picker, window, cx| picker.checked(checked, window, cx))
+                .ok();
+        }));
+    }
+
+    fn checked(
+        &mut self,
+        checked: Result<Checked, SessionError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(checking) = self.settings.checking.take() {
+            checking.detach();
         }
-        match self.session.edit_settings(&edit) {
-            Ok(()) => {
+        match checked.and_then(|checked| self.session.add_checked(checked)) {
+            Ok(Adding::Added) => {
                 self.browsers_changed(cx);
                 self.cancel_adding(window, cx);
                 if let Some(added) = self.session.settings().added.last() {
@@ -516,6 +541,12 @@ impl Picker {
                         cx,
                     );
                 }
+            }
+            Ok(Adding::Again(check)) => {
+                let checking = cx
+                    .background_executor()
+                    .spawn(async move { Ok(check.run()) });
+                self.await_check(checking, window, cx);
             }
             Err(error) => {
                 self.settings.refusal = Some((Group::Browsers, browser_refusal(&error)));
@@ -613,10 +644,12 @@ impl Picker {
         cx: &mut Context<Self>,
     ) {
         self.settings.icon_menu = None;
-        let edit = SettingsEdit::SetBrowserIcon { browser, icon };
-        let refused = match undrawable(&edit, cx) {
+        let refused = match undrawable(icon.as_deref(), &cx.svg_renderer()) {
             Some(refused) => Some(refused),
-            None => self.session.edit_settings(&edit).err(),
+            None => self
+                .session
+                .edit_settings(&SettingsEdit::SetBrowserIcon { browser, icon })
+                .err(),
         };
         self.settings.refusal = refused
             .as_ref()

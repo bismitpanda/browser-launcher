@@ -12,8 +12,8 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, AppContext, Bounds, ClickEvent, Context, Div, Entity, EntityId, FocusHandle,
     FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels,
-    RenderImage, Role, SharedString, Stateful, StatefulInteractiveElement, Styled, Toggled, Window,
-    anchored, deferred, div, img, point,
+    RenderImage, Role, SharedString, Stateful, StatefulInteractiveElement, Styled, Task, Toggled,
+    Window, anchored, deferred, div, img, point,
 };
 
 use crate::bounded::{Bound, bounded};
@@ -92,6 +92,7 @@ pub struct SettingsForm {
     pub icon: Entity<InputState>,
     pub switch: FocusHandle,
     pub adding: bool,
+    pub checking: Option<Task<()>>,
     pub refusal: Option<(Group, String)>,
     pub icon_menu: Option<BrowserId>,
     pub icon_menu_at: Rc<Cell<Bounds<Pixels>>>,
@@ -109,6 +110,7 @@ impl SettingsForm {
             icon: path_input(window, cx),
             switch: cx.focus_handle(),
             adding: false,
+            checking: None,
             refusal: None,
             icon_menu: None,
             icon_menu_at: Rc::default(),

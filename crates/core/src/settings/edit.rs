@@ -99,9 +99,14 @@ impl Settings {
                 executable,
                 data_dir,
                 icon,
-            } => settings
-                .added
-                .push(self.added_browser(executable, data_dir, icon.as_deref())?),
+            } => {
+                settings = self.with_checked(checked_browser(
+                    &self.added,
+                    executable,
+                    data_dir,
+                    icon.as_deref(),
+                )?);
+            }
             SettingsEdit::SetBrowserIcon { browser, icon } => {
                 let place = self.place(*browser)?;
                 if let Some(icon) = icon {
@@ -135,9 +140,28 @@ impl Settings {
         ))
     }
 
+    #[must_use]
+    pub fn with_checked(&self, browser: CheckedBrowser) -> Self {
+        let CheckedBrowser {
+            name,
+            executable,
+            data_dir,
+            icon,
+        } = browser;
+        let mut settings = self.clone();
+        settings.added.push(AddedBrowser {
+            id: self.next_id(),
+            name,
+            executable,
+            data_dir,
+            icon,
+        });
+        settings
+    }
+
     fn restore(&mut self, removed: &RemovedBrowser) -> Result<(), SettingsError> {
         let mut browser = removed.browser.clone();
-        self.data_dir_free(&browser.data_dir)?;
+        data_dir_free(&self.added, &browser.data_dir)?;
         if self.added.iter().any(|added| added.id == browser.id) {
             browser.id = self.next_id();
         }
@@ -155,7 +179,8 @@ impl Settings {
             .ok_or(SettingsError::NoSuchBrowser { browser })
     }
 
-    fn data_dirs(&self) -> Vec<PathBuf> {
+    #[must_use]
+    pub fn data_dirs(&self) -> Vec<PathBuf> {
         self.added
             .iter()
             .map(|added| added.data_dir.clone())
@@ -166,45 +191,52 @@ impl Settings {
         let highest = self.added.iter().map(|added| added.id.0).max();
         BrowserId(highest.unwrap_or(0) + 1)
     }
+}
 
-    fn data_dir_free(&self, data_dir: &Path) -> Result<(), SettingsError> {
-        let folder = folder_identity(data_dir);
-        self.added
-            .iter()
-            .find(|added| folder_identity(&added.data_dir) == folder)
-            .map_or(Ok(()), |holder| {
-                Err(SettingsError::DataDirTaken {
-                    name: holder.name.clone(),
-                    data_dir: data_dir.to_path_buf(),
-                })
-            })
-    }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedBrowser {
+    name: String,
+    executable: PathBuf,
+    data_dir: PathBuf,
+    icon: Option<PathBuf>,
+}
 
-    fn added_browser(
-        &self,
-        executable: &Path,
-        data_dir: &Path,
-        icon: Option<&Path>,
-    ) -> Result<AddedBrowser, SettingsError> {
-        let name = executable
-            .file_stem()
-            .filter(|_| is_an_absolute_file(executable))
-            .ok_or_else(|| SettingsError::NotAnExecutable {
-                executable: executable.to_path_buf(),
-            })?;
-        data_dir_family(data_dir)?;
-        self.data_dir_free(data_dir)?;
-        if let Some(icon) = icon {
-            image_at(icon)?;
-        }
-        Ok(AddedBrowser {
-            id: self.next_id(),
-            name: name.to_string_lossy().into_owned(),
+pub fn checked_browser(
+    added: &[AddedBrowser],
+    executable: &Path,
+    data_dir: &Path,
+    icon: Option<&Path>,
+) -> Result<CheckedBrowser, SettingsError> {
+    let name = executable
+        .file_stem()
+        .filter(|_| is_an_absolute_file(executable))
+        .ok_or_else(|| SettingsError::NotAnExecutable {
             executable: executable.to_path_buf(),
-            data_dir: data_dir.to_path_buf(),
-            icon: icon.map(Path::to_path_buf),
-        })
+        })?;
+    data_dir_family(data_dir)?;
+    data_dir_free(added, data_dir)?;
+    if let Some(icon) = icon {
+        image_at(icon)?;
     }
+    Ok(CheckedBrowser {
+        name: name.to_string_lossy().into_owned(),
+        executable: executable.to_path_buf(),
+        data_dir: data_dir.to_path_buf(),
+        icon: icon.map(Path::to_path_buf),
+    })
+}
+
+fn data_dir_free(added: &[AddedBrowser], data_dir: &Path) -> Result<(), SettingsError> {
+    let folder = folder_identity(data_dir);
+    added
+        .iter()
+        .find(|added| folder_identity(&added.data_dir) == folder)
+        .map_or(Ok(()), |holder| {
+            Err(SettingsError::DataDirTaken {
+                name: holder.name.clone(),
+                data_dir: data_dir.to_path_buf(),
+            })
+        })
 }
 
 fn image_at(path: &Path) -> Result<(), SettingsError> {

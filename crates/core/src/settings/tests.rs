@@ -11,7 +11,7 @@ use crate::installed::{Command, DataDirError};
 use crate::order::Order;
 use crate::settings::{
     AddedBrowser, BrowserId, Geometry, Position, Settings, SettingsEdit, SettingsError, Size,
-    Theme, UnreadableBrowser, added_source,
+    Theme, UnreadableBrowser, added_source, checked_browser,
 };
 use crate::table::{Family, LaunchArguments, ProfileSelector};
 
@@ -154,6 +154,29 @@ fn an_added_browser_is_named_after_its_executable_and_numbered_one() {
             &machine.root.path().join("heronwick.AppImage"),
             &machine.root.path().join("Tidewater")
         )]
+    );
+}
+
+#[test]
+fn a_checked_browser_is_added_named_after_its_executable_and_numbered_above_the_others() {
+    let machine = machine();
+    let settings = applied(&[add(&machine.ospreyton, &machine.kiln)]);
+    let checked = checked_browser(
+        &settings.added,
+        &machine.heronwick,
+        &machine.tidewater,
+        None,
+    )
+    .unwrap();
+
+    let added_now = settings.with_checked(checked);
+
+    assert_eq!(
+        added_now.added,
+        vec![
+            added(1, "ospreyton", &machine.ospreyton, &machine.kiln),
+            added(2, "heronwick", &machine.heronwick, &machine.tidewater),
+        ]
     );
 }
 
