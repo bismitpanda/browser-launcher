@@ -19,7 +19,9 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
 
 ## Rules
 
-- **Everything the launcher keeps of its own is in one `redb` database, `launcher.redb`, in the launcher's folder**: the folders and their icons, filings, pins, each profile's use, the site rules, the profile last used for each site, the theme, closing after a start, the mark on managed profiles, the window's geometry and the browsers added by hand with the path of each one's icon.
+- **Everything the launcher keeps of its own is in one `redb` database, `launcher.redb`, in the launcher's folder.**
+  - The arrangement: the folders and their icons, filings, pins, each profile's use, the site rules and the profile last used for each site.
+  - The settings: the theme, closing after a start, the mark on managed profiles, the window's geometry and the browsers added by hand with the path of each one's icon.
   - No TOML or JSON file holds launcher state, and no configuration file is read; the only other file kept in that folder is the single-instance claim ([instance.md](instance.md)).
 - **The real file is opened only after a copy of it is accepted**, which is how a database that fails to open stays untouched ([AGENTS.md](../AGENTS.md) invariants). Opening a `redb` file writes to it and can panic on damaged pages, so `open_database` checks a copy first:
   - the file is copied into a scratch folder named `.checking…` inside the launcher's own private folder ([instance.md](instance.md)), never the system's temporary folder, so the copy is as private as the file and lives only while the database is opened;
@@ -55,7 +57,8 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
   - Filing into a folder needs the folder; deleting a folder unfiles its profiles.
 - **A folder's icon is one of the built-in set `FolderIcon`, kept as its code**; each case states its code and its name once, and a test writes every code out so that no reorder renumbers stored data.
 - **Deleting a folder gives back a `DeletedFolder`** (`deleting`, `Store::delete_folder`) that restores its name, its icon, its place in the order and its profiles still in the catalog, under the id one above the highest held, which is often its old one.
-- **A removed item's place is the order it stood in, not an index** (`crates/core/src/order.rs` → `Order`): each removal record carries the order of every folder, rule or added browser the session has seen, merged from the order the session remembers before each removal (`Session::delete_folder`, `remove_rule`, `remove_browser`), so two Undos taken in either order put both back where they stood.
+- **A removed item's place is the order it stood in, not an index** (`crates/core/src/order.rs` → `Order`), so two Undos taken in either order put both back where they stood.
+  - Each removal record carries the order of every folder, rule or added browser the session has seen, merged from the order the session remembers before each removal (`Session::delete_folder`, `remove_rule`, `remove_browser`).
   - A restored item goes before the first item it stood before, else after the last it stood after; an item the order does not know was made since, at the end, and stays after it. Folders are known by their name ignoring case, rules by their host, added browsers by their data folder.
   - Restoring is an edit like any other (`Edit::RestoreFolder`); it is refused while another folder holds that name, ignoring case, whether made, renamed or restored since (`NameReturned`), and a place past the end puts the folder last.
 - **Removing a site rule through `Store::remove_rule` gives back a `RemovedRule`** (`removing_rule`) that restores the rule for its host and profile at its place in the order (`Edit::RestoreRule`); the window offers no Undo for a rule whose profile is not in the catalog, since restoring it would write a key for a profile not in the catalog.

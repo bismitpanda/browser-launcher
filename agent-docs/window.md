@@ -1,6 +1,7 @@
 # Window
 
-The `app` crate: modules, the view and its pages, palette and theme, the tile, its menu and tooltips, the icon button, keys, focus, contrast, targets, names for assistive technology, the settings and folders views and the empty window, geometry, activation, caches, the text a person reads, the library's traps. Paths are relative to the repository root.
+The `app` crate: modules, the view and its pages, palette and theme, the tile, its menu and tooltips, the icon button, keys, focus, contrast, targets, names for assistive technology, the settings and folders views and the empty window, geometry, activation, caches, the text a person reads, the library's traps.
+Paths are relative to the repository root.
 The session it holds is in [session.md](session.md), links and the single instance in [instance.md](instance.md), the kit's pin in [toolchain.md](toolchain.md); see also [AGENTS.md](../AGENTS.md).
 
 ## Code map
@@ -16,7 +17,8 @@ The session it holds is in [session.md](session.md), links and the single instan
 | Font                    | `crates/app/src/fonts.rs` → `FILES`, `FAMILY`, `install`, `FontError`; `brand/fonts/noto-sans`; `scripts/fetch-fonts.sh`                                                                                       |
 | Sizes                   | `crates/app/src/metrics.rs` → the spacing and radius scales, every named size, `columns`, `width_for`; `crates/app/src/placement.rs` → `default_size`, `min_size`, `opening`, `frame`                          |
 | Top row                 | `crates/app/src/top_row.rs` → `top_row`, `search_field`, `Filters`, `More`, `segment_width`; `crates/app/src/filter_row.rs` → `entries`, `surviving`, `kept`; `crates/app/src/more_menu.rs` → `more_layer`, `MoreMenu` |
-| Tile                    | `crates/app/src/tile.rs` → `tile`, `Look`, `avatar`, `name_lines`; `crates/app/src/name.rs` → `lay_out`, `NameLines`, `Fit`; `crates/app/src/images.rs` → `Images`, `shrunk`; `crates/app/src/avatar.rs` → `avatar`, `Colours`, `initials`, `swatch`; `crates/app/src/mark.rs` → `on_tile`, `in_footer`; `crates/app/src/picker.rs` → `Names` |
+| Tile                    | `crates/app/src/tile.rs` → `tile`, `Look`, `avatar`, `name_lines`; `crates/app/src/name.rs` → `lay_out`, `NameLines`, `Fit`; `crates/app/src/picker.rs` → `Names` |
+| Tile's disc and mark    | `crates/app/src/images.rs` → `Images`, `shrunk`; `crates/app/src/avatar.rs` → `avatar`, `Colours`, `initials`, `swatch`; `crates/app/src/mark.rs` → `on_tile`, `in_footer` |
 | Drawings                | `crates/app/src/drawing.rs` → `svg`, `icon_path`, `FIREFOX_AVATARS`; `crates/app/src/images.rs` → `Images::drawing`; `brand/avatars`; `scripts/fetch-avatars.sh` |
 | Shown text              | `crates/app/src/text.rs` → `shown`, `drawable`, `label`, `clipped`; `crates/app/src/address.rs` → `fitted_middle`, `fitted_keeping_end`, `fitted_halves`, `fitted_path`; `crates/app/src/preferences.rs` → `Refusal`, `refusal_lines`, `edit_refusal` |
 | Toasts                  | `crates/app/src/toast.rs` → `show`, `Toast`, `Tone`; `crates/app/src/notice.rs` → `deleted_folder`, `removed_rule`, `removed_browser`, `added_browser`, `not_undone`                                            |
@@ -69,8 +71,11 @@ The session it holds is in [session.md](session.md), links and the single instan
 
 - **Every delete has an Undo and asks nothing: it shows a toast, the library's notification, at the bottom centre, for five seconds that pause while the pointer is over it** (`toast::show`).
   - A folder, a site rule and a browser added by hand come back through the value their delete gave (`Restore`, [session.md](session.md)); an added browser's toast is green and its Undo removes it again.
-  - An Undo the session refuses shows a red toast with one sentence of what happened and what to change (`not_undone`); it carries "Try again" where a retry can succeed: after a failed write, or once the person clears a clash (a folder of that name, a rule for that site, a browser on that data folder) or brings back the profile a rule names. A red toast with "Try again" stays until it is pressed or dismissed; one without hides after the 5 seconds like the others.
-  - Escape with the keyboard focus on a toast's button dismisses that toast and does nothing else (`toast::dismiss_focused`, from `Picker`'s keystroke interceptor): the library's close button shows only under the pointer, so Tab never reaches it. On the stack's own Tab stop, Escape dismisses no toast and goes one level back, as it does elsewhere on the page.
+  - An Undo the session refuses shows a red toast with one sentence of what happened and what to change (`not_undone`).
+  - It carries "Try again" where a retry can succeed: after a failed write, or once the person clears a clash (a folder of that name, a rule for that site, a browser on that data folder) or brings back the profile a rule names.
+  - A red toast with "Try again" stays until it is pressed or dismissed; one without hides after the 5 seconds like the others.
+  - Escape with the keyboard focus on a toast's button dismisses that toast and does nothing else (`toast::dismiss_focused`, from `Picker`'s keystroke interceptor): the library's close button shows only under the pointer, so Tab never reaches it.
+  - On the stack's own Tab stop, Escape dismisses no toast and goes one level back, as it does elsewhere on the page.
   - A rule whose profile is no longer found is removed with a toast saying so and no Undo. Two deletes stack, each with its own Undo, and Undos taken in any order put each thing back in its place ([store.md](store.md)).
   - The toast is the delete's colour as a tint with a border of that colour, its button filled in that colour through the kit's primary, success and danger buttons, whose colours `theme::paint` sets from `Palette::toasts`.
   - The stack and then its button are Tab stops after the page's last control; the stack's stop draws nothing and the library offers no way to take it out of the Tab order; the button's keyboard ring is two box shadows, accent outside the tint, since the kit's button keeps its own children inside its padding.
@@ -85,7 +90,8 @@ The session it holds is in [session.md](session.md), links and the single instan
   - "Primary" is `Modifiers::secondary`: Control on Linux and Windows, Command on macOS; a key cap's text comes from `keys::cap`, which formats through the kit's `Kbd::format`.
 - **On the grid the search field holds the focus, and every field draws its placeholder a gap after the caret while focused** (the field's own placeholder would sit under the caret); the tile menu, the icon chooser and the tooltips are drawn by the view, never focused, so arrows, Enter and Escape reach them through `route`.
   - Whenever the page drawn changes, at open included, one deferred call after that draw (`refocus`) puts the focus on the page's own: the search field on the grid, else the window's own handle unless the focus is already inside the page.
-  - A view opened by keyboard (its key, or Enter on the footer's button or the empty window's gear) hands the focus to its back control "Profiles Esc", ringed at once; leaving a view by keyboard for the empty window where no browser is found hands it to "Add a browser by hand…" (`claim_by_keyboard`). Opened by the pointer or at start, neither shows a ring.
+  - A view opened by keyboard (its key, or Enter on the footer's button or the empty window's gear) hands the focus to its back control "Profiles Esc", ringed at once.
+  - Leaving a view by keyboard for the empty window where no browser is found hands the focus to "Add a browser by hand…" (`claim_by_keyboard`). Opened by the pointer or at start, neither shows a ring.
   - The window's handle is a focus target only on a view and the empty window, so a click on the grid never takes the focus from the search field.
 - **Exactly one tile is selected whenever anything is shown**, the profile `kept` gives; a changed query clears the choice so the first match is selected.
   - An arrow move scrolls the row that holds the selection into view (`VirtualListScrollHandle::scroll_to_item` on the grid's lines); onto the first row it scrolls to the top, so the label and its padding show again.
@@ -105,7 +111,8 @@ The session it holds is in [session.md](session.md), links and the single instan
   - A command the launcher does not know makes no drawing, and the profile shows its initials on the launcher's own colour.
 - **Every name and path drawn or measured passes through `text::shown` first**: a line break, carriage return or tab is one space, and control characters, zero-width spaces and direction marks and overrides are dropped, so a single-line text system never receives a line break (`measure::width` cleans too).
   - A profile's name lines are kept per name and font between renders (`Names`), so a render shapes a name only when it first shows.
-- **A profile an organisation manages carries the mark the person chose in the settings** (`on_tile`, [chromium.md](chromium.md)): a building badge at the avatar's top right on the tile's ring, or a building before the name in a line 18 px narrower, or nothing; the footer shows the building alone, with the tooltip "Managed by an organisation", for either mark (`in_footer`).
+- **A profile an organisation manages carries the mark the person chose in the settings** (`on_tile`, [chromium.md](chromium.md)): a building badge at the avatar's top right on the tile's ring, or a building before the name in a line 18 px narrower, or nothing.
+  - The footer shows the building alone, with the tooltip "Managed by an organisation", for either mark (`in_footer`).
   - The settings draw the three choices as sample tiles of a fixed profile "Work" that are the radio group: the chosen one has the selected fill, a filled dot and a medium caption, and the arrows move between them.
   - The samples' badge is Chromium's logo, shipped in `brand/avatars/chromium/product_logo.svg` (`Images::chromium_logo`), so nothing in them comes from the machine.
   - The browser's icon sits at the avatar's lower right on a ring of the tile's own fill, also under hover and selection; a browser without an icon gets the kit's globe.
@@ -137,7 +144,8 @@ The session it holds is in [session.md](session.md), links and the single instan
   - The claimed button focuses itself one deferred call after its draw; whenever the focused element is no longer drawn, `refocus` puts the focus on the page's own (`on_focus_lost`).
 - **A view scrolls the keyboard-focused control into its viewport, once per change of focus** (`reveal`, `revealing`): every control of a view's column reports its bounds while focused (`Shown`), and the back control, which never scrolls, does not.
 - **A pointer click that moves rows sends a pointer move where the pointer already is** (`rehover`), because an element drawn under a still pointer takes its hover style only from a move.
-- **A tooltip shows after `DELAY` on hover, and at once on keyboard focus, above its control, or below it where the window has no room above, at least 12 px inside the window and never over a view's header** (`tip_layer`, `tip_place::placed`, `TipFloor`); a key, a click on a control, opening a profile, the tile menu or a change of query or filter hides the hover one.
+- **A tooltip shows after `DELAY` on hover, and at once on keyboard focus, above its control, or below it where the window has no room above, at least 12 px inside the window and never over a view's header** (`tip_layer`, `tip_place::placed`, `TipFloor`).
+  - A key, a click on a control, opening a profile, the tile menu or a change of query or filter hides the hover one.
   - It wraps at `TIP_MOST`, inside a word that has no break; a tooltip of paths wraps at `TIP_PATH` in the monospace family (`Tip::mono`).
   - Its size is estimated by measuring its words, and the estimate only chooses the side: above or below, centred or held at a margin; the anchor then follows the drawn size. The library's own snapping acts only when a tooltip overflows the window.
   - A hover that ends hides only its own tooltip, its owner being the whole profile id, the button or the card's place in the stack (`TipOwner`).
@@ -169,7 +177,8 @@ The session it holds is in [session.md](session.md), links and the single instan
 - **The empty window shows where no profile is found, and says which of three things happened** (`alone`), with no search row and no footer.
   - No browser found: one sentence and "Add a browser by hand…", which opens the settings with the form open and the program field focused.
   - Browsers found and none has a profile: the browsers named, and that a profile made in one appears the next time the launcher opens.
-  - Browsers found whose profiles could not be read: those browsers named, then a boxed row per failure with the browser's icon, its name and one short reason, whose whole sentence of what to do shows below the row on hover and on keyboard focus and is the row's description for assistive technology (`ReasonRow`, `Side::Below`); these failures draw no card of their own there.
+  - Browsers found whose profiles could not be read: those browsers named, then a boxed row per failure with the browser's icon, its name and one short reason (`ReasonRow`); these failures draw no card of their own there.
+  - A row's whole sentence of what to do shows below the row on hover and on keyboard focus (`Side::Below`) and is the row's description for assistive technology.
   - The two windows with browsers found show the footer's gear alone where it sits in the grid's footer, 12 px from the right edge and 8 px from the bottom, with no bar, hairline or folder button; its tooltip, ring and press are the footer's own (`Alone::gear`, `Picker::first_run_page`).
   - A sentence wider than `SENTENCE_MOST` wraps at the narrowest width that keeps its number of lines (`balanced`), since the text system has no balanced wrap.
 - **The grid returns to its top when the query or the filter changes, and the filter is drawn only while a folder exists**; a filter on a folder since deleted falls back to every profile (`surviving`).
