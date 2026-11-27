@@ -37,15 +37,18 @@ fn each_key_does_one_thing_for_the_state_it_meets() {
         place: Place::Search,
         blank: true,
         menu: false,
-        quick: 7,
+        numbered: 9,
         link: false,
     };
-    let short = State { quick: 1, ..blank };
+    let short = State {
+        numbered: 1,
+        ..blank
+    };
     let typed = State {
         place: Place::Search,
         blank: false,
         menu: false,
-        quick: 0,
+        numbered: 4,
         link: false,
     };
     let linked = State {
@@ -89,11 +92,24 @@ fn each_key_does_one_thing_for_the_state_it_meets() {
             blank,
             Routing::Run(Command::Open { private: true }),
         ),
-        (key("3"), blank, Routing::Run(Command::Quick(3))),
+        (key("3"), blank, Routing::Field),
         (key("3"), typed, Routing::Field),
-        (key("8"), blank, Routing::Field),
-        (key("1"), short, Routing::Run(Command::Quick(1))),
-        (key("2"), short, Routing::Field),
+        (primary("3"), blank, Routing::Run(Command::Numbered(3))),
+        (primary("9"), blank, Routing::Run(Command::Numbered(9))),
+        (primary("3"), typed, Routing::Run(Command::Numbered(3))),
+        (primary("1"), control, Routing::Run(Command::Numbered(1))),
+        (primary("1"), short, Routing::Run(Command::Numbered(1))),
+        (primary("2"), short, Routing::Field),
+        (primary("0"), blank, Routing::Field),
+        (
+            Press {
+                shift: true,
+                ..primary("3")
+            },
+            blank,
+            Routing::Field,
+        ),
+        (alt("3"), blank, Routing::Field),
         (key("a"), blank, Routing::Field),
         (key("escape"), typed, Routing::Run(Command::Clear)),
         (key("escape"), blank, Routing::Drop),
@@ -119,6 +135,7 @@ fn each_key_does_one_thing_for_the_state_it_meets() {
         (primary("p"), menu, Routing::Run(Command::Pin)),
         (primary("k"), menu, Routing::Run(Command::Menu)),
         (key("3"), menu, Routing::Drop),
+        (primary("3"), menu, Routing::Drop),
         (shift("enter"), menu, Routing::Drop),
         (alt("a"), linked, Routing::Run(Command::Always)),
         (alt("a"), blank, Routing::Field),
@@ -136,6 +153,8 @@ fn each_key_does_one_thing_for_the_state_it_meets() {
         (key("escape"), view, Routing::Run(Command::Back)),
         (key("enter"), view, Routing::Field),
         (key("3"), view, Routing::Field),
+        (primary("3"), view, Routing::Field),
+        (primary("3"), alone, Routing::Field),
         (primary("k"), view, Routing::Field),
         (primary(","), view, Routing::Run(Command::Settings)),
         (key("escape"), editing, Routing::Run(Command::Cancel)),
@@ -161,7 +180,7 @@ fn the_primary_key_with_q_closes_the_window_wherever_the_focus_is() {
         place: Place::Search,
         blank: true,
         menu: false,
-        quick: 7,
+        numbered: 9,
         link: false,
     };
     for state in [
@@ -209,7 +228,7 @@ fn q_without_the_primary_key_is_typed() {
         place: Place::Search,
         blank: false,
         menu: false,
-        quick: 0,
+        numbered: 4,
         link: false,
     };
     assert_eq!(route(key("q"), typed), Routing::Field);

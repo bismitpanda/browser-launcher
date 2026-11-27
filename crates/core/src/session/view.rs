@@ -6,8 +6,6 @@ use std::cmp::Reverse;
 use crate::catalog::{Found, Profile, search, sort_by_name};
 use crate::layout::{FolderId, Layout};
 
-pub const QUICK_ROW: usize = 7;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Filter {
     Every,
@@ -42,7 +40,13 @@ impl<'a> View<'a> {
 }
 
 #[must_use]
-pub fn view<'a>(profiles: &'a [Profile], layout: &Layout, query: &str, filter: Filter) -> View<'a> {
+pub fn view<'a>(
+    profiles: &'a [Profile],
+    layout: &Layout,
+    query: &str,
+    filter: Filter,
+    row: usize,
+) -> View<'a> {
     let within: Vec<&Profile> = profiles
         .iter()
         .filter(|profile| match filter {
@@ -67,7 +71,7 @@ pub fn view<'a>(profiles: &'a [Profile], layout: &Layout, query: &str, filter: F
     sort_by_name(&mut recent);
     recent.sort_by_key(|profile| Reverse(layout.uses.get(&profile.id).map(|used| used.last)));
     quick.extend(recent);
-    quick.truncate(QUICK_ROW);
+    quick.truncate(row);
     let mut rest: Vec<&Profile> = within
         .into_iter()
         .filter(|profile| !quick.iter().any(|quick| quick.id == profile.id))

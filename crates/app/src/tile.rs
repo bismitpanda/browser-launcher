@@ -12,14 +12,11 @@ use gpui_kit::{
 use crate::mark::Mark;
 use crate::measure;
 use crate::metrics::{
-    AVATAR, AVATAR_LEFT, BADGE, BADGE_OFFSET, DIGIT, INITIALS, INITIALS_LINE, LINE, MARK,
-    MARK_GLYPH, NAME_LINE, NAME_TOP, RADIUS_XS, RING, SMALL, SPACE_M, SPACE_XS, TEXT, TILE_HEIGHT,
-    TILE_RADIUS, TILE_WIDTH,
+    AVATAR_TOP, DIGIT, INITIALS_LINE, LINE, NAME_LINE, RADIUS_XS, RING, SMALL, SPACE_M, SPACE_XS,
+    TEXT, TILE_RADIUS, Tiles,
 };
 use crate::name::{Fit, NameLines, lay_out};
 use crate::palette::{Palette, Swatch};
-
-const PERSON: gpui_kit::Pixels = gpui_kit::px(46.);
 
 const NAME_LINES: usize = 2;
 
@@ -32,7 +29,14 @@ pub enum Face {
     Initials { letters: String, colours: Swatch },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TileSize {
+    pub width: Pixels,
+    pub tiles: Tiles,
+}
+
 pub struct Look {
+    pub cell: TileSize,
     pub label: String,
     pub face: Face,
     pub badge: Option<Arc<RenderImage>>,
@@ -71,6 +75,7 @@ where
     B: FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static,
 {
     let Look {
+        cell,
         label,
         face,
         badge,
@@ -95,8 +100,8 @@ where
         .when(pinned, |this| this.aria_description(PINNED))
         .relative()
         .flex_shrink_0()
-        .w(TILE_WIDTH)
-        .h(TILE_HEIGHT)
+        .w(cell.width)
+        .h(cell.tiles.height)
         .rounded(TILE_RADIUS)
         .bg(ground)
         .when(!selected, |this| this.hover(move |style| style.bg(hover)))
@@ -106,6 +111,7 @@ where
         .on_prepaint(handlers.bounds)
         .child(likeness(
             Likeness {
+                cell,
                 face,
                 badge,
                 ground: Ground { ground, selected },
@@ -130,6 +136,7 @@ where
 }
 
 pub struct Likeness {
+    pub cell: TileSize,
     pub face: Face,
     pub badge: Option<Arc<RenderImage>>,
     pub ground: Ground,
@@ -139,6 +146,7 @@ pub struct Likeness {
 
 pub fn likeness(likeness: Likeness, palette: &Palette) -> gpui_kit::Div {
     let Likeness {
+        cell,
         face,
         badge,
         ground,
@@ -149,10 +157,21 @@ pub fn likeness(likeness: Likeness, palette: &Palette) -> gpui_kit::Div {
         .absolute()
         .top_0()
         .left_0()
-        .w(TILE_WIDTH)
-        .h(TILE_HEIGHT)
-        .child(avatar(face, badge, ground, mark == Mark::Badge, palette))
-        .child(name_element(name, mark == Mark::BeforeName, palette))
+        .w(cell.width)
+        .h(cell.tiles.height)
+        .child(avatar(
+            cell,
+            (face, badge),
+            ground,
+            mark == Mark::Badge,
+            palette,
+        ))
+        .child(name_element(
+            name,
+            cell.tiles,
+            mark == Mark::BeforeName,
+            palette,
+        ))
 }
 
 #[derive(Clone, Copy)]
@@ -162,29 +181,33 @@ pub struct Ground {
 }
 
 fn avatar(
-    face: Face,
-    badge: Option<Arc<RenderImage>>,
+    cell: TileSize,
+    (face, badge): (Face, Option<Arc<RenderImage>>),
     ground: Ground,
     work: bool,
     palette: &Palette,
 ) -> AnyElement {
     let Ground { ground, selected } = ground;
+    let tiles = cell.tiles;
     let disc = match face {
-        Face::Picture(image) => img(image).size(AVATAR).rounded_full().into_any_element(),
+        Face::Picture(image) => img(image)
+            .size(tiles.disc)
+            .rounded_full()
+            .into_any_element(),
         Face::Initials { letters, colours } => div()
-            .size(AVATAR)
+            .size(tiles.disc)
             .rounded_full()
             .flex()
             .items_center()
             .justify_center()
             .bg(colours.fill)
             .text_color(colours.ink)
-            .text_size(INITIALS)
+            .text_size(tiles.initials)
             .line_height(INITIALS_LINE)
             .font_weight(FontWeight::MEDIUM)
             .map(|this| {
                 if letters.is_empty() {
-                    this.child(Icon::new(IconName::User).size(PERSON))
+                    this.child(Icon::new(IconName::User).size(tiles.person))
                 } else {
                     this.child(letters)
                 }
@@ -195,18 +218,19 @@ fn avatar(
     let icon = badge.map_or_else(
         || {
             Icon::new(IconName::Globe)
-                .size(BADGE)
+                .size(tiles.badge)
                 .text_color(palette.secondary)
                 .into_any_element()
         },
-        |image| img(image).size(BADGE).into_any_element(),
+        |image| img(image).size(tiles.badge).into_any_element(),
     );
-    let ringed = |top: gpui_kit::Pixels| {
+    let offset = tiles.badge_offset();
+    let ringed = |top: Pixels| {
         div()
             .absolute()
-            .left(BADGE_OFFSET - RING)
+            .left(offset - RING)
             .top(top)
-            .size(BADGE + RING * 2.)
+            .size(tiles.badge + RING * 2.)
             .rounded_full()
             .flex()
             .items_center()
@@ -218,16 +242,16 @@ fn avatar(
     };
     div()
         .absolute()
-        .left(AVATAR_LEFT)
-        .top(SPACE_M)
-        .size(AVATAR)
+        .left((cell.width - tiles.disc) / 2.)
+        .top(AVATAR_TOP)
+        .size(tiles.disc)
         .child(disc)
-        .child(ringed(BADGE_OFFSET - RING).child(icon))
+        .child(ringed(offset - RING).child(icon))
         .when(work, |this| {
             this.child(
-                ringed(AVATAR - BADGE_OFFSET - BADGE - RING).child(
+                ringed(tiles.disc - offset - tiles.badge - RING).child(
                     div()
-                        .size(BADGE)
+                        .size(tiles.badge)
                         .rounded_full()
                         .flex()
                         .items_center()
@@ -237,7 +261,7 @@ fn avatar(
                         .when(!selected, |this| {
                             this.group_hover(GROUP, move |style| style.text_color(hover))
                         })
-                        .child(Icon::new(IconName::Building2).size(MARK_GLYPH)),
+                        .child(Icon::new(IconName::Building2).size(tiles.mark_glyph)),
                 ),
             )
         })
@@ -245,7 +269,7 @@ fn avatar(
 }
 
 // NOTE: the font's line is taller than NAME_LINE, so the clamp skips `line_clamp`'s clip.
-fn name_element(name: Name, marked: bool, palette: &Palette) -> impl IntoElement {
+fn name_element(name: Name, tiles: Tiles, marked: bool, palette: &Palette) -> impl IntoElement {
     let Name {
         text,
         emphasis,
@@ -280,7 +304,7 @@ fn name_element(name: Name, marked: bool, palette: &Palette) -> impl IntoElement
         .absolute()
         .left(SPACE_XS)
         .right(SPACE_XS)
-        .top(NAME_TOP)
+        .top(tiles.name_top())
         .text_center()
         .text_size(TEXT)
         .line_height(NAME_LINE)
@@ -301,7 +325,7 @@ fn name_element(name: Name, marked: bool, palette: &Palette) -> impl IntoElement
                     .max_w_full()
                     .child(
                         Icon::new(IconName::Building2)
-                            .size(MARK)
+                            .size(tiles.mark)
                             .flex_shrink_0()
                             .text_color(palette.secondary),
                     )
@@ -370,15 +394,19 @@ fn digit_cap(digit: usize, selected: bool, palette: &Palette) -> impl IntoElemen
         .child(digit.to_string())
 }
 
-pub fn name_lines(name: &str, marked: bool, window: &Window, family: &SharedString) -> NameLines {
+#[must_use]
+pub fn name_room(cell: TileSize, marked: bool) -> Pixels {
+    let room = cell.width - SPACE_XS * 2.;
+    if marked {
+        room - cell.tiles.mark - SPACE_XS
+    } else {
+        room
+    }
+}
+
+pub fn name_lines(name: &str, room: Pixels, window: &Window, family: &SharedString) -> NameLines {
     let measure = |text: &str| measure::width(text, TEXT, FontWeight::MEDIUM, family, window);
     let breaks =
         |text: &str| measure::breaks_inside(text, TEXT, FontWeight::MEDIUM, family, window);
-    let room = TILE_WIDTH - SPACE_XS * 2.;
-    lay_out(
-        name,
-        if marked { room - MARK - SPACE_XS } else { room },
-        measure,
-        breaks,
-    )
+    lay_out(name, room, measure, breaks)
 }

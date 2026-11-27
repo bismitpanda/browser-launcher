@@ -121,13 +121,19 @@ fn in_the_compact_spacing_a_label_line_with_the_filter_grows_to_hold_it() {
 
 #[test]
 fn the_pinned_and_recent_row_is_away_once_it_has_scrolled_wholly_under_the_line() {
-    assert!(!pinned_away(px(95.), true));
-    assert!(pinned_away(px(96.), true));
+    assert!(!pinned_away(px(95.), Some(px(96.))));
+    assert!(pinned_away(px(96.), Some(px(96.))));
+}
+
+#[test]
+fn a_taller_pinned_and_recent_row_is_away_only_once_its_own_height_has_scrolled() {
+    assert!(!pinned_away(px(133.), Some(px(134.))));
+    assert!(pinned_away(px(134.), Some(px(134.))));
 }
 
 #[test]
 fn without_a_pinned_and_recent_row_nothing_is_away() {
-    assert!(!pinned_away(px(400.), false));
+    assert!(!pinned_away(px(400.), None));
 }
 
 #[test]

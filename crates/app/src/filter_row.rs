@@ -10,8 +10,7 @@ use gpui_kit::assets::IconName;
 
 use crate::assets::folder_icon;
 use crate::metrics::{
-    EDGE_FADE, EDGE_GAP, FILTER_ON_LINE_MOST, LINE, SEGMENT, SPACE_2XS, SPACE_M, SPACE_XL,
-    SPACE_XS, TILE_HEIGHT,
+    EDGE_FADE, EDGE_GAP, FILTER_ON_LINE_MOST, LINE, SEGMENT, SPACE_2XS, SPACE_M, SPACE_XL, SPACE_XS,
 };
 use crate::text::shown;
 
@@ -128,8 +127,8 @@ pub fn label_line(tight: bool, filtered: bool) -> Pixels {
 }
 
 #[must_use]
-pub fn pinned_away(scrolled: Pixels, pinned_row: bool) -> bool {
-    pinned_row && scrolled >= TILE_HEIGHT
+pub fn pinned_away(scrolled: Pixels, pinned_row: Option<Pixels>) -> bool {
+    pinned_row.is_some_and(|height| scrolled >= height)
 }
 
 #[must_use]

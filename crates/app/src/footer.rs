@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 
 use crate::action::Hint;
-use crate::caps::{boxed, face};
+use crate::caps::{CapFace, boxed, face};
 use crate::controls::OnTip;
 use crate::mark::MANAGED;
 use crate::metrics::{
@@ -25,6 +25,13 @@ const NO_ACCOUNT: &str = "No account";
 pub const PRIVATE: &str = "Private";
 pub const ALWAYS: &str = "Always";
 pub const MORE: &str = "More";
+const NUMBERED: &str = "Open the numbered profile";
+const THROUGH: &str = "–";
+
+pub enum Hints {
+    Keys(Vec<(Hint, &'static str)>),
+    Numbers { lead: String, last: usize },
+}
 
 pub struct Detail {
     pub icon: Option<Arc<RenderImage>>,
@@ -35,7 +42,7 @@ pub struct Detail {
 
 pub fn footer(
     detail: Option<Detail>,
-    hints: Vec<(Hint, &'static str)>,
+    hints: Hints,
     buttons: Vec<AnyElement>,
     palette: &Palette,
     tip: &OnTip,
@@ -95,12 +102,15 @@ pub fn footer(
                 .flex_shrink_0()
                 .gap(SPACE_M)
                 .text_color(palette.secondary)
-                .children(hints.into_iter().map(|(hint, label)| {
-                    h_flex()
-                        .gap(SPACE_XS)
-                        .child(boxed(face(hint, cx), palette))
-                        .child(label)
-                })),
+                .map(|this| match hints {
+                    Hints::Keys(hints) => this.children(hints.into_iter().map(|(hint, label)| {
+                        h_flex()
+                            .gap(SPACE_XS)
+                            .child(boxed(face(hint, cx), palette))
+                            .child(label)
+                    })),
+                    Hints::Numbers { lead, last } => this.child(numbers(lead, last, palette)),
+                }),
         )
         .child(
             h_flex()
@@ -128,4 +138,16 @@ fn managed(palette: &Palette, tip: &OnTip) -> AnyElement {
         })
         .child(Icon::new(IconName::Building2).size(MARK))
         .into_any_element()
+}
+
+fn numbers(lead: String, last: usize, palette: &Palette) -> Div {
+    let cap = |text: String| boxed(CapFace::Text(text), palette);
+    h_flex()
+        .gap(SPACE_XS)
+        .child(cap(lead))
+        .child(cap(1.to_string()))
+        .when(last > 1, |this| {
+            this.child(THROUGH).child(cap(last.to_string()))
+        })
+        .child(NUMBERED)
 }

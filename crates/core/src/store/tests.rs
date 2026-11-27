@@ -21,11 +21,11 @@ use crate::locate::Directories;
 use crate::order::Order;
 use crate::settings::{
     AddedBrowser, BrowserId, Geometry, Position, Settings, SettingsEdit, SettingsError, Size,
-    Theme, WorkMark,
+    Spacing, Theme, WorkMark,
 };
 use crate::store::layout_tables::{FOLDERS, USES};
 use crate::store::migration::{Line, MIGRATIONS, Migration};
-use crate::store::settings_tables::{THEME, WINDOW, WORK_MARK};
+use crate::store::settings_tables::{SPACING, THEME, WINDOW, WORK_MARK};
 use crate::store::{DATABASE_FILE, EditError, Store, StoreError, VERSION, scratch_in};
 use crate::table::BrowserEntry;
 
@@ -1161,6 +1161,7 @@ fn every_setting_and_every_added_browser_survive_a_reopen() {
             SettingsEdit::SetCloseAfterLaunch(false),
             record(-1280, 64, 1366, 742),
             SettingsEdit::ChooseWorkMark(WorkMark::Badge),
+            SettingsEdit::ChooseSpacing(Spacing::Spacious),
             add(&machine.ospreyton, &machine.kiln),
             add(&machine.heronwick, &machine.saltmarsh),
             add(&machine.heronwick, &machine.tidewater),
@@ -1200,6 +1201,7 @@ fn every_setting_and_every_added_browser_survive_a_reopen() {
                 },
             ],
             work_mark: WorkMark::Badge,
+            spacing: Spacing::Spacious,
         }
     );
 }
@@ -1394,6 +1396,48 @@ fn each_stored_mark_reads_back_as_the_mark_written() {
             "{code}"
         );
     }
+}
+
+#[test]
+fn a_spacing_this_version_does_not_know_is_reported_and_the_database_left_as_it_was() {
+    let launcher_dir = launcher_dir_with_row(SPACING, 5);
+
+    let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
+
+    assert!(
+        matches!(
+            &*failure,
+            StoreError::UnknownSpacing { path, code: 5 } if *path == database_path(launcher_dir.path())
+        ),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn each_stored_spacing_reads_back_as_the_spacing_written() {
+    for (code, spacing) in [
+        (0, Spacing::Compact),
+        (1, Spacing::Comfortable),
+        (2, Spacing::Spacious),
+    ] {
+        let launcher_dir = launcher_dir_with_row(SPACING, code);
+
+        assert_eq!(
+            open(launcher_dir.path()).settings().spacing,
+            spacing,
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn a_database_written_with_no_spacing_reads_as_compact() {
+    let launcher_dir = launcher_dir_with_row(WORK_MARK, 0);
+
+    assert_eq!(
+        open(launcher_dir.path()).settings().spacing,
+        Spacing::Compact
+    );
 }
 
 #[test]

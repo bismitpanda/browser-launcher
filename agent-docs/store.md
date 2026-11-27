@@ -10,7 +10,7 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
 | Opening and saving | `crates/core/src/store.rs` → `Store`, `StoreError`, `EditError`, `open_database`, `check`, `upgrade`, `Upgrade`, `compatible`, `uncopyable`, `load`, `change_layout`, `save`, `VERSION`, `DATABASE_FILE`                              |
 | Migrations         | `crates/core/src/store/migration.rs` → `MIGRATIONS`, `Migration`, `Line`, `steps`                                                                                                                                                     |
 | Layout tables      | `crates/core/src/store/layout_tables.rs` → `FOLDERS`, `FILED`, `PINNED`, `USES`, `RULES`, `LAST_OPENED`, `encode`, `write_folders`, `key`                                                                                             |
-| Settings tables    | `crates/core/src/store/settings_tables.rs` → `THEME`, `CLOSE_AFTER_LAUNCH`, `WINDOW`, `ADDED`, `ADDED_ICONS`, `WORK_MARK`, `encode`                                                                                                   |
+| Settings tables    | `crates/core/src/store/settings_tables.rs` → `THEME`, `CLOSE_AFTER_LAUNCH`, `WINDOW`, `ADDED`, `ADDED_ICONS`, `WORK_MARK`, `SPACING`, `encode`                                                                                        |
 | Layout             | `crates/core/src/layout/model.rs` → `Layout`, `Folder`, `FolderId`, `Use`, `Site`, `HOSTS_REMEMBERED`; `crates/core/src/layout/edit.rs` → `Edit`, `DeletedFolder`, `RemovedRule`, `LayoutError`, `apply`, `deleting`, `removing_rule` |
 | Folder icons       | `crates/core/src/layout/folder_icon.rs` → `FolderIcon`                                                                                                                                                                                |
 | Reconcile          | `crates/core/src/layout/reconcile.rs` → `reconcile`                                                                                                                                                                                   |
@@ -75,6 +75,7 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
   - The icon path is kept in its own table, `ADDED_ICONS`, keyed by the browser's id.
 - **Closing after a start is on by default**; a stored choice is kept as it was.
 - **The mark on profiles an organisation manages is `WorkMark::BeforeName` by default**, kept as its code in `WORK_MARK`; a code this version does not know fails the open (`UnknownWorkMark`).
+- **The grid's spacing is `Spacing::Compact` by default**, kept as its code in `SPACING`; a database with no such table reads as compact, and a code this version does not know fails the open (`UnknownSpacing`).
 - **A recorded window size is positive in both directions** (`Size::new`); a non-positive one is refused, and one read back from the file is dropped.
 - **Reconciling keeps every key whose data folder was not read whole in this refresh** (the invariant is in [AGENTS.md](../AGENTS.md)), and drops a filed entry whose folder is gone (`reconcile`).
   - It covers every record that names a profile: pins, filings, uses, rules and the profile last used for each host.

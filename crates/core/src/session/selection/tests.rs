@@ -6,7 +6,7 @@ use crate::catalog::{Found, Profile, ProfileId};
 use crate::fixture::{listed, profile, site};
 use crate::launch::Link;
 use crate::layout::Layout;
-use crate::session::{Arriving, Step, View, arriving, by_digit, default_selection, kept, moved};
+use crate::session::{Arriving, Step, View, arriving, default_selection, kept, moved, numbered};
 
 fn pool(count: usize) -> Vec<Profile> {
     (0..count)
@@ -323,36 +323,55 @@ fn a_move_from_a_profile_not_shown_selects_nothing() {
     assert_eq!(step(&zones(&pool, 2, 2), 3, "p05", Step::Right), "nothing");
 }
 
+fn selectors(profiles: &[&Profile]) -> Vec<String> {
+    profiles
+        .iter()
+        .map(|profile| selector(Some(profile)))
+        .collect()
+}
+
 #[test]
-fn a_digit_names_the_quick_row_by_position() {
-    let pool = pool(9);
-    let shown = zones(&pool, 5, 4);
+fn the_numbers_run_across_rows_in_reading_order_and_stop_at_nine() {
+    let pool = pool(20);
 
     assert_eq!(
-        [selector(by_digit(&shown, 1)), selector(by_digit(&shown, 5))],
-        ["p00", "p04"]
+        selectors(&numbered(&zones(&pool, 5, 15), 5, 0..4)),
+        [
+            "p00", "p01", "p02", "p03", "p04", "p05", "p06", "p07", "p08"
+        ]
     );
 }
 
 #[test]
-fn a_digit_beyond_the_quick_row_names_nothing() {
-    let pool = pool(9);
+fn the_numbers_start_at_the_first_row_in_view() {
+    let pool = pool(20);
 
-    assert_eq!(selector(by_digit(&zones(&pool, 5, 4), 6)), "nothing");
+    assert_eq!(
+        selectors(&numbered(&zones(&pool, 4, 16), 6, 1..4)),
+        [
+            "p04", "p05", "p06", "p07", "p08", "p09", "p10", "p11", "p12"
+        ]
+    );
 }
 
 #[test]
-fn zero_names_nothing() {
-    let pool = pool(9);
+fn a_row_out_of_view_takes_no_number() {
+    let pool = pool(20);
 
-    assert_eq!(selector(by_digit(&zones(&pool, 5, 4), 0)), "nothing");
+    assert_eq!(
+        selectors(&numbered(&zones(&pool, 3, 17), 7, 0..1)),
+        ["p00", "p01", "p02"]
+    );
 }
 
 #[test]
-fn while_a_query_is_typed_a_digit_names_nothing() {
-    let pool = pool(9);
+fn the_matches_of_a_query_are_numbered_by_the_same_rule() {
+    let pool = pool(12);
 
-    assert_eq!(selector(by_digit(&found(&pool, 5), 1)), "nothing");
+    assert_eq!(
+        selectors(&numbered(&found(&pool, 12), 4, 1..3)),
+        ["p04", "p05", "p06", "p07", "p08", "p09", "p10", "p11"]
+    );
 }
 
 #[test]
@@ -427,6 +446,27 @@ fn index_of(shown: &View<'_>, id: &ProfileId) -> usize {
 }
 
 proptest! {
+    #[test]
+    fn the_numbered_profiles_are_at_most_nine_shown_in_a_row_of_the_view(
+        shape in any_shape(),
+        columns in 1_usize..9,
+        first in 0_usize..6,
+        rows in 0_usize..6,
+    ) {
+        let pool = pool(28);
+        let shown = shaped(&pool, shape);
+        let numbered = numbered(&shown, columns, first..first + rows);
+
+        prop_assert!(numbered.len() <= 9);
+        let every = shown.profiles();
+        let at = numbered.first().map_or(0, |profile| index_of(&shown, &profile.id));
+        prop_assert_eq!(&every[at..at + numbered.len()], numbered.as_slice());
+        for profile in &numbered {
+            let (row, _) = position(shape, columns, index_of(&shown, &profile.id));
+            prop_assert!((first..first + rows).contains(&row));
+        }
+    }
+
     #[test]
     fn any_sequence_of_moves_keeps_the_selection_on_a_shown_profile(
         shape in any_shape(),

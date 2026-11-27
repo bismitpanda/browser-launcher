@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use browser_launcher_core::session::{QUICK_ROW, Step};
+use browser_launcher_core::session::{NUMBERED, Step};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::{App, Keystroke, Modifiers};
 
@@ -83,7 +83,7 @@ pub struct State {
     pub place: Place,
     pub blank: bool,
     pub menu: bool,
-    pub quick: usize,
+    pub numbered: usize,
     pub link: bool,
 }
 
@@ -91,7 +91,7 @@ pub struct State {
 pub enum Command {
     Step(Step),
     Open { private: bool },
-    Quick(usize),
+    Numbered(usize),
     Always,
     Menu,
     Pin,
@@ -183,6 +183,10 @@ fn in_grid(press: Press<'_>, state: State) -> Routing {
         Some(Command::Pin)
     } else if shortcut(MOVE) {
         Some(Command::Move)
+    } else if primary && !press.shift {
+        number(press.key)
+            .filter(|number| *number <= state.numbered && !state.menu)
+            .map(Command::Numbered)
     } else if !plain {
         (press.shift && !primary && press.key == "enter" && !state.menu)
             .then_some(Command::Open { private: true })
@@ -200,9 +204,7 @@ fn in_grid(press: Press<'_>, state: State) -> Routing {
             (None, "enter") => Some(Command::Open { private: false }),
             (None, "escape") if state.blank => return Routing::Drop,
             (None, "escape") => Some(Command::Clear),
-            (None, digit) => quick(digit)
-                .filter(|position| *position <= state.quick)
-                .map(Command::Quick),
+            _ => None,
         }
     };
     match (command, state.menu) {
@@ -212,29 +214,48 @@ fn in_grid(press: Press<'_>, state: State) -> Routing {
     }
 }
 
-fn quick(key: &str) -> Option<usize> {
+fn number(key: &str) -> Option<usize> {
     key.parse::<usize>()
         .ok()
-        .filter(|digit| (1..=QUICK_ROW).contains(digit) && key.len() == 1)
+        .filter(|digit| (1..=NUMBERED).contains(digit) && key.len() == 1)
 }
 
-#[must_use]
-pub fn press<'a>(keystroke: &'a Keystroke, cx: &App) -> Press<'a> {
-    let modifiers = keystroke.modifiers;
+fn lead(modifiers: Modifiers, cx: &App) -> Lead {
     let primary = modifiers.secondary(cx);
     let counted = u8::from(primary) + u8::from(modifiers.shift) + u8::from(modifiers.alt);
-    let lead = match (primary, modifiers.alt) {
+    match (primary, modifiers.alt) {
         _ if modifiers.number_of_modifiers() > counted => Lead::Other,
         (true, true) => Lead::Other,
         (true, false) => Lead::Primary,
         (false, true) => Lead::Alt,
         (false, false) => Lead::Bare,
-    };
+    }
+}
+
+#[must_use]
+pub fn press<'a>(keystroke: &'a Keystroke, cx: &App) -> Press<'a> {
     Press {
         key: keystroke.key.as_str(),
-        lead,
-        shift: modifiers.shift,
+        lead: lead(keystroke.modifiers, cx),
+        shift: keystroke.modifiers.shift,
     }
+}
+
+#[must_use]
+pub fn numbering(modifiers: Modifiers, cx: &App) -> bool {
+    lead(modifiers, cx) == Lead::Primary && !modifiers.shift
+}
+
+#[must_use]
+pub fn primary_cap(key: &str, cx: &App) -> String {
+    Kbd::format(&Keystroke {
+        modifiers: Modifiers::secondary_key(cx),
+        key: key.to_owned(),
+        key_char: None,
+    })
+    .replace('+', " ")
+    .trim_end()
+    .to_owned()
 }
 
 #[must_use]

@@ -34,6 +34,7 @@ mod metrics;
 mod more_menu;
 mod name;
 mod notice;
+mod numbers;
 mod palette;
 mod picker;
 mod placement;

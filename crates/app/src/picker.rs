@@ -16,9 +16,9 @@ use browser_launcher_core::launch::Link;
 use browser_launcher_core::layout::{FolderIcon, Layout};
 use browser_launcher_core::session::{
     Answered, Asking, Delivered, Filter, Session, Shown, Ticket, View, default_selection, kept,
-    view,
+    numbered, view,
 };
-use browser_launcher_core::settings::{SettingsEdit, Theme, WorkMark};
+use browser_launcher_core::settings::{SettingsEdit, Spacing, Theme, WorkMark};
 use browser_launcher_core::window::{Activations, Controls, Frame, SETTLING, Settle, settle};
 use browser_launcher_platform::{SystemBrowsers, SystemDirectories, SystemStarter, controls};
 use gpui_kit::assets::IconName;
@@ -32,10 +32,10 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext, Bounds, ClickEvent, Context, Div, Entity,
-    EntityId, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, MouseDownEvent,
-    MouseMoveEvent, ParentElement, Pixels, PlatformInput, Point, Render, ScrollHandle,
-    ScrollStrategy, SharedString, Size, StatefulInteractiveElement, Styled, Subscription, Task,
-    Window, div, linear_color_stop, linear_gradient, point, px, size,
+    EntityId, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement,
+    ModifiersChangedEvent, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, PlatformInput,
+    Point, Render, ScrollHandle, ScrollStrategy, SharedString, Size, StatefulInteractiveElement,
+    Styled, Subscription, Task, Window, div, linear_color_stop, linear_gradient, point, px, size,
 };
 
 use crate::action::{Hint, OPEN};
@@ -57,10 +57,10 @@ use crate::folders_view::{
     chooser_layer,
 };
 use crate::fonts::{FAMILY, FontError};
-use crate::footer::{ALWAYS, Detail, MORE, PRIVATE, footer};
+use crate::footer::{ALWAYS, Detail, Hints, MORE, PRIVATE, footer};
 use crate::frame::leading;
 use crate::images::Images;
-use crate::keys::{self, MENU, Place, QUIT, SETTINGS, cap};
+use crate::keys::{self, MENU, Place, QUIT, SETTINGS, cap, numbering, primary_cap};
 use crate::link::{BARE_START_GRACE, Opened, Pending};
 use crate::mark::{in_footer, on_tile};
 use crate::message::{Body, Card, Events, Held, Lines, Message, Slot, card_tip, stacked};
@@ -69,11 +69,11 @@ use crate::message_view::{
     text_lines,
 };
 use crate::metrics::{
-    AVATAR, BADGE, BAR, CLEAR, DOMAIN, EDGE_FADE, FIELD_ICON, FILTER_LABEL, FORM_LABEL, GUTTER,
-    HAIRLINE, HEADING, ICON, ICON_BUTTON, LINE, MINI_AVATAR, NAME_TILE_LIFT, RADIUS, REASON_ICON,
-    SENTENCE_MOST, SMALL, SPACE_2XL, SPACE_2XS, SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS,
-    TEXT, TILE_HEIGHT, TIP_MARGIN, TIP_SKIPPED, TIP_WIDE, VIEW_COLUMN, columns as columns_for,
-    submenu_width,
+    BAR, CLEAR, DOMAIN, EDGE_FADE, FIELD_ICON, FILTER_LABEL, FORM_LABEL, GUTTER, HAIRLINE, HEADING,
+    ICON, ICON_BUTTON, LINE, MINI_AVATAR, NAME_TILE_LIFT, RADIUS, REASON_ICON, SENTENCE_MOST,
+    SMALL, SPACE_2XL, SPACE_2XS, SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, TEXT, TILE_WIDTH,
+    TIP_MARGIN, TIP_SKIPPED, TIP_WIDE, Tiles, VIEW_COLUMN, cell as cell_for,
+    columns as columns_for, submenu_width, tiles,
 };
 use crate::more_menu::{
     Folded, MoreMenu, OnMore, label_room as more_label_room, more_layer, row_owner,
@@ -82,6 +82,7 @@ use crate::name::{Fit, NameLines};
 use crate::notice::{
     self, explained, handed_refusal, unclaimed, unfonted, unplaced, unread, unreadable,
 };
+use crate::numbers::{Primary, SHOWN_AFTER as NUMBERS_AFTER, rows_in_view};
 use crate::palette::{self, Palette};
 use crate::placement::{self, frame, framing};
 use crate::preferences::{data_folder_line, refusal_lines};
@@ -93,7 +94,7 @@ use crate::settings_view::{
     self, Added, Draw, Facts, Group, PathField, Rule, Said, Sample, SettingsForm, settings_view,
 };
 use crate::text::{label, shown as cleaned};
-use crate::tile::{Face, Handlers, Look, Name, name_lines, tile};
+use crate::tile::{Face, Handlers, Look, Name, TileSize, name_lines, name_room, tile};
 use crate::tile_menu::{MenuEvent, OnMenu, TileMenu, menu_layer, widest_row};
 use crate::tip::{Tip, TipFloor, TipOwner, Width, tip_layer};
 use crate::top_row::{
@@ -161,6 +162,9 @@ pub struct Picker {
     selected: Option<ProfileId>,
     defaulted: Option<ProfileId>,
     columns: usize,
+    numbered: Vec<ProfileId>,
+    primary: Primary,
+    numbers_wait: Option<Task<()>>,
     reveal: bool,
     menu: Option<TileMenu>,
     tip: Option<Tip>,
@@ -183,6 +187,7 @@ pub struct Picker {
 #[derive(Default)]
 struct Names {
     family: SharedString,
+    cell: Option<TileSize>,
     lines: HashMap<(String, bool), NameLines>,
 }
 
@@ -190,17 +195,18 @@ impl Names {
     fn lines(
         &mut self,
         text: &str,
-        marked: bool,
+        (cell, marked): (TileSize, bool),
         window: &Window,
         family: &SharedString,
     ) -> NameLines {
-        if self.family != *family {
+        if self.family != *family || self.cell != Some(cell) {
             self.lines.clear();
             self.family = family.clone();
+            self.cell = Some(cell);
         }
         self.lines
             .entry((text.to_owned(), marked))
-            .or_insert_with(|| name_lines(text, marked, window, family))
+            .or_insert_with(|| name_lines(text, name_room(cell, marked), window, family))
             .clone()
     }
 }
@@ -288,6 +294,9 @@ impl Picker {
                 .context_stack
                 .iter()
                 .any(|context| context.contains(KEY_CONTEXT));
+            routing
+                .update(cx, |picker, cx| picker.hold(picker.primary.key(), cx))
+                .ok();
             if ours {
                 routing
                     .update(cx, |picker, cx| picker.key(&event.keystroke, window, cx))
@@ -328,6 +337,9 @@ impl Picker {
         let icons = cx.subscribe_in(&settings.icon, window, Self::form_event);
         let moved = cx.observe_window_bounds(window, |picker, window, cx| picker.moved(window, cx));
         let activated = cx.observe_window_activation(window, |picker, window, cx| {
+            if !window.is_window_active() {
+                picker.hold(Primary::Up, cx);
+            }
             if picker.activations.refreshes(window.is_window_active()) {
                 picker.read(cx);
             }
@@ -347,6 +359,10 @@ impl Picker {
         for since in asked_at.values() {
             Self::watch(*since, cx);
         }
+        let columns = columns_for(
+            placement::content(window).size.width,
+            tiles(session.settings().spacing),
+        );
         Self {
             session,
             page: Page::Grid,
@@ -381,7 +397,10 @@ impl Picker {
             activations: Activations::opened(window.is_window_active()),
             selected: None,
             defaulted: None,
-            columns: columns_for(placement::content(window).size.width),
+            columns,
+            numbered: Vec::new(),
+            primary: Primary::Up,
+            numbers_wait: None,
             reveal: false,
             menu: None,
             tip: None,
@@ -721,6 +740,26 @@ impl Picker {
         .detach();
     }
 
+    fn hold(&mut self, held: Primary, cx: &mut Context<Self>) {
+        let was = mem::replace(&mut self.primary, held);
+        if held != Primary::Waiting {
+            self.numbers_wait = None;
+        } else if was != Primary::Waiting {
+            self.numbers_wait = Some(cx.spawn(async move |picker, cx| {
+                cx.background_executor().timer(NUMBERS_AFTER).await;
+                picker
+                    .update(cx, |picker, cx| {
+                        picker.primary = picker.primary.waited();
+                        cx.notify();
+                    })
+                    .ok();
+            }));
+        }
+        if was.shown() != held.shown() {
+            cx.notify();
+        }
+    }
+
     fn forget_answered(&mut self) {
         let waiting: Vec<Ticket> = self
             .session
@@ -915,9 +954,9 @@ fn asked(
     }
 }
 
-fn shown<'a>(session: &'a SystemSession, query: &str, filter: &mut Filter) -> View<'a> {
+fn shown<'a>(session: &'a SystemSession, query: &str, filter: &mut Filter, row: usize) -> View<'a> {
     *filter = surviving(*filter, session.layout());
-    view(session.profiles(), session.layout(), query, *filter)
+    view(session.profiles(), session.layout(), query, *filter, row)
 }
 
 fn scroll_to_top_on_change(drawn: &mut Option<Criteria>, scroll: &ScrollHandle, now: Criteria) {
@@ -939,16 +978,34 @@ impl From<&Profile> for Chosen {
 
 struct Placed<'a> {
     profile: &'a Profile,
-    digit: Option<usize>,
     emphasis: &'a [Range<usize>],
 }
 
-#[derive(Default)]
 struct Grid {
     lines: Vec<Line>,
     tight: bool,
     matching: bool,
-    pinned_row: bool,
+    pinned_row: Option<Pixels>,
+    cell: TileSize,
+    numbered: Vec<ProfileId>,
+    numbers_shown: bool,
+}
+
+impl Default for Grid {
+    fn default() -> Self {
+        Self {
+            lines: Vec::new(),
+            tight: false,
+            matching: false,
+            pinned_row: None,
+            cell: TileSize {
+                width: TILE_WIDTH,
+                tiles: tiles(Spacing::Compact),
+            },
+            numbered: Vec::new(),
+            numbers_shown: false,
+        }
+    }
 }
 
 enum Line {
@@ -959,15 +1016,14 @@ enum Line {
 
 struct Spot {
     index: Option<usize>,
-    digit: Option<usize>,
     emphasis: Vec<Range<usize>>,
 }
 
 impl Line {
-    fn height(&self, tight: bool) -> Pixels {
+    fn height(&self, tight: bool, tiles: Tiles) -> Pixels {
         match self {
             Self::Label { filtered, .. } => label_line(tight, *filtered),
-            Self::Tiles(_) => TILE_HEIGHT,
+            Self::Tiles(_) => tiles.height,
             Self::Separator => between(tight) * 2.,
         }
     }
@@ -979,9 +1035,8 @@ fn lines(
     session: &SystemSession,
     first_reading: bool,
 ) -> Vec<Line> {
-    let spot = |profile: &Profile, digit, emphasis: &[Range<usize>]| Spot {
+    let spot = |profile: &Profile, emphasis: &[Range<usize>]| Spot {
         index: session.position(&profile.id),
-        digit,
         emphasis: emphasis.to_vec(),
     };
     match shown {
@@ -993,19 +1048,16 @@ fn lines(
                     filtered: false,
                 });
                 lines.push(Line::Tiles(
-                    quick
-                        .iter()
-                        .enumerate()
-                        .map(|(index, profile)| spot(profile, Some(index + 1), &[]))
-                        .collect(),
+                    quick.iter().map(|profile| spot(profile, &[])).collect(),
                 ));
                 if !rest.is_empty() {
                     lines.push(Line::Separator);
                 }
             }
-            lines.extend(rest.chunks(columns).map(|row| {
-                Line::Tiles(row.iter().map(|profile| spot(profile, None, &[])).collect())
-            }));
+            lines
+                .extend(rest.chunks(columns).map(|row| {
+                    Line::Tiles(row.iter().map(|profile| spot(profile, &[])).collect())
+                }));
             lines
         }
         View::Matches(found) => {
@@ -1019,7 +1071,7 @@ fn lines(
             lines.extend(found.chunks(columns).map(|row| {
                 Line::Tiles(
                     row.iter()
-                        .map(|found| spot(found.profile, None, &found.emphasis))
+                        .map(|found| spot(found.profile, &found.emphasis))
                         .collect(),
                 )
             }));
@@ -1039,6 +1091,9 @@ fn matches_label(count: usize) -> String {
 struct Drawing<'a> {
     images: &'a mut Images,
     names: &'a mut Names,
+    cell: TileSize,
+    numbered: &'a [ProfileId],
+    numbers_shown: bool,
     mark: WorkMark,
     layout: &'a Layout,
     selected: Option<&'a ProfileId>,
@@ -1149,6 +1204,10 @@ impl Render for Picker {
             })
             .capture_any_mouse_down(cx.listener(|picker, _: &MouseDownEvent, _, _| {
                 picker.touched();
+            }))
+            .on_modifiers_changed(cx.listener(|picker, event: &ModifiersChangedEvent, _, cx| {
+                let held = picker.primary.modifiers(numbering(event.modifiers, cx));
+                picker.hold(held, cx);
             }))
             .size_full()
             .bg(palette.window)
@@ -1455,7 +1514,7 @@ impl Picker {
                 letters: initials(SAMPLE_NAME),
                 colours: palette.swatches[SAMPLE_SWATCH],
             },
-            badge: images.chromium_logo(BADGE, window, cx),
+            badge: images.chromium_logo(tiles(Spacing::Compact).badge, window, cx),
         };
         let icon_path = self.settings.icon.read(cx).value().to_string();
         let preview = (!icon_path.trim().is_empty())
@@ -1513,6 +1572,7 @@ impl Picker {
             theme: session.settings().theme,
             close: session.settings().close_after_launch,
             mark: session.settings().work_mark,
+            spacing: session.settings().spacing,
             sample,
             added,
             rules,
@@ -1643,8 +1703,14 @@ impl Picker {
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let palette = *palette;
-        let columns = columns_for(placement::content(window).size.width);
+        let tiles = tiles(self.session.settings().spacing);
+        let width = placement::content(window).size.width;
+        let columns = columns_for(width, tiles);
         self.columns = columns;
+        let cell = TileSize {
+            width: cell_for(width, columns),
+            tiles,
+        };
         let select: Select = Rc::new(cx.listener(|picker, filter: &Filter, _, cx| {
             picker.select_filter(*filter, cx);
         }));
@@ -1698,10 +1764,12 @@ impl Picker {
             reveal,
             menu,
             selected_bounds,
+            numbered: numbered_ids,
+            primary,
             ..
         } = self;
         let layout = session.layout();
-        let shown = shown(session, query, filter);
+        let shown = shown(session, query, filter, columns);
         scroll_to_top_on_change(
             drawn,
             scroll.base_handle(),
@@ -1743,7 +1811,8 @@ impl Picker {
             .map(|label| segment_width(measure(label)))
             .collect();
         let line = placement::content(window).size.width - GUTTER * 2.;
-        let pinned_row = matches!(&shown, View::Zones { quick, .. } if !quick.is_empty());
+        let pinned_row = matches!(&shown, View::Zones { quick, .. } if !quick.is_empty())
+            .then_some(tiles.height);
         let head_text = match built.first() {
             Some(Line::Label { text, .. }) if empty.is_none() => Some(text.clone()),
             _ => None,
@@ -1807,11 +1876,11 @@ impl Picker {
             }
         }
         let under = if fixed { Under::Line } else { Under::Bar };
+        let list_top = if fixed { Pixels::ZERO } else { line_top(tight) };
         if let Some(index) = revealed.filter(|_| mem::take(reveal)) {
-            let list_top = if fixed { Pixels::ZERO } else { line_top(tight) };
             let row = built[..index]
                 .iter()
-                .fold(list_top, |top, line| top + line.height(tight));
+                .fold(list_top, |top, line| top + line.height(tight, tiles));
             let offset = scroll.offset();
             match revealed_at(row, -offset.y, edge_depth(under, tight)) {
                 _ if Some(index) == first_row => scroll.set_offset(Point::default()),
@@ -1819,10 +1888,28 @@ impl Picker {
                 None => scroll.scroll_to_item(index, ScrollStrategy::Top),
             }
         }
+        let in_view = rows_in_view(
+            built
+                .iter()
+                .map(|line| (line.height(tight, tiles), matches!(line, Line::Tiles(_)))),
+            list_top,
+            -scroll.offset().y,
+            scroll.base_handle().bounds().size.height,
+        );
+        *numbered_ids = if empty.is_some() {
+            Vec::new()
+        } else {
+            numbered(&shown, columns, in_view)
+                .iter()
+                .map(|profile| profile.id.clone())
+                .collect()
+        };
+        let numbers_shown =
+            primary.shown() && menu.is_none() && more.is_none() && !numbered_ids.is_empty();
         let sizes: Rc<Vec<Size<Pixels>>> = Rc::new(
             built
                 .iter()
-                .map(|line| size(Pixels::ZERO, line.height(tight)))
+                .map(|line| size(Pixels::ZERO, line.height(tight, tiles)))
                 .collect(),
         );
         *grid = Rc::new(Grid {
@@ -1830,6 +1917,9 @@ impl Picker {
             tight,
             matching: matches!(shown, View::Matches(_)),
             pinned_row,
+            cell,
+            numbered: numbered_ids.clone(),
+            numbers_shown,
         });
         selected_bounds.set(None);
         let remedy_keyed =
@@ -1857,15 +1947,24 @@ impl Picker {
             account: profile.account.clone(),
             managed: in_footer(profile.is_managed, session.settings().work_mark),
         });
-        let hints = [
-            Some((Hint::Enter, OPEN)),
-            Some((Hint::ShiftEnter, PRIVATE)),
-            pending.map(|_| (Hint::Shortcut(keys::ALWAYS), ALWAYS)),
-            Some((Hint::Shortcut(MENU), MORE)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        let hints = if numbers_shown {
+            Hints::Numbers {
+                lead: primary_cap("", cx),
+                last: numbered_ids.len(),
+            }
+        } else {
+            Hints::Keys(
+                [
+                    Some((Hint::Enter, OPEN)),
+                    Some((Hint::ShiftEnter, PRIVATE)),
+                    pending.map(|_| (Hint::Shortcut(keys::ALWAYS), ALWAYS)),
+                    Some((Hint::Shortcut(MENU), MORE)),
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
+            )
+        };
         let menu = menu.as_ref().map(|menu| {
             let measure =
                 |text: &str| measure::width(text, TEXT, FontWeight::NORMAL, &family, window);
@@ -2027,6 +2126,9 @@ impl Picker {
         let mut drawing = Drawing {
             images,
             names,
+            cell: lines.cell,
+            numbered: &lines.numbered,
+            numbers_shown: lines.numbers_shown,
             mark: session.settings().work_mark,
             layout: session.layout(),
             selected: selected.as_ref(),
@@ -2046,7 +2148,7 @@ impl Picker {
                     zone_label(text.clone(), tight, None, &palette).into_any_element()
                 }
                 Line::Separator => div()
-                    .h(line.height(tight))
+                    .h(line.height(tight, lines.cell.tiles))
                     .pt(between(tight))
                     .child(div().mx(SPACE_M).h(HAIRLINE).bg(palette.line))
                     .into_any_element(),
@@ -2056,7 +2158,6 @@ impl Picker {
                         .filter_map(|spot| {
                             let placed = Placed {
                                 profile: profiles.get(spot.index?)?,
-                                digit: spot.digit,
                                 emphasis: &spot.emphasis,
                             };
                             Some(tile_element(&placed, &mut drawing, window, cx))
@@ -2110,15 +2211,22 @@ fn tile_element(
     window: &Window,
     cx: &Context<Picker>,
 ) -> AnyElement {
-    let Placed {
-        profile,
-        digit,
-        emphasis,
-    } = *placed;
+    let Placed { profile, emphasis } = *placed;
     let palette = drawing.palette;
+    let cell = drawing.cell;
     let selected = drawing.selected == Some(&profile.id);
+    let number = drawing
+        .numbered
+        .iter()
+        .position(|id| *id == profile.id)
+        .map(|index| index + 1);
     let labelled = label(&profile.name, &profile.id.selector);
-    let face = match face_of(profile, drawing.images, AVATAR, (palette, window, cx)) {
+    let face = match face_of(
+        profile,
+        drawing.images,
+        cell.tiles.disc,
+        (palette, window, cx),
+    ) {
         Face::Initials { colours, .. } if labelled.stand_in => Face::Initials {
             letters: String::new(),
             colours,
@@ -2130,7 +2238,7 @@ fn tile_element(
     let NameLines { text, kept, fit } =
         drawing
             .names
-            .lines(&labelled.text, marked, window, drawing.family);
+            .lines(&labelled.text, (cell, marked), window, drawing.family);
     let emphasis = emphasis
         .iter()
         .filter(|_| labelled.text == profile.name)
@@ -2143,11 +2251,13 @@ fn tile_element(
     let full_name = SharedString::from(labelled.text.clone());
     let hovered_bounds = Rc::clone(&bounds);
     let shared = Rc::clone(drawing.shared);
+    let key = number.map(|number| primary_cap(&number.to_string(), cx));
     let look = Look {
+        cell,
         label: format!("{} in {}", labelled.text, cleaned(&profile.browser)),
         face,
-        badge: drawing.images.icon(profile, BADGE, window, cx),
-        digit,
+        badge: drawing.images.icon(profile, cell.tiles.badge, window, cx),
+        digit: number.filter(|_| drawing.numbers_shown),
         selected,
         pinned: drawing.layout.is_pinned(&profile.id),
         mark,
@@ -2167,9 +2277,12 @@ fn tile_element(
             picker.open_menu(menu_id.clone(), event.position, cx);
         }),
         hover: cx.listener(move |picker, hovered: &bool, _, cx| {
-            if fit != Fit::Whole {
+            if fit != Fit::Whole || key.is_some() {
                 let mut tip = Tip::above(owner.clone(), full_name.clone(), hovered_bounds.get());
-                tip.lift = NAME_TILE_LIFT;
+                tip.key.clone_from(&key);
+                if fit != Fit::Whole {
+                    tip.lift = NAME_TILE_LIFT;
+                }
                 picker.hover_tip(*hovered, tip, cx);
             }
         }),

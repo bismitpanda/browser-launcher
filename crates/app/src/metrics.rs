@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use browser_launcher_core::session::QUICK_ROW;
+use browser_launcher_core::settings::Spacing;
 use gpui_kit::{Pixels, px};
 
 pub const SPACE_2XS: Pixels = px(2.);
@@ -22,25 +22,22 @@ pub const TILE_RADIUS: Pixels = px(10.);
 pub const POPOVER_RADIUS: Pixels = px(12.);
 pub const CARD_RADIUS: Pixels = TILE_RADIUS;
 
+pub const OPENING_WIDTH: Pixels = px(796.);
 pub const OPENING_HEIGHT: Pixels = px(580.);
 pub const LOWEST_HEIGHT: Pixels = px(400.);
 pub const GUTTER: Pixels = SPACE_3XL;
 
 pub const TILE_WIDTH: Pixels = px(108.);
-pub const TILE_HEIGHT: Pixels = px(96.);
 pub const RING: Pixels = SPACE_2XS;
-pub const AVATAR: Pixels = px(48.);
-pub const AVATAR_LEFT: Pixels = px(30.);
-pub const BADGE: Pixels = px(18.);
-pub const BADGE_OFFSET: Pixels = px(34.);
-pub const NAME_TOP: Pixels = px(63.);
+pub const AVATAR_TOP: Pixels = SPACE_M;
+pub const BADGE_OUT: Pixels = SPACE_XS;
+pub const NAME_GAP: Pixels = px(15.);
 pub const NAME_LINE: Pixels = px(15.);
 pub const DIGIT: Pixels = px(16.);
 
 pub const TEXT: Pixels = px(13.);
 pub const SMALL: Pixels = px(12.);
 pub const SEARCH_TEXT: Pixels = px(14.);
-pub const INITIALS: Pixels = px(16.);
 pub const LINE: Pixels = px(16.);
 pub const INITIALS_LINE: Pixels = px(20.);
 
@@ -98,7 +95,6 @@ pub const SAMPLE_HEIGHT: Pixels = px(136.);
 pub const RADIO: Pixels = px(16.);
 pub const RADIO_DOT: Pixels = px(8.);
 pub const MARK: Pixels = px(14.);
-pub const MARK_GLYPH: Pixels = px(12.);
 pub const FIELD_ICON: Pixels = px(16.);
 pub const CLEAR: Pixels = px(20.);
 pub const ICON_MENU_WIDTH: Pixels = px(232.);
@@ -122,20 +118,85 @@ pub const WINDOW_SHADOW: Pixels = px(20.);
 pub const SHADOW_FAR: (Pixels, Pixels) = (px(8.), px(24.));
 pub const SHADOW_NEAR: (Pixels, Pixels) = (px(1.), px(3.));
 
-#[must_use]
-pub fn width_for(columns: usize) -> Pixels {
-    (0..columns).fold(GUTTER * 2., |width, _| width + TILE_WIDTH)
+// NOTE: X11 sizes a window in whole device pixels, so 796 at a fractional scale reads back as 795.84.
+const ROUNDING: Pixels = px(1.);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tiles {
+    pub per_row: u16,
+    pub disc: Pixels,
+    pub badge: Pixels,
+    pub initials: Pixels,
+    pub height: Pixels,
+    pub mark: Pixels,
+    pub mark_glyph: Pixels,
+    pub person: Pixels,
+}
+
+impl Tiles {
+    #[must_use]
+    pub fn badge_offset(self) -> Pixels {
+        self.disc - self.badge + BADGE_OUT
+    }
+
+    #[must_use]
+    pub fn name_top(self) -> Pixels {
+        self.disc + NAME_GAP
+    }
 }
 
 #[must_use]
-pub fn columns(width: Pixels) -> usize {
-    let mut columns = QUICK_ROW;
-    let mut used = width_for(columns);
-    while used + TILE_WIDTH <= width {
-        columns += 1;
-        used += TILE_WIDTH;
+pub const fn tiles(spacing: Spacing) -> Tiles {
+    match spacing {
+        Spacing::Compact => Tiles {
+            per_row: 7,
+            disc: px(48.),
+            badge: px(18.),
+            initials: px(16.),
+            height: px(96.),
+            mark: px(14.),
+            mark_glyph: px(12.),
+            person: px(46.),
+        },
+        Spacing::Comfortable => Tiles {
+            per_row: 6,
+            disc: px(56.),
+            badge: px(21.),
+            initials: px(19.),
+            height: px(112.),
+            mark: px(16.),
+            mark_glyph: px(14.),
+            person: px(54.),
+        },
+        Spacing::Spacious => Tiles {
+            per_row: 5,
+            disc: px(67.),
+            badge: px(25.),
+            initials: px(22.),
+            height: px(134.),
+            mark: px(20.),
+            mark_glyph: px(17.),
+            person: px(64.),
+        },
     }
-    columns
+}
+
+#[must_use]
+pub fn columns(width: Pixels, tiles: Tiles) -> usize {
+    let row = OPENING_WIDTH - GUTTER * 2.;
+    let room = (width - GUTTER * 2. + ROUNDING) * f32::from(tiles.per_row);
+    let mut columns = 0;
+    let mut needed = row;
+    while needed <= room {
+        columns += 1;
+        needed += row;
+    }
+    columns.max(1)
+}
+
+#[must_use]
+pub fn cell(width: Pixels, columns: usize) -> Pixels {
+    (width - GUTTER * 2.) / f32::from(u16::try_from(columns.max(1)).unwrap_or(u16::MAX))
 }
 
 #[must_use]

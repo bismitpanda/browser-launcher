@@ -6,7 +6,9 @@ use proptest::prelude::*;
 use crate::catalog::{Found, Profile, ProfileId};
 use crate::fixture::{listed, profile};
 use crate::layout::{Folder, FolderIcon, FolderId, Layout, Use};
-use crate::session::{Filter, QUICK_ROW, View, view};
+use crate::session::{Filter, View, view};
+
+const ROW: usize = 7;
 
 const NAMES: [&str; 12] = [
     "Work",
@@ -97,7 +99,7 @@ fn with_no_pin_and_no_use_there_is_no_quick_row_and_every_profile_is_in_the_rest
     let profiles = profiles();
 
     assert_eq!(
-        zones(&view(&profiles, &Layout::default(), "", Filter::Every)),
+        zones(&view(&profiles, &Layout::default(), "", Filter::Every, ROW)),
         (
             vec![],
             strings(&[
@@ -127,7 +129,8 @@ fn the_rest_orders_names_ignoring_case_and_accents_and_breaks_ties_by_id() {
         listed("p1", "Travel"),
     ];
 
-    let View::Zones { rest, .. } = view(&profiles, &Layout::default(), "", Filter::Every) else {
+    let View::Zones { rest, .. } = view(&profiles, &Layout::default(), "", Filter::Every, ROW)
+    else {
         panic!("a blank query showed matches");
     };
     let ids: Vec<&ProfileId> = rest.iter().map(|profile| &profile.id).collect();
@@ -148,7 +151,7 @@ fn the_quick_row_holds_the_pinned_profiles_in_the_order_they_were_pinned() {
     let layout = arranged(&["p08", "p03", "p05"], &[]);
 
     assert_eq!(
-        zones(&view(&profiles, &layout, "", Filter::Every)).0,
+        zones(&view(&profiles, &layout, "", Filter::Every, ROW)).0,
         strings(&["Zed", "Research", "Banking"])
     );
 }
@@ -159,7 +162,7 @@ fn the_quick_row_follows_the_pins_with_the_most_recently_opened_profiles_newest_
     let layout = arranged(&["p08"], &[("p01", 200), ("p06", 900), ("p10", 500)]);
 
     assert_eq!(
-        zones(&view(&profiles, &layout, "", Filter::Every)).0,
+        zones(&view(&profiles, &layout, "", Filter::Every, ROW)).0,
         strings(&["Zed", "Family", "Travel", "Personal"])
     );
 }
@@ -170,7 +173,7 @@ fn a_pinned_profile_that_was_also_opened_is_in_the_quick_row_once() {
     let layout = arranged(&["p08"], &[("p08", 900), ("p01", 200)]);
 
     assert_eq!(
-        zones(&view(&profiles, &layout, "", Filter::Every)).0,
+        zones(&view(&profiles, &layout, "", Filter::Every, ROW)).0,
         strings(&["Zed", "Personal"])
     );
 }
@@ -181,13 +184,13 @@ fn profiles_last_opened_at_the_same_moment_are_in_name_order() {
     let layout = arranged(&[], &[("p00", 400), ("p05", 400), ("p11", 400)]);
 
     assert_eq!(
-        zones(&view(&profiles, &layout, "", Filter::Every)).0,
+        zones(&view(&profiles, &layout, "", Filter::Every, ROW)).0,
         strings(&["Banking", "Design", "Work"])
     );
 }
 
 #[test]
-fn the_quick_row_holds_seven_and_the_profiles_beyond_it_join_the_rest() {
+fn the_quick_row_holds_one_row_and_the_profiles_beyond_it_join_the_rest() {
     let profiles = profiles();
     let layout = arranged(
         &["p00", "p01", "p02", "p03", "p04"],
@@ -195,7 +198,7 @@ fn the_quick_row_holds_seven_and_the_profiles_beyond_it_join_the_rest() {
     );
 
     assert_eq!(
-        zones(&view(&profiles, &layout, "", Filter::Every)),
+        zones(&view(&profiles, &layout, "", Filter::Every, ROW)),
         (
             strings(&[
                 "Work",
@@ -212,7 +215,7 @@ fn the_quick_row_holds_seven_and_the_profiles_beyond_it_join_the_rest() {
 }
 
 #[test]
-fn an_eighth_pin_goes_to_the_rest() {
+fn a_pin_past_the_row_goes_to_the_rest() {
     let profiles = profiles();
     let layout = arranged(
         &["p07", "p06", "p05", "p04", "p03", "p02", "p01", "p00"],
@@ -220,7 +223,7 @@ fn an_eighth_pin_goes_to_the_rest() {
     );
 
     assert_eq!(
-        zones(&view(&profiles, &layout, "", Filter::Every)),
+        zones(&view(&profiles, &layout, "", Filter::Every, ROW)),
         (
             strings(&[
                 "Admin console",
@@ -237,12 +240,61 @@ fn an_eighth_pin_goes_to_the_rest() {
 }
 
 #[test]
+fn a_shorter_row_holds_fewer_in_the_quick_row_and_sends_the_others_to_the_rest() {
+    let profiles = profiles();
+    let layout = arranged(
+        &["p00", "p01", "p02", "p03"],
+        &[("p05", 100), ("p06", 400), ("p07", 300)],
+    );
+
+    assert_eq!(
+        zones(&view(&profiles, &layout, "", Filter::Every, 5)),
+        (
+            strings(&["Work", "Personal", "Client: Tessel", "Research", "Family",]),
+            strings(&[
+                "Admin console",
+                "Banking",
+                "Design",
+                "Side project",
+                "Travel",
+                "Überprüfung",
+                "Zed",
+            ])
+        )
+    );
+}
+
+#[test]
+fn a_longer_row_holds_more_than_seven_in_the_quick_row() {
+    let profiles = profiles();
+    let layout = arranged(
+        &["p07", "p06", "p05", "p04", "p03", "p02", "p01", "p00"],
+        &[("p11", 100)],
+    );
+
+    assert_eq!(
+        zones(&view(&profiles, &layout, "", Filter::Every, 10)).0,
+        strings(&[
+            "Admin console",
+            "Family",
+            "Banking",
+            "Side project",
+            "Research",
+            "Client: Tessel",
+            "Personal",
+            "Work",
+            "Design",
+        ])
+    );
+}
+
+#[test]
 fn a_pin_or_a_use_of_a_profile_outside_the_catalog_shows_nothing() {
     let profiles = profiles();
     let layout = arranged(&["gone"], &[("lost", 900), ("p01", 100)]);
 
     assert_eq!(
-        zones(&view(&profiles, &layout, "", Filter::Every)).0,
+        zones(&view(&profiles, &layout, "", Filter::Every, ROW)).0,
         strings(&["Personal"])
     );
 }
@@ -256,7 +308,13 @@ fn a_folder_filter_restricts_both_zones_to_its_profiles() {
     );
 
     assert_eq!(
-        zones(&view(&profiles, &layout, "", Filter::Folder(FolderId(4)))),
+        zones(&view(
+            &profiles,
+            &layout,
+            "",
+            Filter::Folder(FolderId(4)),
+            ROW
+        )),
         (
             strings(&["Client: Tessel", "Admin console"]),
             strings(&["Design", "Zed"])
@@ -270,7 +328,7 @@ fn a_query_shows_the_matches_in_place_of_the_zones() {
     let layout = arranged(&["p00"], &[("p01", 300)]);
 
     assert_eq!(
-        matches(&view(&profiles, &layout, "sid", Filter::Every)),
+        matches(&view(&profiles, &layout, "sid", Filter::Every, ROW)),
         strings(&["Side project"])
     );
 }
@@ -281,7 +339,13 @@ fn a_query_searches_only_the_profiles_in_the_folder() {
     let layout = filed(Layout::default(), &["p03", "p11"]);
 
     assert_eq!(
-        matches(&view(&profiles, &layout, "es", Filter::Folder(FolderId(4)))),
+        matches(&view(
+            &profiles,
+            &layout,
+            "es",
+            Filter::Folder(FolderId(4)),
+            ROW
+        )),
         strings(&["Design", "Research"])
     );
 }
@@ -292,7 +356,7 @@ fn a_query_of_white_space_shows_the_zones() {
     let layout = arranged(&["p08"], &[]);
 
     assert_eq!(
-        zones(&view(&profiles, &layout, " \t ", Filter::Every)).0,
+        zones(&view(&profiles, &layout, " \t ", Filter::Every, ROW)).0,
         strings(&["Zed"])
     );
 }
@@ -434,7 +498,7 @@ proptest! {
         layout in any_layout(),
         filter in any_filter(),
     ) {
-        let (quick, rest) = split(view(&profiles, &layout, "", filter));
+        let (quick, rest) = split(view(&profiles, &layout, "", filter, ROW));
 
         prop_assert!(ids(&quick).is_disjoint(&ids(&rest)));
         prop_assert_eq!(quick.len() + rest.len(), within(&profiles, &layout, filter).len());
@@ -444,14 +508,15 @@ proptest! {
     }
 
     #[test]
-    fn the_quick_row_holds_at_most_seven_profiles_each_pinned_or_opened(
+    fn the_quick_row_holds_at_most_one_row_of_profiles_each_pinned_or_opened(
         profiles in any_profiles(),
         layout in any_layout(),
         filter in any_filter(),
+        row in 1_usize..12,
     ) {
-        let (quick, _) = split(view(&profiles, &layout, "", filter));
+        let (quick, _) = split(view(&profiles, &layout, "", filter, row));
 
-        prop_assert!(quick.len() <= QUICK_ROW);
+        prop_assert!(quick.len() <= row);
         prop_assert!(quick
             .iter()
             .all(|profile| layout.is_pinned(&profile.id) || layout.uses.contains_key(&profile.id)));
@@ -463,7 +528,7 @@ proptest! {
         layout in any_layout(),
         filter in any_filter(),
     ) {
-        let (quick, _) = split(view(&profiles, &layout, "", filter));
+        let (quick, _) = split(view(&profiles, &layout, "", filter, ROW));
 
         let pinned: Vec<bool> = quick.iter().map(|profile| layout.is_pinned(&profile.id)).collect();
         prop_assert!(pinned.windows(2).all(|pair| pair[0] || !pair[1]), "{:?}", pinned);
@@ -474,10 +539,11 @@ proptest! {
         profiles in any_profiles(),
         layout in any_layout(),
         filter in any_filter(),
+        row in 1_usize..12,
     ) {
-        let (quick, rest) = split(view(&profiles, &layout, "", filter));
+        let (quick, rest) = split(view(&profiles, &layout, "", filter, row));
 
-        if quick.len() < QUICK_ROW {
+        if quick.len() < row {
             prop_assert!(rest
                 .iter()
                 .all(|profile| !layout.is_pinned(&profile.id) && !layout.uses.contains_key(&profile.id)));
@@ -490,7 +556,7 @@ proptest! {
         layout in any_layout(),
         filter in any_filter(),
     ) {
-        let (_, rest) = split(view(&profiles, &layout, "", filter));
+        let (_, rest) = split(view(&profiles, &layout, "", filter, ROW));
 
         let keys: Vec<(String, ProfileId)> = rest
             .iter()
@@ -510,8 +576,8 @@ proptest! {
         query in prop::sample::select(["", "a", "cli", "zed r", "über"].as_slice()),
     ) {
         prop_assert_eq!(
-            view(&profiles, &layout, query, filter),
-            view(&shuffled, &layout, query, filter)
+            view(&profiles, &layout, query, filter, ROW),
+            view(&shuffled, &layout, query, filter, ROW)
         );
     }
 }

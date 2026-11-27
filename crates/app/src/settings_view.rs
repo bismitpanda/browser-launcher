@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use browser_launcher_core::launch::Host;
-use browser_launcher_core::settings::{BrowserId, Theme, WorkMark};
+use browser_launcher_core::settings::{BrowserId, Spacing, Theme, WorkMark};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::switch::Switch;
@@ -25,9 +25,9 @@ use crate::mark::Mark;
 use crate::metrics::{
     BOX_RADIUS, CLEAR, DOMAIN, FIELD_ICON, FOCUS_RING, FORM_LABEL, FORM_ROW, HAIRLINE, ICON,
     ICON_BUTTON, ICON_MENU_WIDTH, ICON_SEGMENTS, LINE, MENU_ROW, MINI_AVATAR, POPOVER_RADIUS,
-    RADIO, RADIO_DOT, RADIUS, SAMPLE_HEIGHT, SAMPLE_WIDTH, SMALL, SPACE_2XL, SPACE_2XS, SPACE_L,
-    SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, SWITCH_RADIUS, TEXT, TILE_HEIGHT, TILE_RADIUS,
-    TILE_WIDTH,
+    RADIO, RADIO_DOT, RADIUS, RADIUS_M, SAMPLE_HEIGHT, SAMPLE_WIDTH, SEGMENT, SMALL, SMALL_SEGMENT,
+    SPACE_2XL, SPACE_2XS, SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, SWITCH_RADIUS, TEXT,
+    TILE_RADIUS, TILE_WIDTH, tiles,
 };
 use crate::name::Fit;
 use crate::palette::Palette;
@@ -37,7 +37,7 @@ use crate::preferences::{Refusal, RefusalLines};
 use crate::sections::{boxed, group, quiet_line, refusal_line, row};
 use crate::text::shown;
 use crate::theme::{THEMES, label};
-use crate::tile::{Face, Ground, Likeness, Name, likeness};
+use crate::tile::{Face, Ground, Likeness, Name, TileSize, likeness};
 use crate::tip::{Side, Tip, TipOwner, Width, tip_layer};
 
 pub const TITLE: &str = "Settings";
@@ -52,6 +52,13 @@ pub const ADD_BROWSER: &str = "add-browser";
 pub const OPEN_DATA_FOLDER: &str = "open-data-folder";
 const ICON_MENU_LAYER: usize = 2;
 pub const CHOOSE_ICON: &str = "choose-browser-icon";
+const SPACING: &str = "Spacing";
+const SPACING_NOTE: &str = "Fewer, larger profiles per row as it grows";
+const SPACING_CHOICES: [(Spacing, &str, &str); 3] = [
+    (Spacing::Compact, "spacing-compact", "Compact"),
+    (Spacing::Comfortable, "spacing-comfortable", "Comfortable"),
+    (Spacing::Spacious, "spacing-spacious", "Spacious"),
+];
 const MARK_CHOICES: [(WorkMark, &str, &str); 3] = [
     (WorkMark::Badge, "mark-badge", "Badge"),
     (WorkMark::BeforeName, "mark-before-name", "Before the name"),
@@ -76,6 +83,7 @@ pub fn rule_trash(index: usize) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
     General,
+    Grid,
     Marks,
     Browsers,
     Sites,
@@ -154,6 +162,7 @@ pub struct Facts<'a> {
     pub theme: Theme,
     pub close: bool,
     pub mark: WorkMark,
+    pub spacing: Spacing,
     pub sample: Sample,
     pub added: Vec<Added>,
     pub rules: Vec<Rule>,
@@ -206,6 +215,7 @@ pub fn settings_view(
 ) -> Vec<AnyElement> {
     vec![
         general(facts, draw, window, cx),
+        grid(facts, draw, window, cx),
         marks(facts, draw, window, cx),
         browsers(facts, draw, window, cx),
         sites(facts, draw, cx),
@@ -417,6 +427,91 @@ fn general(
     )
 }
 
+fn grid(
+    facts: &Facts<'_>,
+    draw: &Draw<'_>,
+    window: &mut Window,
+    cx: &mut Context<Picker>,
+) -> AnyElement {
+    let palette = *draw.palette;
+    let segments = SPACING_CHOICES.map(|(spacing, id, caption)| {
+        let id = SharedString::from(id);
+        let focus = tab_stop(&id, window, cx);
+        let keyed = keyed(&focus, window);
+        let chosen = spacing == facts.spacing;
+        h_flex()
+            .id(id)
+            .track_focus(&focus)
+            .relative()
+            .h(SMALL_SEGMENT)
+            .pl(SPACE_M)
+            .pr(SPACE_L)
+            .rounded(RADIUS_M)
+            .text_size(SMALL)
+            .line_height(LINE)
+            .font_weight(FontWeight::MEDIUM)
+            .whitespace_nowrap()
+            .role(Role::RadioButton)
+            .aria_label(caption)
+            .aria_toggled(if chosen {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .map(|this| {
+                if chosen {
+                    this.bg(palette.thumb)
+                        .text_color(palette.text)
+                        .shadow(vec![palette.outline()])
+                } else {
+                    let text = palette.text;
+                    this.text_color(palette.secondary)
+                        .hover(move |style| style.text_color(text))
+                }
+            })
+            .when(keyed, |this| {
+                let gap = if chosen { HAIRLINE } else { Pixels::ZERO };
+                this.child(ring(RADIUS_M, gap, &palette))
+            })
+            .on_prepaint(shown_when(keyed))
+            .on_click(cx.listener(move |picker, _: &ClickEvent, _, cx| {
+                picker.choose_spacing(spacing, cx);
+            }))
+            .child(caption)
+    });
+    let rows = vec![
+        row(false)
+            .child(
+                v_flex().flex_1().min_w_0().child(SPACING).child(
+                    div()
+                        .text_size(SMALL)
+                        .text_color(palette.secondary)
+                        .child(SPACING_NOTE),
+                ),
+            )
+            .child(
+                h_flex()
+                    .id("spacing")
+                    .role(Role::RadioGroup)
+                    .aria_label(SPACING)
+                    .flex_shrink_0()
+                    .h(SEGMENT)
+                    .p(SPACE_2XS)
+                    .gap(SPACE_2XS)
+                    .rounded(RADIUS)
+                    .bg(palette.track)
+                    .children(segments),
+            )
+            .into_any_element(),
+    ];
+    group(
+        "Grid",
+        None,
+        with_refusal(boxed(rows, &palette), Group::Grid, facts, draw),
+        &palette,
+    )
+}
+
 fn marks(
     facts: &Facts<'_>,
     draw: &Draw<'_>,
@@ -424,6 +519,10 @@ fn marks(
     cx: &mut Context<Picker>,
 ) -> AnyElement {
     let palette = draw.palette;
+    let sample = TileSize {
+        width: TILE_WIDTH,
+        tiles: tiles(Spacing::Compact),
+    };
     let handles = MARK_CHOICES.map(|(_, id, _)| tab_stop(&SharedString::from(id), window, cx));
     let stepping = handles.clone();
     let cards = MARK_CHOICES
@@ -473,16 +572,17 @@ fn marks(
                         .top(SAMPLE_INSET)
                         .left_0()
                         .right_0()
-                        .h(TILE_HEIGHT)
+                        .h(sample.tiles.height)
                         .flex()
                         .justify_center()
                         .child(
                             div()
                                 .relative()
-                                .w(TILE_WIDTH)
-                                .h(TILE_HEIGHT)
+                                .w(sample.width)
+                                .h(sample.tiles.height)
                                 .child(likeness(
                                     Likeness {
+                                        cell: sample,
                                         face: facts.sample.face.clone(),
                                         badge: facts.sample.badge.clone(),
                                         ground: Ground {

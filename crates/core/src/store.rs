@@ -146,6 +146,11 @@ pub enum StoreError {
         path.display()
     )]
     UnknownWorkMark { path: PathBuf, code: u8 },
+    #[error(
+        "{} holds a spacing of the grid, numbered {code}, that this version does not know",
+        path.display()
+    )]
+    UnknownSpacing { path: PathBuf, code: u8 },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -580,6 +585,10 @@ fn load(database: &Database, path: &Path) -> Result<Kept, StoreError> {
                 code,
             },
             UnknownSetting::WorkMark(code) => StoreError::UnknownWorkMark {
+                path: path.to_path_buf(),
+                code,
+            },
+            UnknownSetting::Spacing(code) => StoreError::UnknownSpacing {
                 path: path.to_path_buf(),
                 code,
             },

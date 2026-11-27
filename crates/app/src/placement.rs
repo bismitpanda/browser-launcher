@@ -1,23 +1,22 @@
-use browser_launcher_core::session::QUICK_ROW;
 use browser_launcher_core::settings::{Geometry, Position, Size};
 use browser_launcher_core::window::{Controls, Frame, Framing, fit};
 use gpui_kit::component::window_paddings;
 use gpui_kit::{App, Bounds, DisplayId, Pixels, Window, WindowBounds, point, size};
 
 use crate::frame::{Least, around, content as inside, least, room_for_content, within};
-use crate::metrics::{LOWEST_HEIGHT, OPENING_HEIGHT, width_for};
+use crate::metrics::{LOWEST_HEIGHT, OPENING_HEIGHT, OPENING_WIDTH};
 
 // NOTE: Wayland sets a minimum on the frame the person sees, X11 on the whole window with its shadow.
 const WAYLAND: &str = "Wayland";
 
 #[must_use]
-pub fn default_size() -> gpui_kit::Size<Pixels> {
-    size(width_for(QUICK_ROW), OPENING_HEIGHT)
+pub const fn default_size() -> gpui_kit::Size<Pixels> {
+    size(OPENING_WIDTH, OPENING_HEIGHT)
 }
 
 #[must_use]
-pub fn min_size() -> gpui_kit::Size<Pixels> {
-    size(width_for(QUICK_ROW), LOWEST_HEIGHT)
+pub const fn min_size() -> gpui_kit::Size<Pixels> {
+    size(OPENING_WIDTH, LOWEST_HEIGHT)
 }
 
 #[must_use]

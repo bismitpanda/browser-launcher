@@ -2,11 +2,14 @@
 mod tests;
 
 use std::iter;
+use std::ops::Range;
 
 use crate::catalog::{Profile, ProfileId};
 use crate::launch::Link;
 use crate::layout::{Layout, Site};
 use crate::session::view::View;
+
+pub const NUMBERED: usize = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -103,14 +106,14 @@ pub fn moved<'a>(
 }
 
 #[must_use]
-pub fn by_digit<'a>(view: &View<'a>, digit: usize) -> Option<&'a Profile> {
-    match view {
-        View::Zones { quick, .. } => digit
-            .checked_sub(1)
-            .and_then(|index| quick.get(index))
-            .copied(),
-        View::Matches(_) => None,
-    }
+pub fn numbered<'a>(view: &View<'a>, columns: usize, in_view: Range<usize>) -> Vec<&'a Profile> {
+    rows(view, columns)
+        .into_iter()
+        .enumerate()
+        .filter(|(row, _)| in_view.contains(row))
+        .flat_map(|(_, row)| row)
+        .take(NUMBERED)
+        .collect()
 }
 
 fn rows<'a>(view: &View<'a>, columns: usize) -> Vec<Vec<&'a Profile>> {

@@ -17,8 +17,10 @@ pub use self::adding::{Adding, Check, Checked};
 pub use self::arrival::{Asking, Delivered, Opening, Unruled};
 use self::reading::{Answer, Got, Listed, Shelf, Wanted};
 pub use self::reading::{Answered, Finding, Read, Ticket, Waiting};
-pub use self::selection::{Arriving, Step, arriving, by_digit, default_selection, kept, moved};
-pub use self::view::{Filter, QUICK_ROW, View, view};
+pub use self::selection::{
+    Arriving, NUMBERED, Step, arriving, default_selection, kept, moved, numbered,
+};
+pub use self::view::{Filter, View, view};
 use crate::catalog::{CatalogError, Profile, ProfileId, Source};
 use crate::icon::Icon;
 use crate::installed::{Installation, InstalledBrowsers, Listing};

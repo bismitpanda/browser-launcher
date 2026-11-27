@@ -19,6 +19,14 @@ pub enum WorkMark {
     Unmarked,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Spacing {
+    #[default]
+    Compact,
+    Comfortable,
+    Spacious,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Position {
     pub x: i32,
@@ -113,6 +121,7 @@ pub struct Settings {
     pub geometry: Option<Geometry>,
     pub added: Vec<AddedBrowser>,
     pub work_mark: WorkMark,
+    pub spacing: Spacing,
 }
 
 impl Default for Settings {
@@ -123,6 +132,7 @@ impl Default for Settings {
             geometry: None,
             added: Vec::new(),
             work_mark: WorkMark::default(),
+            spacing: Spacing::default(),
         }
     }
 }

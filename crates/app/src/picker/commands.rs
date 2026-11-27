@@ -3,7 +3,7 @@ use std::time::SystemTime;
 use browser_launcher_core::catalog::ProfileId;
 use browser_launcher_core::launch::LaunchRequest;
 use browser_launcher_core::layout::Edit;
-use browser_launcher_core::session::{Step, View, by_digit, kept, moved};
+use browser_launcher_core::session::{Step, View, kept, moved};
 use gpui_kit::{Context, Keystroke, Pixels, Point, ScrollHandle, Window, point};
 
 use super::{Chosen, Picker, shown};
@@ -29,21 +29,15 @@ impl Picker {
         self.hide_tip(cx);
         let place = self.place(window, cx);
         let mut filter = self.filter;
-        let state = match shown(&self.session, &self.query, &mut filter) {
-            View::Zones { quick, .. } => State {
-                place,
-                blank: true,
-                menu: self.menu.is_some() || self.more.is_some(),
-                quick: quick.len(),
-                link: self.link.is_some(),
-            },
-            View::Matches(_) => State {
-                place,
-                blank: false,
-                menu: self.menu.is_some() || self.more.is_some(),
-                quick: 0,
-                link: self.link.is_some(),
-            },
+        let state = State {
+            place,
+            blank: matches!(
+                shown(&self.session, &self.query, &mut filter, self.columns),
+                View::Zones { .. }
+            ),
+            menu: self.menu.is_some() || self.more.is_some(),
+            numbered: self.numbered.len(),
+            link: self.link.is_some(),
         };
         match route(press(keystroke, cx), state) {
             Routing::Field => {}
@@ -67,9 +61,12 @@ impl Picker {
                     self.open_profile(&id, private, window, cx);
                 }
             }
-            Command::Quick(digit) => {
-                let shown = shown(&self.session, &self.query, &mut self.filter);
-                if let Some(id) = by_digit(&shown, digit).map(|profile| profile.id.clone()) {
+            Command::Numbered(number) => {
+                if let Some(id) = number
+                    .checked_sub(1)
+                    .and_then(|index| self.numbered.get(index))
+                    .cloned()
+                {
                     self.selected = Some(id.clone());
                     self.open_profile(&id, false, window, cx);
                 }
@@ -168,7 +165,7 @@ impl Picker {
 
     fn current(&self) -> Option<ProfileId> {
         let mut filter = self.filter;
-        let shown = shown(&self.session, &self.query, &mut filter);
+        let shown = shown(&self.session, &self.query, &mut filter, self.columns);
         kept(
             self.selected.as_ref(),
             &shown,
@@ -182,7 +179,7 @@ impl Picker {
         let Some(from) = self.current() else {
             return;
         };
-        let shown = shown(&self.session, &self.query, &mut self.filter);
+        let shown = shown(&self.session, &self.query, &mut self.filter, self.columns);
         if let Some(to) = moved(&shown, self.columns, &from, step) {
             self.selected = Some(to.id.clone());
             self.reveal = true;

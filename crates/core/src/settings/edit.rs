@@ -5,7 +5,8 @@ use crate::icon::read_image;
 use crate::installed::{DataDirError, data_dir_family, is_an_absolute_file};
 use crate::order::Order;
 use crate::settings::model::{
-    AddedBrowser, BrowserId, Geometry, Position, RemovedBrowser, Settings, Size, Theme, WorkMark,
+    AddedBrowser, BrowserId, Geometry, Position, RemovedBrowser, Settings, Size, Spacing, Theme,
+    WorkMark,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +14,7 @@ pub enum SettingsEdit {
     ChooseTheme(Theme),
     SetCloseAfterLaunch(bool),
     ChooseWorkMark(WorkMark),
+    ChooseSpacing(Spacing),
     RecordGeometry {
         position: Position,
         width: i32,
@@ -67,6 +69,7 @@ impl SettingsEdit {
             Self::ChooseTheme(_)
             | Self::SetCloseAfterLaunch(_)
             | Self::ChooseWorkMark(_)
+            | Self::ChooseSpacing(_)
             | Self::RecordGeometry { .. }
             | Self::RemoveBrowser(_)
             | Self::RestoreBrowser(_) => Vec::new(),
@@ -81,6 +84,7 @@ impl Settings {
             SettingsEdit::ChooseTheme(theme) => settings.theme = *theme,
             SettingsEdit::SetCloseAfterLaunch(close) => settings.close_after_launch = *close,
             SettingsEdit::ChooseWorkMark(mark) => settings.work_mark = *mark,
+            SettingsEdit::ChooseSpacing(spacing) => settings.spacing = *spacing,
             SettingsEdit::RecordGeometry {
                 position,
                 width,

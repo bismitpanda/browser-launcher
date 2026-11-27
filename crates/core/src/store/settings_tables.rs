@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use redb::{ReadTransaction, ReadableTable, TableDefinition, WriteTransaction};
 
 use crate::settings::{
-    AddedBrowser, BrowserId, Geometry, Position, Settings, Size, Theme, WorkMark,
+    AddedBrowser, BrowserId, Geometry, Position, Settings, Size, Spacing, Theme, WorkMark,
 };
 use crate::store::existing;
 
@@ -20,9 +20,12 @@ pub const ADDED_ICONS: TableDefinition<u64, &str> = TableDefinition::new("added_
 
 pub const WORK_MARK: TableDefinition<(), u8> = TableDefinition::new("work_mark");
 
+pub const SPACING: TableDefinition<(), u8> = TableDefinition::new("spacing");
+
 pub enum UnknownSetting {
     Theme(u8),
     WorkMark(u8),
+    Spacing(u8),
 }
 
 pub struct Encoded<'a> {
@@ -32,6 +35,7 @@ pub struct Encoded<'a> {
     added: Vec<(u64, (&'a str, &'a str, &'a str))>,
     icons: Vec<(u64, &'a str)>,
     work_mark: u8,
+    spacing: u8,
 }
 
 pub fn encode(settings: &Settings) -> Result<Encoded<'_>, &Path> {
@@ -67,6 +71,7 @@ pub fn encode(settings: &Settings) -> Result<Encoded<'_>, &Path> {
             .map(|(id, icon)| Ok((id, stored(icon)?)))
             .collect::<Result<_, _>>()?,
         work_mark: work_mark_code(settings.work_mark),
+        spacing: spacing_code(settings.spacing),
     })
 }
 
@@ -91,6 +96,9 @@ pub fn write(transaction: &WriteTransaction, encoded: &Encoded) -> Result<(), re
     transaction
         .open_table(WORK_MARK)?
         .insert((), encoded.work_mark)?;
+    transaction
+        .open_table(SPACING)?
+        .insert((), encoded.spacing)?;
     Ok(())
 }
 
@@ -117,6 +125,14 @@ pub fn read(
         match work_mark(code.value()) {
             Some(mark) => settings.work_mark = mark,
             None => return Ok(Err(UnknownSetting::WorkMark(code.value()))),
+        }
+    }
+    if let Some(table) = existing(transaction, SPACING)?
+        && let Some(code) = table.get(())?
+    {
+        match spacing(code.value()) {
+            Some(spacing) => settings.spacing = spacing,
+            None => return Ok(Err(UnknownSetting::Spacing(code.value()))),
         }
     }
     if let Some(table) = existing(transaction, WINDOW)?
@@ -185,6 +201,23 @@ const fn work_mark(code: u8) -> Option<WorkMark> {
         0 => Some(WorkMark::Badge),
         1 => Some(WorkMark::BeforeName),
         2 => Some(WorkMark::Unmarked),
+        _ => None,
+    }
+}
+
+const fn spacing_code(spacing: Spacing) -> u8 {
+    match spacing {
+        Spacing::Compact => 0,
+        Spacing::Comfortable => 1,
+        Spacing::Spacious => 2,
+    }
+}
+
+const fn spacing(code: u8) -> Option<Spacing> {
+    match code {
+        0 => Some(Spacing::Compact),
+        1 => Some(Spacing::Comfortable),
+        2 => Some(Spacing::Spacious),
         _ => None,
     }
 }

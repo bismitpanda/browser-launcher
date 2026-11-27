@@ -15,7 +15,7 @@ use crate::layout::{Edit, FolderIcon, FolderId, Site};
 use crate::limits::Limits;
 use crate::locate::{Directories, Privacy};
 use crate::picture::{ArgbColor, Drawing, Paint, Picture};
-use crate::settings::{BrowserId, Position, SettingsEdit, Theme, WorkMark};
+use crate::settings::{BrowserId, Position, SettingsEdit, Spacing, Theme, WorkMark};
 use crate::table::{BrowserEntry, Family};
 
 pub const QUILLMERE: &str = "/srv/wren/.quillmere";
@@ -220,6 +220,7 @@ pub enum SettingsStep {
     Add(usize, usize),
     Remove(u64),
     Mark(WorkMark),
+    Spacing(Spacing),
 }
 
 fn any_step() -> impl Strategy<Value = SettingsStep> {
@@ -238,6 +239,12 @@ fn any_step() -> impl Strategy<Value = SettingsStep> {
             Just(WorkMark::Unmarked)
         ]
         .prop_map(SettingsStep::Mark),
+        prop_oneof![
+            Just(Spacing::Compact),
+            Just(Spacing::Comfortable),
+            Just(Spacing::Spacious)
+        ]
+        .prop_map(SettingsStep::Spacing),
     ]
 }
 
@@ -269,6 +276,7 @@ pub fn settings_edits(machine: &Machine, steps: &[SettingsStep]) -> Vec<Settings
             }
             SettingsStep::Remove(id) => SettingsEdit::RemoveBrowser(BrowserId(id)),
             SettingsStep::Mark(mark) => SettingsEdit::ChooseWorkMark(mark),
+            SettingsStep::Spacing(spacing) => SettingsEdit::ChooseSpacing(spacing),
         })
         .collect()
 }
