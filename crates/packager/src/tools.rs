@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+pub const PROGRAM_MODE: u32 = 0o755;
+pub const FILE_MODE: u32 = 0o644;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ToolError {
     #[error("{tool} cannot be started, because it is not on the PATH or cannot be run: {source}")]

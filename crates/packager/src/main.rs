@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use browser_launcher_packager::appimage::AppImageTools;
-use browser_launcher_packager::{AppFiles, Format, PackagerError, Tools, package};
+use browser_launcher_packager::formats::appimage::AppImageTools;
+use browser_launcher_packager::{Kind, LauncherFiles, PackagerError, Tools, package};
 use clap::Parser;
 
 #[derive(Debug, Parser)]
@@ -22,8 +22,8 @@ struct Args {
     #[doc = "Where to write the installers"]
     out: PathBuf,
     #[arg(long, value_name = "FORMAT", value_delimiter = ',', required = true)]
-    #[doc = "The installers to build, separated by commas: deb, rpm, pacman, appimage, app, dmg, nsis"]
-    formats: Vec<String>,
+    #[doc = "The installers to build, separated by commas"]
+    formats: Vec<Kind>,
     #[arg(long, value_name = "PATH", requires = "appimage_runtime")]
     #[doc = "The appimagetool program, for the appimage format"]
     appimagetool: Option<PathBuf>,
@@ -33,16 +33,11 @@ struct Args {
 }
 
 fn run(args: Args) -> Result<Vec<PathBuf>, PackagerError> {
-    let app = AppFiles {
+    let launcher = LauncherFiles {
         program: args.program,
         target_triple: args.target_triple,
         root: args.root,
     };
-    let formats = args
-        .formats
-        .iter()
-        .map(|format| Format::parse(format))
-        .collect::<Result<Vec<_>, _>>()?;
     let tools = Tools {
         appimage: args
             .appimagetool
@@ -52,7 +47,7 @@ fn run(args: Args) -> Result<Vec<PathBuf>, PackagerError> {
                 runtime,
             }),
     };
-    package(&app, &formats, &tools, &args.out)
+    package(&launcher, &args.formats, &tools, &args.out)
 }
 
 fn main() -> ExitCode {
@@ -67,5 +62,44 @@ fn main() -> ExitCode {
             eprintln!("{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::error::ErrorKind;
+
+    use super::*;
+
+    fn with_formats(formats: &str) -> Result<Args, clap::Error> {
+        Args::try_parse_from([
+            "browser-launcher-packager",
+            "--program",
+            "kestrel",
+            "--target-triple",
+            "x86_64-unknown-linux-gnu",
+            "--root",
+            "repository",
+            "--out",
+            "packages",
+            "--formats",
+            formats,
+        ])
+    }
+
+    #[test]
+    fn the_formats_are_read_from_one_comma_separated_list() {
+        assert_eq!(
+            with_formats("pacman,appimage,deb").unwrap().formats,
+            [Kind::Pacman, Kind::AppImage, Kind::Deb]
+        );
+    }
+
+    #[test]
+    fn an_unknown_format_is_refused_by_the_command_line() {
+        assert_eq!(
+            with_formats("deb,msi").unwrap_err().kind(),
+            ErrorKind::InvalidValue
+        );
     }
 }

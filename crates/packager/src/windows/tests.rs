@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 
+use super::defines::defines;
 use super::*;
+use crate::launcher::{LICENSE_FILE, LauncherFiles, WINDOWS_ICON};
 
 const NSIS_MACROS: [&str; 1] = ["GetSize"];
 
@@ -133,7 +136,7 @@ fn the_uninstaller_removes_every_file_the_installer_places() {
         "FONT-LICENSE-OFL.txt",
         "CHROMIUM-LICENSE-BSD.txt",
         "MOZILLA-LICENSE-MPL.txt",
-        ICON,
+        WINDOWS_ICON,
         "uninstall.exe",
     ] {
         assert!(
@@ -153,4 +156,48 @@ fn every_name_the_script_uses_is_defined_by_the_script_or_the_packager() {
             "{name} is never defined"
         );
     }
+}
+
+fn read_u16(bytes: &[u8], at: usize) -> usize {
+    usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]))
+}
+
+fn read_u32(bytes: &[u8], at: usize) -> usize {
+    usize::try_from(u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())).unwrap()
+}
+
+#[test]
+fn the_committed_icon_file_holds_each_rendered_png_whole_at_each_windows_size() {
+    let launcher = LauncherFiles {
+        program: Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+        target_triple: String::new(),
+        root: Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+    };
+    let file = std::fs::read(launcher.windows_icon()).unwrap();
+    assert_eq!(&file[..4], &[0, 0, 1, 0]);
+    let count = read_u16(&file, 4);
+    let mut end = 6 + 16 * count;
+    let mut sizes = Vec::new();
+    for index in 0..count {
+        let entry = 6 + 16 * index;
+        let size = if file[entry] == 0 {
+            256
+        } else {
+            u32::from(file[entry])
+        };
+        assert_eq!(file[entry + 1], file[entry], "{size}");
+        assert_eq!(&file[entry + 2..entry + 8], &[0, 0, 1, 0, 32, 0], "{size}");
+        let length = read_u32(&file, entry + 8);
+        let offset = read_u32(&file, entry + 12);
+        assert_eq!(offset, end, "{size}");
+        assert_eq!(
+            &file[offset..offset + length],
+            std::fs::read(launcher.icon(size)).unwrap().as_slice(),
+            "{size}"
+        );
+        end = offset + length;
+        sizes.push(size);
+    }
+    assert_eq!(end, file.len());
+    assert_eq!(sizes, [16, 24, 32, 48, 64, 128, 256]);
 }

@@ -3,11 +3,18 @@ use std::process::Command;
 
 use browser_launcher_core::identity::PROGRAM;
 
-use crate::app::{AppFiles, DESCRIPTION, PUBLISHER, SUMMARY, VERSION};
-use crate::layout::{stage_linux, tree_size};
-use crate::linux_deps::{deb_depends, glibc_needed};
-use crate::target::Target;
-use crate::tools::{ToolError, fresh_dir, remove_dir, run, write};
+use crate::formats::{Format, Kind, PackagerError, Tools};
+use crate::launcher::{DESCRIPTION, LauncherFiles, PUBLISHER, SUMMARY, VERSION};
+use crate::linux::deps::{deb_depends, glibc_needed};
+use crate::linux::layout::{stage_linux, tree_size};
+use crate::target::{Os, Target};
+use crate::tools::{fresh_dir, remove_dir, run, write};
+
+pub const FORMAT: Format = Format {
+    kind: Kind::Deb,
+    os: Os::Linux,
+    build,
+};
 
 const SECTION: &str = "web";
 
@@ -29,26 +36,31 @@ pub fn control(depends: &[String], arch: &str, installed_kib: u64) -> String {
     .join("\n")
 }
 
-pub fn build_deb(app: &AppFiles, target: &Target, out: &Path) -> Result<PathBuf, ToolError> {
+fn build(
+    launcher: &LauncherFiles,
+    target: &Target,
+    _tools: &Tools,
+    out: &Path,
+) -> Result<Vec<PathBuf>, PackagerError> {
     let work = fresh_dir(&out.join(".deb"))?;
     let root = work.join("root");
-    stage_linux(app, &root)?;
+    stage_linux(launcher, &root)?;
     let installed_kib = tree_size(&root)?.div_ceil(1024);
     write(
         &root.join("DEBIAN").join("control"),
         control(
-            &deb_depends(glibc_needed(&app.program)?.as_ref()),
-            target.deb_arch(),
+            &deb_depends(glibc_needed(&launcher.program)?.as_ref()),
+            target.arch.debian(),
             installed_kib,
         ),
     )?;
-    let deb = out.join(format!("{PROGRAM}_{VERSION}_{}.deb", target.deb_arch()));
+    let deb = out.join(format!("{PROGRAM}_{VERSION}_{}.deb", target.arch.debian()));
     run(Command::new("dpkg-deb")
         .args(["--root-owner-group", "-Zzstd", "--build"])
         .arg(&root)
         .arg(&deb))?;
     remove_dir(&work)?;
-    Ok(deb)
+    Ok(vec![deb])
 }
 
 #[cfg(test)]

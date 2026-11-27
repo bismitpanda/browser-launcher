@@ -3,11 +3,18 @@ use std::process::Command;
 
 use browser_launcher_core::identity::PROGRAM;
 
-use crate::app::{AppFiles, SUMMARY, VERSION, licences};
-use crate::layout::stage_linux;
-use crate::linux_deps::{glibc_needed, pacman_depends};
-use crate::target::Target;
-use crate::tools::{ToolError, fresh_dir, io_error, remove_dir, run, write};
+use crate::formats::{Format, Kind, PackagerError, Tools};
+use crate::launcher::{LauncherFiles, SUMMARY, VERSION, licences};
+use crate::linux::deps::{glibc_needed, pacman_depends};
+use crate::linux::layout::stage_linux;
+use crate::target::{Os, Target};
+use crate::tools::{fresh_dir, io_error, remove_dir, run, write};
+
+pub const FORMAT: Format = Format {
+    kind: Kind::Pacman,
+    os: Os::Linux,
+    build,
+};
 
 const RELEASE: &str = "1";
 const EXTENSION: &str = ".pkg.tar.zst";
@@ -50,16 +57,21 @@ pub fn pkgbuild(depends: &[String], arch: &str, root: &Path) -> String {
     .join("\n")
 }
 
-pub fn build_pacman(app: &AppFiles, target: &Target, out: &Path) -> Result<PathBuf, ToolError> {
+fn build(
+    launcher: &LauncherFiles,
+    target: &Target,
+    _tools: &Tools,
+    out: &Path,
+) -> Result<Vec<PathBuf>, PackagerError> {
     let work = fresh_dir(&out.join(".pacman"))?;
     let root = work.join("root");
-    stage_linux(app, &root)?;
+    stage_linux(launcher, &root)?;
     let build = work.join("build");
     write(
         &build.join("PKGBUILD"),
         pkgbuild(
-            &pacman_depends(glibc_needed(&app.program)?.as_ref()),
-            target.arch,
+            &pacman_depends(glibc_needed(&launcher.program)?.as_ref()),
+            target.arch.name(),
             &root,
         ),
     )?;
@@ -75,9 +87,9 @@ pub fn build_pacman(app: &AppFiles, target: &Target, out: &Path) -> Result<PathB
         .env("BUILDDIR", work.join("makepkg"))
         .env("SRCDEST", work.join("sources"))
         .env("PKGEXT", EXTENSION)
-        .env("CARCH", target.arch))?;
+        .env("CARCH", target.arch.name()))?;
     remove_dir(&work)?;
-    Ok(made)
+    Ok(vec![made])
 }
 
 #[cfg(test)]

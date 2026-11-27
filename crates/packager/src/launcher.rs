@@ -1,9 +1,7 @@
 use std::path::PathBuf;
 
-use browser_launcher_core::identity::{APP_ID, PRODUCT, PROGRAM};
-
 #[derive(Debug, thiserror::Error)]
-pub enum AppError {
+pub enum LauncherError {
     #[error("{0} is missing, and every package is built from it")]
     Missing(PathBuf),
 }
@@ -15,6 +13,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const SUMMARY: &str = "Choose the browser profile a link opens in";
 pub const DESCRIPTION: &str = "Browser Launcher shows the profiles of every browser on the computer in one grid, with search, folders and pins, and starts the chosen browser in the chosen profile. Chosen as the default browser, it asks which profile each link opens in.";
 pub const LICENSE_FILE: &str = "LICENSE";
+pub const WINDOWS_ICON: &str = "browser-launcher.ico";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Notice {
@@ -51,13 +50,13 @@ const LOGO: &str = "logo.svg";
 const ICONS: &str = "icons";
 
 #[derive(Debug, Clone)]
-pub struct AppFiles {
+pub struct LauncherFiles {
     pub program: PathBuf,
     pub target_triple: String,
     pub root: PathBuf,
 }
 
-impl AppFiles {
+impl LauncherFiles {
     #[must_use]
     pub fn license(&self) -> PathBuf {
         self.root.join(LICENSE_FILE)
@@ -92,14 +91,20 @@ impl AppFiles {
             .join(format!("{size}.png"))
     }
 
-    pub fn check(&self) -> Result<(), AppError> {
+    #[must_use]
+    pub fn windows_icon(&self) -> PathBuf {
+        self.root.join(BRAND).join(ICONS).join(WINDOWS_ICON)
+    }
+
+    pub fn check(&self) -> Result<(), LauncherError> {
         let needed = [self.program.clone(), self.license(), self.logo()]
             .into_iter()
             .chain(self.notices().into_iter().map(|(source, _)| source))
-            .chain(ICON_SIZES.map(|size| self.icon(size)));
+            .chain(ICON_SIZES.map(|size| self.icon(size)))
+            .chain([self.windows_icon()]);
         for path in needed {
             if !path.is_file() {
-                return Err(AppError::Missing(path));
+                return Err(LauncherError::Missing(path));
             }
         }
         Ok(())
@@ -113,63 +118,67 @@ pub fn licences() -> Vec<&'static str> {
         .collect()
 }
 
-#[must_use]
-pub fn desktop_entry() -> String {
-    [
-        "[Desktop Entry]",
-        "Type=Application",
-        &format!("Name={PRODUCT}"),
-        &format!("Comment={SUMMARY}"),
-        &format!("Exec={PROGRAM} %u"),
-        &format!("Icon={APP_ID}"),
-        "Terminal=false",
-        "Categories=Network;WebBrowser;",
-        "MimeType=x-scheme-handler/http;x-scheme-handler/https;",
-        &format!("StartupWMClass={APP_ID}"),
-        "",
-    ]
-    .join("\n")
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
     use super::*;
 
+    fn files_with(root: &Path, files: &[&str]) -> LauncherFiles {
+        for file in files {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        LauncherFiles {
+            program: root.join("program"),
+            target_triple: String::new(),
+            root: root.to_owned(),
+        }
+    }
+
+    const NEEDED_BEFORE_THE_ICONS: [&str; 6] = [
+        "program",
+        "LICENSE",
+        "brand/fonts/noto-sans/OFL.txt",
+        "brand/avatars/chromium/LICENSE",
+        "brand/avatars/firefox/LICENSE",
+        "brand/logo.svg",
+    ];
+
     #[test]
     fn every_icon_size_is_rendered_in_the_repository() {
-        let app = AppFiles {
+        let launcher = LauncherFiles {
             program: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
             target_triple: String::new(),
             root: Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
         };
-        app.check().unwrap();
+        launcher.check().unwrap();
     }
 
     #[test]
     fn a_missing_icon_is_named() {
         let root = tempfile::tempdir().unwrap();
-        for file in [
-            "program",
-            "LICENSE",
-            "brand/fonts/noto-sans/OFL.txt",
-            "brand/avatars/chromium/LICENSE",
-            "brand/avatars/firefox/LICENSE",
-            "brand/logo.svg",
-        ] {
-            let path = root.path().join(file);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, "").unwrap();
-        }
-        let app = AppFiles {
-            program: root.path().join("program"),
-            target_triple: String::new(),
-            root: root.path().to_owned(),
-        };
+        let launcher = files_with(root.path(), &NEEDED_BEFORE_THE_ICONS);
         assert!(matches!(
-            app.check(),
-            Err(AppError::Missing(path)) if path == root.path().join("brand/icons/16.png")
+            launcher.check(),
+            Err(LauncherError::Missing(path)) if path == root.path().join("brand/icons/16.png")
+        ));
+    }
+
+    #[test]
+    fn a_missing_windows_icon_file_is_named() {
+        let root = tempfile::tempdir().unwrap();
+        let rendered = ICON_SIZES.map(|size| format!("brand/icons/{size}.png"));
+        let files: Vec<&str> = NEEDED_BEFORE_THE_ICONS
+            .into_iter()
+            .chain(rendered.iter().map(String::as_str))
+            .collect();
+        let launcher = files_with(root.path(), &files);
+        assert!(matches!(
+            launcher.check(),
+            Err(LauncherError::Missing(path))
+                if path == root.path().join("brand/icons/browser-launcher.ico")
         ));
     }
 }

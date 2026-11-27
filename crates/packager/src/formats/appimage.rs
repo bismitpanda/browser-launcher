@@ -4,10 +4,21 @@ use std::process::Command;
 
 use browser_launcher_core::identity::{APP_ID, PROGRAM};
 
-use crate::app::{AppFiles, VERSION, desktop_entry};
-use crate::layout::{FILE_MODE, PROGRAM_MODE, program_path, stage_linux};
-use crate::target::Target;
-use crate::tools::{ToolError, copy, fresh_dir, output, remove_dir, run, set_mode, symlink, write};
+use crate::formats::{Format, Kind, PackagerError, Tools};
+use crate::launcher::{LauncherFiles, VERSION};
+use crate::linux::desktop_entry::desktop_entry;
+use crate::linux::layout::{program_path, stage_linux};
+use crate::target::{Os, Target};
+use crate::tools::{
+    FILE_MODE, PROGRAM_MODE, ToolError, copy, fresh_dir, output, remove_dir, run, set_mode,
+    symlink, write,
+};
+
+pub const FORMAT: Format = Format {
+    kind: Kind::AppImage,
+    os: Os::Linux,
+    build,
+};
 
 const BASE_SYSTEM: [&str; 13] = [
     "ld-linux-x86-64.so.2",
@@ -105,17 +116,17 @@ fn set_runpath(file: &Path, runpath: &str) -> Result<(), ToolError> {
         .arg(file))
 }
 
-pub fn build_appimage(
-    app: &AppFiles,
+fn appimage(
+    launcher: &LauncherFiles,
     target: &Target,
     tools: &AppImageTools,
     out: &Path,
 ) -> Result<PathBuf, AppImageError> {
     let work = fresh_dir(&out.join(".appimage"))?;
     let appdir = work.join(format!("{PROGRAM}.AppDir"));
-    stage_linux(app, &appdir)?;
+    stage_linux(launcher, &appdir)?;
     let lib = appdir.join("usr").join("lib");
-    for (name, path) in libraries_to_bundle(&app.program)? {
+    for (name, path) in libraries_to_bundle(&launcher.program)? {
         let copied = lib.join(&name);
         copy(&path, &copied, FILE_MODE)?;
         set_runpath(&copied, "$ORIGIN")?;
@@ -125,7 +136,7 @@ pub fn build_appimage(
     set_mode(&installed, PROGRAM_MODE)?;
     write(&appdir.join(format!("{APP_ID}.desktop")), desktop_entry())?;
     copy(
-        &app.icon(ICON_SIZE),
+        &launcher.icon(ICON_SIZE),
         &appdir.join(format!("{APP_ID}.png")),
         FILE_MODE,
     )?;
@@ -141,10 +152,23 @@ pub fn build_appimage(
         .arg("--no-appstream")
         .arg(&appdir)
         .arg(&made)
-        .env("ARCH", target.arch)
+        .env("ARCH", target.arch.name())
         .env("APPIMAGE_EXTRACT_AND_RUN", "1"))?;
     remove_dir(&work)?;
     Ok(made)
+}
+
+fn build(
+    launcher: &LauncherFiles,
+    target: &Target,
+    tools: &Tools,
+    out: &Path,
+) -> Result<Vec<PathBuf>, PackagerError> {
+    let tools = tools
+        .appimage
+        .as_ref()
+        .ok_or(PackagerError::AppImageToolsMissing)?;
+    Ok(vec![appimage(launcher, target, tools, out)?])
 }
 
 #[cfg(test)]

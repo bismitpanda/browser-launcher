@@ -4,8 +4,10 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use browser_launcher_packager::app::{AppError, ICON_SIZES, desktop_entry};
-use browser_launcher_packager::{AppFiles, Format, PackagerError, Tools, package};
+use browser_launcher_packager::launcher::{ICON_SIZES, LauncherError};
+use browser_launcher_packager::linux::desktop_entry::desktop_entry;
+use browser_launcher_packager::target::Os;
+use browser_launcher_packager::{Kind, LauncherFiles, PackagerError, Tools, package};
 
 const FILES: [&str; 15] = [
     "-rwxr-xr-x usr/bin/browser-launcher",
@@ -38,7 +40,7 @@ fn copied(from: &Path, to: &Path) {
     std::fs::copy(from, to).unwrap();
 }
 
-fn fixture(dir: &Path) -> AppFiles {
+fn fixture(dir: &Path) -> LauncherFiles {
     let root = dir.join("root");
     copied(&repo().join("LICENSE"), &root.join("LICENSE"));
     for licence in [
@@ -53,9 +55,11 @@ fn fixture(dir: &Path) -> AppFiles {
         let name = format!("brand/icons/{size}.png");
         copied(&repo().join(&name), &root.join(&name));
     }
+    let windows_icon = "brand/icons/browser-launcher.ico";
+    copied(&repo().join(windows_icon), &root.join(windows_icon));
     let program = dir.join("bin").join("stand-in");
     copied(Path::new("/usr/bin/true"), &program);
-    AppFiles {
+    LauncherFiles {
         program,
         target_triple: triple(),
         root,
@@ -158,10 +162,10 @@ fn the_deb_built_from_relative_paths_installs_the_program_the_entry_the_icons_an
 #[test]
 fn the_deb_control_fields_name_the_package_and_each_library_package() {
     let dir = tempfile::tempdir().unwrap();
-    let app = fixture(dir.path());
+    let launcher = fixture(dir.path());
     let made = package(
-        &app,
-        &[Format::Deb],
+        &launcher,
+        &[Kind::Deb],
         &Tools::default(),
         &dir.path().join("out"),
     )
@@ -199,10 +203,10 @@ fn the_deb_control_fields_name_the_package_and_each_library_package() {
 #[test]
 fn the_deb_installs_the_desktop_entry_and_the_program_as_given() {
     let dir = tempfile::tempdir().unwrap();
-    let app = fixture(dir.path());
+    let launcher = fixture(dir.path());
     let made = package(
-        &app,
-        &[Format::Deb],
+        &launcher,
+        &[Kind::Deb],
         &Tools::default(),
         &dir.path().join("out"),
     )
@@ -326,21 +330,25 @@ fn the_pacman_package_built_from_relative_paths_installs_the_same_files_and_its_
 #[test]
 fn a_format_for_another_system_is_refused_before_anything_is_built() {
     let dir = tempfile::tempdir().unwrap();
-    let app = fixture(dir.path());
+    let launcher = fixture(dir.path());
     let out = dir.path().join("out");
 
-    let refused = package(&app, &[Format::Deb, Format::Nsis], &Tools::default(), &out);
+    let refused = package(&launcher, &[Kind::Deb, Kind::Nsis], &Tools::default(), &out);
 
     assert!(
         matches!(
             refused,
             Err(PackagerError::WrongPlatform {
-                format: "nsis",
-                builds_on: "windows",
-                here: "linux"
+                format: Kind::Nsis,
+                builds_on: Os::Windows,
+                here: Os::Linux
             })
         ),
         "{refused:?}"
+    );
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "nsis is built on windows, not linux"
     );
     assert!(!out.exists());
 }
@@ -348,11 +356,11 @@ fn a_format_for_another_system_is_refused_before_anything_is_built() {
 #[test]
 fn the_appimage_is_refused_without_its_tools() {
     let dir = tempfile::tempdir().unwrap();
-    let app = fixture(dir.path());
+    let launcher = fixture(dir.path());
 
     let refused = package(
-        &app,
-        &[Format::AppImage],
+        &launcher,
+        &[Kind::AppImage],
         &Tools::default(),
         &dir.path().join("out"),
     );
@@ -366,16 +374,16 @@ fn the_appimage_is_refused_without_its_tools() {
 #[test]
 fn a_missing_program_is_named_before_anything_is_built() {
     let dir = tempfile::tempdir().unwrap();
-    let app = AppFiles {
+    let launcher = LauncherFiles {
         program: dir.path().join("bin").join("gone"),
         ..fixture(dir.path())
     };
     let out = dir.path().join("out");
 
-    let refused = package(&app, &[Format::Deb], &Tools::default(), &out);
+    let refused = package(&launcher, &[Kind::Deb], &Tools::default(), &out);
 
     assert!(
-        matches!(&refused, Err(PackagerError::App(AppError::Missing(path))) if *path == app.program),
+        matches!(&refused, Err(PackagerError::Launcher(LauncherError::Missing(path))) if *path == launcher.program),
         "{refused:?}"
     );
     assert!(!out.exists());

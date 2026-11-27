@@ -84,7 +84,7 @@ cargo run -p browser-launcher-packager -- --program target/release/browser-launc
 
 `--formats` takes `deb`, `rpm`, `pacman` and `appimage` on Linux, `app` and `dmg` on macOS and `nsis` on Windows, and `--program` names `browser-launcher.exe` on Windows. Each format is built by its own tool, which must be on the `PATH`: `dpkg-deb`; `rpmbuild`; `makepkg` with `fakeroot` and `bsdtar`; `objdump`, which reads the glibc version the deb, the rpm and the pacman package require from the program; `ldd`, `patchelf` and the appimagetool and AppImage runtime named by `--appimagetool` and `--appimage-runtime`; `iconutil`, `codesign`, `ditto` and `hdiutil`; `makensis`. The release workflow, `.github/workflows/release.yml`, installs the Linux ones, `objdump` among them through binutils, from Ubuntu's packages and downloads NSIS and the AppImage tools at the versions it pins.
 
-The icon's one source is `brand/logo.svg`, and `brand/icons/` holds it rendered through librsvg at each size `ICON_SIZES` in `crates/packager/src/app.rs` lists. Render them all again with:
+The icon's one source is `brand/logo.svg`, and `brand/icons/` holds it rendered through librsvg at each size `ICON_SIZES` in `crates/packager/src/launcher.rs` lists. Render them all again with:
 
 ```bash
 for icon in brand/icons/*.png; do
@@ -93,7 +93,7 @@ for icon in brand/icons/*.png; do
 done
 ```
 
-The Windows icon file is put together from those images by `crates/packager/src/ico.rs`, never rendered by hand: a Windows build embeds it in the program, which shows it on the window and the taskbar, and the installer places it beside the program for the shortcut and the uninstall entry.
+The Windows icon file, `brand/icons/browser-launcher.ico`, is put together from those images by `scripts/make-windows-icon.sh`, never rendered by hand, so run the script again after rendering them. A Windows build embeds the file in the program, which shows it on the window and the taskbar, and the installer places it beside the program for the shortcut and the uninstall entry.
 
 The window's font, Noto Sans, is two TrueType files in `brand/fonts/noto-sans/` that the program embeds; `scripts/fetch-fonts.sh` fetches them again, each pinned to a commit of its source and checked against its SHA-256.
 

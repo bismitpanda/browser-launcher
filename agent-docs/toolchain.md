@@ -28,7 +28,7 @@ The everyday commands and the dependency rules are in [AGENTS.md](../AGENTS.md);
 - **The comment gate has two spellings**: the `rg` line in AGENTS.md and the `grep -E` line of CI's `Check the comment policy` step. A change to the allowed prefixes changes both.
 - **`gpui-kit` is pinned exactly, as `=<version>`, and only `crates/app` depends on it.**
   - The kit releases weekly and pins the GPUI snapshot it was built against (`gpui-pre`, exactly), so a caret requirement moves the app onto a snapshot the kit's own release did not compile with.
-  - Add or move it with `cargo add -p browser-launcher-app gpui-kit@=<version>`, in a change that holds only the move and what the move forces: the build packages below, `deny.toml`, and `crates/packager/src/linux_deps.rs` ([packaging.md](packaging.md)).
+  - Add or move it with `cargo add -p browser-launcher-app gpui-kit@=<version>`, in a change that holds only the move and what the move forces: the build packages below, `deny.toml`, and `crates/packager/src/linux/deps.rs` ([packaging.md](packaging.md)).
   - GPUI's API moves between snapshots, so an interface is checked in the pinned source under `~/.cargo/registry/src` before it is used.
   - A move also rechecks the two private sizes of the kit's window frame that `WINDOW_SHADOW` in `crates/app/src/metrics.rs` and the 1 px edge in `crates/app/src/frame.rs` repeat (`window_border.rs` → `SHADOW_SIZE`, `BORDER_SIZE`), on GNOME under Wayland ([window.md](window.md)).
 - **Each Linux job installs the system libraries the kit's Linux build needs, before its first cargo step**: the `check` job of `ci.yml` and the `package` job of `release.yml`; `README.md` lists what a build needs on each system for a person.

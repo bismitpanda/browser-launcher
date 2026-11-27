@@ -3,11 +3,18 @@ use std::process::Command;
 
 use browser_launcher_core::identity::PROGRAM;
 
-use crate::app::{AppFiles, DESCRIPTION, PUBLISHER, SUMMARY, VERSION, licences};
-use crate::layout::stage_linux;
-use crate::linux_deps::{glibc_needed, rpm_requires};
-use crate::target::Target;
-use crate::tools::{ToolError, fresh_dir, remove_dir, run, write};
+use crate::formats::{Format, Kind, PackagerError, Tools};
+use crate::launcher::{DESCRIPTION, LauncherFiles, PUBLISHER, SUMMARY, VERSION, licences};
+use crate::linux::deps::{glibc_needed, rpm_requires};
+use crate::linux::layout::stage_linux;
+use crate::target::{Os, Target};
+use crate::tools::{fresh_dir, remove_dir, run, write};
+
+pub const FORMAT: Format = Format {
+    kind: Kind::Rpm,
+    os: Os::Linux,
+    build,
+};
 
 const RELEASE: &str = "1";
 
@@ -43,15 +50,20 @@ pub fn spec(requires: &[String], root: &Path, owned: &[String]) -> String {
     lines.join("\n")
 }
 
-pub fn build_rpm(app: &AppFiles, target: &Target, out: &Path) -> Result<PathBuf, ToolError> {
+fn build(
+    launcher: &LauncherFiles,
+    target: &Target,
+    _tools: &Tools,
+    out: &Path,
+) -> Result<Vec<PathBuf>, PackagerError> {
     let work = fresh_dir(&out.join(".rpm"))?;
     let root = work.join("root");
-    let owned = stage_linux(app, &root)?;
+    let owned = stage_linux(launcher, &root)?;
     let spec_file = work.join(format!("{PROGRAM}.spec"));
     write(
         &spec_file,
         spec(
-            &rpm_requires(glibc_needed(&app.program)?.as_ref()),
+            &rpm_requires(glibc_needed(&launcher.program)?.as_ref()),
             &root,
             &owned,
         ),
@@ -66,10 +78,10 @@ pub fn build_rpm(app: &AppFiles, target: &Target, out: &Path) -> Result<PathBuf,
         .arg("--define")
         .arg(format!("_build_name_fmt {name}"))
         .arg("--target")
-        .arg(target.arch)
+        .arg(target.arch.name())
         .arg(&spec_file))?;
     remove_dir(&work)?;
-    Ok(out.join(name))
+    Ok(vec![out.join(name)])
 }
 
 #[cfg(test)]

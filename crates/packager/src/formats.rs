@@ -1,23 +1,30 @@
+use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::app::{AppError, AppFiles};
-use crate::appimage::{AppImageError, AppImageTools, build_appimage};
-use crate::deb::build_deb;
+use clap::ValueEnum;
+
+use crate::launcher::{LauncherError, LauncherFiles};
 use crate::macos::MacosError;
-use crate::pacman::build_pacman;
-use crate::rpm_package::build_rpm;
-use crate::target::{Target, TargetError};
+use crate::target::{Os, Target, TargetError};
 use crate::tools::{ToolError, io_error};
+
+pub mod app;
+pub mod appimage;
+pub mod deb;
+pub mod dmg;
+pub mod nsis;
+pub mod pacman;
+pub mod rpm;
+
+use appimage::{AppImageError, AppImageTools};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PackagerError {
-    #[error("unknown format {0}; the formats are deb, rpm, pacman, appimage, app, dmg and nsis")]
-    UnknownFormat(String),
     #[error("{format} is built on {builds_on}, not {here}")]
     WrongPlatform {
-        format: &'static str,
-        builds_on: &'static str,
-        here: &'static str,
+        format: Kind,
+        builds_on: Os,
+        here: Os,
     },
     #[error("the appimage format needs --appimagetool and --appimage-runtime")]
     AppImageToolsMissing,
@@ -27,7 +34,7 @@ pub enum PackagerError {
         source: std::io::Error,
     },
     #[error(transparent)]
-    App(#[from] AppError),
+    Launcher(#[from] LauncherError),
     #[error(transparent)]
     Target(#[from] TargetError),
     #[error(transparent)]
@@ -38,8 +45,9 @@ pub enum PackagerError {
     Macos(#[from] MacosError),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Format {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, ValueEnum)]
+#[value(rename_all = "lower")]
+pub enum Kind {
     Deb,
     Rpm,
     Pacman,
@@ -49,45 +57,35 @@ pub enum Format {
     Nsis,
 }
 
-impl Format {
-    pub const ALL: [Self; 7] = [
-        Self::Deb,
-        Self::Rpm,
-        Self::Pacman,
-        Self::AppImage,
-        Self::App,
-        Self::Dmg,
-        Self::Nsis,
-    ];
-
+impl Kind {
     #[must_use]
-    pub const fn name(self) -> &'static str {
+    pub const fn format(self) -> Format {
         match self {
-            Self::Deb => "deb",
-            Self::Rpm => "rpm",
-            Self::Pacman => "pacman",
-            Self::AppImage => "appimage",
-            Self::App => "app",
-            Self::Dmg => "dmg",
-            Self::Nsis => "nsis",
+            Self::Deb => deb::FORMAT,
+            Self::Rpm => rpm::FORMAT,
+            Self::Pacman => pacman::FORMAT,
+            Self::AppImage => appimage::FORMAT,
+            Self::App => app::FORMAT,
+            Self::Dmg => dmg::FORMAT,
+            Self::Nsis => nsis::FORMAT,
         }
     }
+}
 
-    #[must_use]
-    pub const fn builds_on(self) -> &'static str {
-        match self {
-            Self::Deb | Self::Rpm | Self::Pacman | Self::AppImage => "linux",
-            Self::App | Self::Dmg => "macos",
-            Self::Nsis => "windows",
-        }
+impl fmt::Display for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.to_possible_value()
+            .map_or(Ok(()), |value| f.write_str(value.get_name()))
     }
+}
 
-    pub fn parse(name: &str) -> Result<Self, PackagerError> {
-        Self::ALL
-            .into_iter()
-            .find(|format| format.name() == name)
-            .ok_or_else(|| PackagerError::UnknownFormat(name.to_owned()))
-    }
+pub type Build = fn(&LauncherFiles, &Target, &Tools, &Path) -> Result<Vec<PathBuf>, PackagerError>;
+
+#[derive(Clone, Copy)]
+pub struct Format {
+    pub kind: Kind,
+    pub os: Os,
+    pub build: Build,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -95,40 +93,12 @@ pub struct Tools {
     pub appimage: Option<AppImageTools>,
 }
 
-fn build_one(
-    format: Format,
-    app: &AppFiles,
-    target: &Target,
-    tools: &Tools,
-    out: &Path,
-) -> Result<Vec<PathBuf>, PackagerError> {
-    Ok(match format {
-        Format::Deb => vec![build_deb(app, target, out)?],
-        Format::Rpm => vec![build_rpm(app, target, out)?],
-        Format::Pacman => vec![build_pacman(app, target, out)?],
-        Format::AppImage => {
-            let tools = tools
-                .appimage
-                .as_ref()
-                .ok_or(PackagerError::AppImageToolsMissing)?;
-            vec![build_appimage(app, target, tools, out)?]
-        }
-        Format::Nsis => vec![crate::windows::build_nsis(app, target, out)?],
-        Format::App => vec![crate::macos::build_app(app, out)?],
-        Format::Dmg => {
-            let bundle = crate::macos::build_app(app, out)?;
-            let dmg = crate::macos::build_dmg(&bundle, target, out)?;
-            vec![bundle, dmg]
-        }
-    })
-}
-
-fn plan(formats: &[Format]) -> Vec<Format> {
-    let mut planned: Vec<Format> = formats.to_vec();
+fn plan(kinds: &[Kind]) -> Vec<Kind> {
+    let mut planned: Vec<Kind> = kinds.to_vec();
     planned.sort_unstable();
     planned.dedup();
-    if planned.contains(&Format::Dmg) {
-        planned.retain(|format| *format != Format::App);
+    if planned.contains(&Kind::Dmg) {
+        planned.retain(|kind| *kind != Kind::App);
     }
     planned
 }
@@ -141,31 +111,35 @@ fn absolute(path: &Path) -> Result<PathBuf, PackagerError> {
 }
 
 pub fn package(
-    app: &AppFiles,
-    formats: &[Format],
+    launcher: &LauncherFiles,
+    kinds: &[Kind],
     tools: &Tools,
     out: &Path,
 ) -> Result<Vec<PathBuf>, PackagerError> {
-    let here = std::env::consts::OS;
-    if let Some(format) = formats.iter().find(|format| format.builds_on() != here) {
+    let here = Os::running();
+    if let Some(format) = kinds
+        .iter()
+        .map(|kind| kind.format())
+        .find(|format| format.os != here)
+    {
         return Err(PackagerError::WrongPlatform {
-            format: format.name(),
-            builds_on: format.builds_on(),
+            format: format.kind,
+            builds_on: format.os,
             here,
         });
     }
-    let app = AppFiles {
-        program: absolute(&app.program)?,
-        target_triple: app.target_triple.clone(),
-        root: absolute(&app.root)?,
+    let launcher = LauncherFiles {
+        program: absolute(&launcher.program)?,
+        target_triple: launcher.target_triple.clone(),
+        root: absolute(&launcher.root)?,
     };
     let out = absolute(out)?;
-    app.check()?;
-    let target = Target::parse(&app.target_triple)?;
+    launcher.check()?;
+    let target = Target::parse(&launcher.target_triple)?;
     std::fs::create_dir_all(&out).map_err(io_error(&out))?;
     let mut made = Vec::new();
-    for format in plan(formats) {
-        made.extend(build_one(format, &app, &target, tools, &out)?);
+    for kind in plan(kinds) {
+        made.extend((kind.format().build)(&launcher, &target, tools, &out)?);
     }
     Ok(made)
 }
@@ -178,30 +152,55 @@ mod tests {
 
     proptest! {
         #[test]
-        fn a_format_reads_back_from_its_name(format in prop::sample::select(Format::ALL.to_vec())) {
-            prop_assert_eq!(Format::parse(format.name()).unwrap(), format);
-        }
-
-        #[test]
-        fn a_plan_builds_each_format_once_and_the_app_once(formats in prop::collection::vec(prop::sample::select(Format::ALL.to_vec()), 0..12)) {
-            let planned = plan(&formats);
+        fn a_plan_builds_each_format_once_and_the_app_once(kinds in prop::collection::vec(prop::sample::select(Kind::value_variants().to_vec()), 0..12)) {
+            let planned = plan(&kinds);
             let mut unique = planned.clone();
             unique.dedup();
             prop_assert_eq!(&unique, &planned);
-            prop_assert!(!(planned.contains(&Format::App) && planned.contains(&Format::Dmg)));
-            for format in &formats {
-                prop_assert!(planned.contains(format) || (*format == Format::App && planned.contains(&Format::Dmg)));
+            prop_assert!(!(planned.contains(&Kind::App) && planned.contains(&Kind::Dmg)));
+            for kind in &kinds {
+                prop_assert!(planned.contains(kind) || (*kind == Kind::App && planned.contains(&Kind::Dmg)));
             }
-            for format in &planned {
-                prop_assert!(formats.contains(format));
+            for kind in &planned {
+                prop_assert!(kinds.contains(kind));
             }
         }
     }
 
     #[test]
-    fn an_unknown_format_is_refused() {
-        assert!(
-            matches!(Format::parse("msi"), Err(PackagerError::UnknownFormat(name)) if name == "msi")
+    fn every_kind_the_command_line_knows_maps_to_the_format_of_that_kind() {
+        for kind in Kind::value_variants() {
+            assert_eq!(kind.format().kind, *kind);
+        }
+    }
+
+    #[test]
+    fn each_format_is_typed_by_the_name_it_has_always_had() {
+        assert_eq!(
+            Kind::value_variants()
+                .iter()
+                .map(Kind::to_string)
+                .collect::<Vec<_>>(),
+            ["deb", "rpm", "pacman", "appimage", "app", "dmg", "nsis"]
+        );
+    }
+
+    #[test]
+    fn each_format_builds_on_its_own_system() {
+        assert_eq!(
+            Kind::value_variants()
+                .iter()
+                .map(|kind| (*kind, kind.format().os))
+                .collect::<Vec<_>>(),
+            [
+                (Kind::Deb, Os::Linux),
+                (Kind::Rpm, Os::Linux),
+                (Kind::Pacman, Os::Linux),
+                (Kind::AppImage, Os::Linux),
+                (Kind::App, Os::Macos),
+                (Kind::Dmg, Os::Macos),
+                (Kind::Nsis, Os::Windows),
+            ]
         );
     }
 }

@@ -5,32 +5,37 @@ How a person installs, chooses the launcher as the default browser and renders t
 
 ## Code map
 
-| Concern           | Where                                                                                                                                                                |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Command line      | `crates/packager/src/main.rs` → `Args`                                                                                                                               |
-| Formats and plan  | `crates/packager/src/formats.rs` → `package`, `plan`, `Format`, `builds_on`, `PackagerError`                                                                         |
-| Inputs and text   | `crates/packager/src/app.rs` → `AppFiles`, `ICON_SIZES`, `desktop_entry`, `SUMMARY`, `DESCRIPTION`                                                                   |
-| Identifiers       | `crates/core/src/identity.rs` → `PRODUCT`, `PROGRAM`, `APP_ID`, `BUNDLE_ID`, `WINDOWS_CLIENT`, `WINDOWS_CLASS`                                                       |
-| Linux tree        | `crates/packager/src/layout.rs` → `stage_linux`                                                                                                                      |
-| Linux formats     | `crates/packager/src/deb.rs` → `build_deb`; `crates/packager/src/rpm_package.rs` → `build_rpm`, `spec`; `crates/packager/src/pacman.rs` → `build_pacman`, `pkgbuild` |
-| AppImage          | `crates/packager/src/appimage.rs` → `build_appimage`, `LEFT_TO_THE_SYSTEM`, `BASE_SYSTEM`                                                                            |
-| Dependencies      | `crates/packager/src/linux_deps.rs` → `LIBRARIES`, `glibc_needed`, `newest_glibc`                                                                                    |
-| macOS             | `crates/packager/src/macos.rs` → `build_app`, `build_dmg`, `info_plist`, `ICONSET`                                                                                   |
-| Windows installer | `crates/packager/src/windows.rs` → `build_nsis`, `defines`; `crates/packager/windows/installer.nsi` → `Browser registration`                                         |
-| Windows icons     | `crates/packager/src/ico.rs` → `ico`, `ICO_SIZES`; `crates/app/build.rs` → `embed`                                                                                   |
-| Tool runner       | `crates/packager/src/tools.rs` → `run`, `ToolError`                                                                                                                  |
-| Icon sources      | `brand/logo.svg`, `brand/icons`                                                                                                                                      |
-| Notices           | `crates/packager/src/app.rs` → `NOTICES`, `Notice`, `AppFiles::notices`, `licences`; `brand/fonts/noto-sans/OFL.txt`, `brand/avatars/chromium/LICENSE`, `brand/avatars/firefox/LICENSE` |
-| Release           | `.github/workflows/release.yml` → `package`, `draft`; `Cargo.toml` → `[profile.release]`                                                                             |
-| Tests             | `crates/packager/tests/packages.rs`, `crates/packager/src/windows/tests.rs`                                                                                          |
+| Concern           | Where                                                                                                                                                                                             |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Command line      | `crates/packager/src/main.rs` → `Args`                                                                                                                                                            |
+| Formats and plan  | `crates/packager/src/formats.rs` → `package`, `plan`, `Kind`, `Kind::format`, `Format`, `PackagerError`                                                                                           |
+| Systems           | `crates/packager/src/target.rs` → `Os`, `Os::running`, `Arch`, `Target`                                                                                                                           |
+| Inputs and text   | `crates/packager/src/launcher.rs` → `LauncherFiles`, `ICON_SIZES`, `WINDOWS_ICON`, `SUMMARY`, `DESCRIPTION`                                                                                       |
+| Identifiers       | `crates/core/src/identity.rs` → `PRODUCT`, `PROGRAM`, `APP_ID`, `BUNDLE_ID`, `WINDOWS_CLIENT`, `WINDOWS_CLASS`                                                                                    |
+| Linux tree        | `crates/packager/src/linux/layout.rs` → `stage_linux`; `crates/packager/src/linux/desktop_entry.rs` → `desktop_entry`                                                                             |
+| Linux formats     | `crates/packager/src/formats/deb.rs` → `control`; `crates/packager/src/formats/rpm.rs` → `spec`; `crates/packager/src/formats/pacman.rs` → `pkgbuild`                                             |
+| AppImage          | `crates/packager/src/formats/appimage.rs` → `LEFT_TO_THE_SYSTEM`, `BASE_SYSTEM`                                                                                                                   |
+| Dependencies      | `crates/packager/src/linux/deps.rs` → `LIBRARIES`, `glibc_needed`, `newest_glibc`                                                                                                                 |
+| macOS             | `crates/packager/src/formats/app.rs` → `bundle`; `crates/packager/src/formats/dmg.rs`; `crates/packager/src/macos/plist.rs` → `info_plist`; `crates/packager/src/macos/iconset.rs` → `ICONSET`    |
+| Windows installer | `crates/packager/src/formats/nsis.rs`; `crates/packager/src/windows/defines.rs` → `defines`; `crates/packager/windows/installer.nsi` → `Browser registration`                                     |
+| Windows icons     | `brand/icons/browser-launcher.ico`; `scripts/make-windows-icon.sh`; `crates/app/build.rs` → `embed`                                                                                               |
+| Tool runner       | `crates/packager/src/tools.rs` → `run`, `ToolError`                                                                                                                                               |
+| Icon sources      | `brand/logo.svg`, `brand/icons`                                                                                                                                                                   |
+| Notices           | `crates/packager/src/launcher.rs` → `NOTICES`, `Notice`, `LauncherFiles::notices`, `licences`; `brand/fonts/noto-sans/OFL.txt`, `brand/avatars/chromium/LICENSE`, `brand/avatars/firefox/LICENSE` |
+| Release           | `.github/workflows/release.yml` → `package`, `draft`; `Cargo.toml` → `[profile.release]`                                                                                                          |
+| Tests             | `crates/packager/tests/packages.rs`, `crates/packager/src/windows/tests.rs`                                                                                                                       |
 
 ## Rules
 
 - **The packager runs each format's own documented tool on a launcher already built, and never compiles it.** A tool that is not on the `PATH` fails the build by name.
   - The tools each format needs, and the command that runs the packager, are in `README.md` → `Building the packages`.
-  - A format builds only on its own system (`builds_on`), and naming another fails before anything is built; the disk image holds the app bundle, so naming both builds the bundle once (`plan`).
+  - A format builds only on its own system (`Format::os`), and naming another fails before anything is built; the disk image holds the app bundle, so naming both builds the bundle once (`plan`).
   - Every path is made absolute first, so a relative `--program`, `--root` or `--out` works with tools that change folder.
-  - The program, both licences, the logo and every icon size are checked before anything is built (`AppFiles::check`).
+  - The program, both licences, the logo, every icon size and the Windows icon file are checked before anything is built (`LauncherFiles::check`).
+- **Each format is one file under `crates/packager/src/formats/` that exports its `FORMAT`: its `Kind`, the system it builds on and its build function.**
+  - `Kind::format` maps every variant with one exhaustive `match`, so a variant with no format does not compile; there is no other list of formats.
+  - `clap` reads `--formats` into `Kind`s by the names `Kind` derives, and refuses any other name by listing the valid ones.
+  - What only one system needs and no single format owns lives in that system's module: `linux`, `macos` or `windows`.
 - **The identifiers in `crates/core/src/identity.rs` are what an installed copy is registered under.** The desktop entry's file name, the bundle identifier, the Windows client and the Windows class each format writes come from there, and each system's list of installed browsers leaves the launcher out by the same identifier.
   - Changing one leaves every copy installed under the old one registered, and listed as a browser by a newer launcher.
 - **Each package registers the launcher as a web browser for `http` and `https`; none makes it the default or claims a file type**, so the person chooses it.
@@ -51,13 +56,14 @@ How a person installs, chooses the launcher as the default browser and renders t
 - **The Windows installer installs for the current user into `%LOCALAPPDATA%\Programs\Browser Launcher` and asks for no administrator rights.**
   - `crates/packager/src/windows/tests.rs` keeps the uninstaller's removals in step with every file and registry value the installer writes, and every name the script uses defined.
 - **The icon's one source is `brand/logo.svg`, and `brand/icons` holds it rendered through librsvg at each size `ICON_SIZES` lists**, because ImageMagick draws its arc in facets; `README.md` holds the command that renders them again.
-  - The Windows icon file is assembled from those PNGs by `ico.rs` (`ICO_SIZES`, none above 256, since an icon entry stores its side in one byte), never rendered by hand; tests check that every `.ico` and iconset size is a rendered one.
+  - The Windows icon file, `brand/icons/browser-launcher.ico`, is committed, and `scripts/make-windows-icon.sh` assembles it again from those PNGs when the icon changes, each stored whole, none above 256 since an icon entry stores its side in one byte.
+  - A test checks that each image in the committed file is byte for byte the PNG of its size, at the sizes the script lists, and that every iconset size is a rendered one.
 - **Everything the program embeds from another project travels with its licence** (`NOTICES`): every package places each notice beside the project's `LICENSE` under a name of its own ([window.md](window.md)).
   - The notices are the font's OFL, Chromium's BSD licence for the icon of its placeholder avatar and its logo, and the MPL 2.0 text for Mozilla's avatar drawings, whose files carry its header.
   - They go in the Linux licence folder, the app bundle's `Resources` and the Windows install folder, whose uninstaller removes each; the rpm's `License` and the pacman package's `license` name each licence beside the project's (`licences`).
 - **`app` names an operating system in two places, both for the Windows program, and nowhere else.**
-  - `crates/app/build.rs` embeds the icon in a Windows program, which shows it on the window and the taskbar, and does nothing for another target; the installer places the same file beside the program for the shortcut and the uninstall entry.
-  - The build script compiles `crates/packager/src/ico.rs` through `#[path]`, so `ico.rs` uses nothing but `std`; it writes the icon and a resource script into `OUT_DIR`, and `embed-resource` compiles them with the Windows SDK's resource compiler.
+  - `crates/app/build.rs` embeds the committed icon file in a Windows program, which shows it on the window and the taskbar, and does nothing for another target; the installer places the same file beside the program for the shortcut and the uninstall entry.
+  - The build script writes a resource script naming the committed file into `OUT_DIR`, and `embed-resource` compiles it with the Windows SDK's resource compiler.
   - The `windows_subsystem` attribute on `crates/app/src/main.rs` makes the release program a GUI program that opens no console; a debug build keeps its console for its output.
 - **Release builds are stripped and use thin LTO** (`[profile.release]`).
 - **The packaging tools are pinned in `.github/workflows/release.yml`.** NSIS, appimagetool and the AppImage runtime are downloaded by URL and checked by sha256, and a new version changes both together; the Linux tools come from Ubuntu's packages, `objdump` through binutils.
@@ -75,7 +81,7 @@ How a person installs, chooses the launcher as the default browser and renders t
 - **The macOS and Windows packages are built by the release workflow only.**
   - The tests read the `Info.plist`, the installer script and its registry entries as text on every system, and build and read back the deb on Linux.
   - `cargo test -p browser-launcher-packager -- --ignored` builds the rpm and the pacman package, and runs in CI's Linux job.
-  - No test installs a package or builds the AppImage, the app bundle, the disk image or the NSIS installer, and the icon `crates/app/build.rs` embeds is built only by CI's Windows jobs.
+  - No test installs a package or builds the AppImage, the app bundle, the disk image or the NSIS installer, and the icon `crates/app/build.rs` embeds is compiled into the program only by CI's Windows jobs.
 - **No program is code signed**: the macOS app carries an ad-hoc signature and the Windows installer none; `README.md` tells a person how each system lets them through.
 - **Whether macOS offers the launcher as a default browser on URL schemes alone is unconfirmed.**
 - **The per-user `RegisteredApplications` key is unconfirmed**: Microsoft's documentation names only the machine-wide one.

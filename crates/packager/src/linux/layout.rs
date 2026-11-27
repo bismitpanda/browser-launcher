@@ -2,12 +2,11 @@ use std::path::{Path, PathBuf};
 
 use browser_launcher_core::identity::{APP_ID, PROGRAM};
 
-use crate::app::{AppFiles, ICON_SIZES, LICENSE_FILE, desktop_entry};
-use crate::tools::{ToolError, copy, io_error, set_mode, write};
+use crate::launcher::{ICON_SIZES, LICENSE_FILE, LauncherFiles};
+use crate::linux::desktop_entry::desktop_entry;
+use crate::tools::{FILE_MODE, PROGRAM_MODE, ToolError, copy, io_error, set_mode, write};
 
-pub const PROGRAM_MODE: u32 = 0o755;
-pub const FILE_MODE: u32 = 0o644;
-pub const DIR_MODE: u32 = 0o755;
+const DIR_MODE: u32 = 0o755;
 
 #[must_use]
 pub fn program_path() -> String {
@@ -27,23 +26,23 @@ fn place(root: &Path, install: &str) -> PathBuf {
     root.join(install.trim_start_matches('/'))
 }
 
-pub fn stage_linux(app: &AppFiles, root: &Path) -> Result<Vec<String>, ToolError> {
+pub fn stage_linux(launcher: &LauncherFiles, root: &Path) -> Result<Vec<String>, ToolError> {
     let mut owned = Vec::new();
     let mut put = |source: &Path, install: String, mode: u32| {
         copy(source, &place(root, &install), mode)?;
         owned.push(install);
         Ok::<(), ToolError>(())
     };
-    put(&app.program, program_path(), PROGRAM_MODE)?;
+    put(&launcher.program, program_path(), PROGRAM_MODE)?;
     for size in ICON_SIZES {
         put(
-            &app.icon(size),
+            &launcher.icon(size),
             format!("/usr/share/icons/hicolor/{size}x{size}/apps/{APP_ID}.png"),
             FILE_MODE,
         )?;
     }
     put(
-        &app.logo(),
+        &launcher.logo(),
         format!("/usr/share/icons/hicolor/scalable/apps/{APP_ID}.svg"),
         FILE_MODE,
     )?;
@@ -51,7 +50,9 @@ pub fn stage_linux(app: &AppFiles, root: &Path) -> Result<Vec<String>, ToolError
     write(&place(root, &desktop), desktop_entry())?;
     set_mode(&place(root, &desktop), FILE_MODE)?;
     owned.push(desktop);
-    for (source, name) in std::iter::once((app.license(), LICENSE_FILE)).chain(app.notices()) {
+    for (source, name) in
+        std::iter::once((launcher.license(), LICENSE_FILE)).chain(launcher.notices())
+    {
         copy(
             &source,
             &place(root, &format!("{}/{name}", licence_dir())),

@@ -1,0 +1,38 @@
+use std::path::Path;
+
+use browser_launcher_core::identity::{PRODUCT, WINDOWS_CLASS, WINDOWS_CLIENT};
+
+use crate::launcher::{LICENSE_FILE, NOTICES, PUBLISHER, SUMMARY, VERSION, WINDOWS_ICON};
+use crate::target::Target;
+use crate::windows::program_name;
+
+#[must_use]
+pub fn defines(
+    target: &Target,
+    stage: &Path,
+    license: &Path,
+    out_file: &Path,
+) -> Vec<(String, String)> {
+    [
+        ("PRODUCT", PRODUCT.to_owned()),
+        ("PROGRAM", program_name(target)),
+        ("CLIENT", WINDOWS_CLIENT.to_owned()),
+        ("CLASS", WINDOWS_CLASS.to_owned()),
+        ("VERSION", VERSION.to_owned()),
+        ("PUBLISHER", PUBLISHER.to_owned()),
+        ("SUMMARY", SUMMARY.to_owned()),
+        ("ICON", WINDOWS_ICON.to_owned()),
+        ("LICENSE_NAME", LICENSE_FILE.to_owned()),
+        ("STAGE", stage.to_string_lossy().into_owned()),
+        ("LICENSE_FILE", license.to_string_lossy().into_owned()),
+        ("OUTFILE", out_file.to_string_lossy().into_owned()),
+    ]
+    .into_iter()
+    .chain(
+        NOTICES
+            .iter()
+            .map(|notice| (notice.define, notice.file.to_owned())),
+    )
+    .map(|(name, value)| (name.to_owned(), value))
+    .collect()
+}
