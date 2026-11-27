@@ -4,10 +4,11 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use browser_launcher_packager::formats::{deb, nsis};
 use browser_launcher_packager::launcher::{ICON_SIZES, LauncherError};
 use browser_launcher_packager::linux::desktop_entry::desktop_entry;
 use browser_launcher_packager::target::Os;
-use browser_launcher_packager::{Kind, LauncherFiles, PackagerError, Tools, package};
+use browser_launcher_packager::{Bundle, Kind, LauncherFiles, PackagerError, package};
 
 const FILES: [&str; 15] = [
     "-rwxr-xr-x usr/bin/browser-launcher",
@@ -26,6 +27,10 @@ const FILES: [&str; 15] = [
     "-rw-r--r-- usr/share/licenses/browser-launcher/LICENSE",
     "-rw-r--r-- usr/share/licenses/browser-launcher/MOZILLA-LICENSE-MPL.txt",
 ];
+
+const PACKAGER: &str = "Wren Halloway <wren@kestrel.example>";
+const URL: &str = "https://kestrel.example/launcher";
+const RPM_URL: &str = "https://kestrel.example/launcher?q=%7Bnil%7D";
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -66,16 +71,24 @@ fn fixture(dir: &Path) -> LauncherFiles {
     }
 }
 
-fn packaged_from_relative_paths(dir: &Path, format: &str) -> Vec<PathBuf> {
+fn packaged_from_relative_paths(dir: &Path, format: &[&str]) -> Vec<PathBuf> {
     fixture(dir);
     let printed = output(
         Command::new(env!("CARGO_BIN_EXE_browser-launcher-packager"))
             .current_dir(dir)
-            .args(["--program", "bin/stand-in", "--target-triple"])
+            .args(["bundle", "--program", "bin/stand-in", "--target-triple"])
             .arg(triple())
-            .args(["--root", "root", "--out", "out", "--formats", format]),
+            .args(["--root", "root", "--out", "out"])
+            .args(format),
     );
     printed.lines().map(PathBuf::from).collect()
+}
+
+fn deb_options() -> Bundle {
+    Bundle::Deb(deb::Options {
+        packager: PACKAGER.parse().unwrap(),
+        url: URL.parse().unwrap(),
+    })
 }
 
 fn expected_files() -> BTreeSet<String> {
@@ -138,7 +151,7 @@ fn debian_arch() -> &'static str {
 #[test]
 fn the_deb_built_from_relative_paths_installs_the_program_the_entry_the_icons_and_the_licence() {
     let dir = tempfile::tempdir().unwrap();
-    let made = packaged_from_relative_paths(dir.path(), "deb");
+    let made = packaged_from_relative_paths(dir.path(), &["deb", "--packager", PACKAGER]);
     let deb = one_ending(&made, ".deb");
 
     let listing = output(Command::new("dpkg-deb").arg("-c").arg(&deb));
@@ -163,13 +176,7 @@ fn the_deb_built_from_relative_paths_installs_the_program_the_entry_the_icons_an
 fn the_deb_control_fields_name_the_package_and_each_library_package() {
     let dir = tempfile::tempdir().unwrap();
     let launcher = fixture(dir.path());
-    let made = package(
-        &launcher,
-        &[Kind::Deb],
-        &Tools::default(),
-        &dir.path().join("out"),
-    )
-    .unwrap();
+    let made = package(&launcher, &deb_options(), &dir.path().join("out")).unwrap();
     let deb = one_ending(&made, ".deb");
 
     let fields = output(Command::new("dpkg-deb").arg("-f").arg(&deb).args([
@@ -180,6 +187,7 @@ fn the_deb_control_fields_name_the_package_and_each_library_package() {
         "Depends",
         "Section",
         "Priority",
+        "Homepage",
     ]));
 
     assert_eq!(
@@ -188,11 +196,12 @@ fn the_deb_control_fields_name_the_package_and_each_library_package() {
             "Package: browser-launcher\n\
              Version: {}\n\
              Architecture: {}\n\
-             Maintainer: Bismit Panda\n\
+             Maintainer: Wren Halloway <wren@kestrel.example>\n\
              Depends: libc6 (>= {}), libegl1, libgcc-s1, libvulkan1, libwayland-client0, libwayland-egl1, \
              libxcb1, libxkbcommon-x11-0, libxkbcommon0\n\
              Section: web\n\
-             Priority: optional\n",
+             Priority: optional\n\
+             Homepage: https://kestrel.example/launcher\n",
             env!("CARGO_PKG_VERSION"),
             debian_arch(),
             stand_in_glibc()
@@ -204,13 +213,7 @@ fn the_deb_control_fields_name_the_package_and_each_library_package() {
 fn the_deb_installs_the_desktop_entry_and_the_program_as_given() {
     let dir = tempfile::tempdir().unwrap();
     let launcher = fixture(dir.path());
-    let made = package(
-        &launcher,
-        &[Kind::Deb],
-        &Tools::default(),
-        &dir.path().join("out"),
-    )
-    .unwrap();
+    let made = package(&launcher, &deb_options(), &dir.path().join("out")).unwrap();
     let deb = one_ending(&made, ".deb");
     let unpacked = dir.path().join("unpacked");
 
@@ -231,8 +234,19 @@ fn the_deb_installs_the_desktop_entry_and_the_program_as_given() {
 #[ignore = "needs rpmbuild; CI's Linux job installs it and runs the ignored packager tests"]
 fn the_rpm_built_from_relative_paths_installs_the_same_files_and_requires_each_library() {
     let dir = tempfile::tempdir().unwrap();
-    let made = packaged_from_relative_paths(dir.path(), "rpm");
-    let rpm = one_ending(&made, ".rpm");
+    let made = packaged_from_relative_paths(
+        dir.path(),
+        &[
+            "rpm",
+            "--packager",
+            PACKAGER,
+            "--url",
+            RPM_URL,
+            "--revision",
+            "3",
+        ],
+    );
+    let rpm = one_ending(&made, &format!("-3.{}.rpm", std::env::consts::ARCH));
 
     let listing = output(
         Command::new("rpm")
@@ -249,7 +263,7 @@ fn the_rpm_built_from_relative_paths_installs_the_same_files_and_requires_each_l
             .args([
                 "-qp",
                 "--queryformat",
-                "%{NAME} %{VERSION} %{RELEASE} %{ARCH} %{LICENSE}",
+                "%{NAME} %{VERSION} %{RELEASE} %{ARCH} %{LICENSE}\n%{PACKAGER}\n%{URL}\n%{VENDOR}",
             ])
             .arg(&rpm),
     );
@@ -281,7 +295,10 @@ fn the_rpm_built_from_relative_paths_installs_the_same_files_and_requires_each_l
     assert_eq!(
         header,
         format!(
-            "browser-launcher {} 1 {} GPL-3.0-or-later AND OFL-1.1 AND BSD-3-Clause AND MPL-2.0",
+            "browser-launcher {} 3 {} GPL-3.0-or-later AND OFL-1.1 AND BSD-3-Clause AND MPL-2.0\n\
+             Wren Halloway <wren@kestrel.example>\n\
+             https://kestrel.example/launcher?q=%7Bnil%7D\n\
+             Bismit Panda",
             env!("CARGO_PKG_VERSION"),
             std::env::consts::ARCH
         )
@@ -292,8 +309,19 @@ fn the_rpm_built_from_relative_paths_installs_the_same_files_and_requires_each_l
 #[ignore = "needs makepkg, fakeroot and bsdtar; CI's Linux job installs them and runs the ignored packager tests"]
 fn the_pacman_package_built_from_relative_paths_installs_the_same_files_and_its_dependencies() {
     let dir = tempfile::tempdir().unwrap();
-    let made = packaged_from_relative_paths(dir.path(), "pacman");
-    let pacman = one_ending(&made, ".pkg.tar.zst");
+    let made = packaged_from_relative_paths(
+        dir.path(),
+        &[
+            "pacman",
+            "--packager",
+            PACKAGER,
+            "--url",
+            URL,
+            "--revision",
+            "3",
+        ],
+    );
+    let pacman = one_ending(&made, &format!("-3-{}.pkg.tar.zst", std::env::consts::ARCH));
 
     let listing = output(Command::new("bsdtar").arg("-tvf").arg(&pacman));
     let info = output(
@@ -325,6 +353,17 @@ fn the_pacman_package_built_from_relative_paths_installs_the_same_files_and_its_
             .collect::<Vec<_>>(),
         ["GPL-3.0-or-later", "OFL-1.1", "BSD-3-Clause", "MPL-2.0"]
     );
+    assert_eq!(
+        ["pkgver", "url", "packager"].map(|field| info
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("{field} = ")))
+            .unwrap_or_else(|| panic!("no {field} in {info}"))),
+        [
+            format!("{}-3", env!("CARGO_PKG_VERSION")).as_str(),
+            "https://kestrel.example/launcher",
+            "Wren Halloway <wren@kestrel.example>"
+        ]
+    );
 }
 
 #[test]
@@ -333,7 +372,14 @@ fn a_format_for_another_system_is_refused_before_anything_is_built() {
     let launcher = fixture(dir.path());
     let out = dir.path().join("out");
 
-    let refused = package(&launcher, &[Kind::Deb, Kind::Nsis], &Tools::default(), &out);
+    let refused = package(
+        &launcher,
+        &Bundle::Nsis(nsis::Options {
+            url: URL.parse().unwrap(),
+            sign_command: None,
+        }),
+        &out,
+    );
 
     assert!(
         matches!(
@@ -354,24 +400,6 @@ fn a_format_for_another_system_is_refused_before_anything_is_built() {
 }
 
 #[test]
-fn the_appimage_is_refused_without_its_tools() {
-    let dir = tempfile::tempdir().unwrap();
-    let launcher = fixture(dir.path());
-
-    let refused = package(
-        &launcher,
-        &[Kind::AppImage],
-        &Tools::default(),
-        &dir.path().join("out"),
-    );
-
-    assert!(
-        matches!(refused, Err(PackagerError::AppImageToolsMissing)),
-        "{refused:?}"
-    );
-}
-
-#[test]
 fn a_missing_program_is_named_before_anything_is_built() {
     let dir = tempfile::tempdir().unwrap();
     let launcher = LauncherFiles {
@@ -380,7 +408,7 @@ fn a_missing_program_is_named_before_anything_is_built() {
     };
     let out = dir.path().join("out");
 
-    let refused = package(&launcher, &[Kind::Deb], &Tools::default(), &out);
+    let refused = package(&launcher, &deb_options(), &out);
 
     assert!(
         matches!(&refused, Err(PackagerError::Launcher(LauncherError::Missing(path))) if *path == launcher.program),

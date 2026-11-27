@@ -3,6 +3,7 @@ use std::path::Path;
 
 use super::defines::defines;
 use super::*;
+use crate::formats::nsis::Options;
 use crate::launcher::{LICENSE_FILE, LauncherFiles, WINDOWS_ICON};
 
 const NSIS_MACROS: [&str; 1] = ["GetSize"];
@@ -11,15 +12,27 @@ fn target() -> Target {
     Target::parse("x86_64-pc-windows-msvc").unwrap()
 }
 
-fn all_defines() -> BTreeMap<String, String> {
-    let mut known: BTreeMap<String, String> = defines(
+fn options(sign_command: Option<&str>) -> Options {
+    Options {
+        url: "https://kestrel.example/launcher".parse().unwrap(),
+        sign_command: sign_command.map(str::to_owned),
+    }
+}
+
+fn defined(options: &Options) -> BTreeMap<String, String> {
+    defines(
         &target(),
         Path::new(r"C:\work\stage"),
         Path::new(r"C:\repo\LICENSE"),
         Path::new(r"C:\out\setup.exe"),
+        options,
     )
     .into_iter()
-    .collect();
+    .collect()
+}
+
+fn all_defines() -> BTreeMap<String, String> {
+    let mut known = defined(&options(Some(r#"signer sign "%1""#)));
     for line in NSIS_SCRIPT.lines() {
         let Some(rest) = line.strip_prefix("!define ") else {
             continue;
@@ -92,6 +105,45 @@ fn the_browser_registration_writes_the_class_the_client_its_capabilities_and_the
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0x1003, p 0, p 0)'
 "#
     );
+}
+
+#[test]
+fn the_uninstall_entry_links_to_the_project_url() {
+    assert!(section("Install").contains(
+        r#"  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Browser Launcher" "URLInfoAbout" "https://kestrel.example/launcher"
+"#
+    ));
+}
+
+#[test]
+fn a_dollar_in_the_url_reaches_the_uninstall_entry_as_itself() {
+    let defined = defined(&Options {
+        url: "https://kestrel.example/$INSTDIR".parse().unwrap(),
+        sign_command: None,
+    });
+    assert_eq!(
+        defined.get("URL").map(String::as_str),
+        Some("https://kestrel.example/$$INSTDIR")
+    );
+}
+
+#[test]
+fn the_installer_and_its_uninstaller_are_signed_by_the_command_given() {
+    assert!(
+        NSIS_SCRIPT
+            .contains("!ifdef SIGN\n  !finalize '${SIGN}'\n  !uninstfinalize '${SIGN}'\n!endif\n")
+    );
+    assert_eq!(
+        defined(&options(Some(r#"signer sign "%1""#)))
+            .get("SIGN")
+            .map(String::as_str),
+        Some(r#"signer sign "%1""#)
+    );
+}
+
+#[test]
+fn nothing_is_signed_when_no_signing_command_is_given() {
+    assert!(!defined(&options(None)).contains_key("SIGN"));
 }
 
 #[test]

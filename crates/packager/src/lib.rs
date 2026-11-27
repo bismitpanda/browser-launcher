@@ -6,5 +6,5 @@ pub mod target;
 pub mod tools;
 pub mod windows;
 
-pub use formats::{Format, Kind, PackagerError, Tools, package};
+pub use formats::{Bundle, Format, Kind, PackagerError, package};
 pub use launcher::LauncherFiles;

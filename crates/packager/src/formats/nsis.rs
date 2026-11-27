@@ -3,8 +3,8 @@ use std::process::Command;
 
 use browser_launcher_core::identity::PROGRAM;
 
-use crate::formats::{Format, Kind, PackagerError, Tools};
-use crate::launcher::{LICENSE_FILE, LauncherFiles, VERSION, WINDOWS_ICON};
+use crate::formats::{Format, Kind, PackagerError};
+use crate::launcher::{LICENSE_FILE, LauncherFiles, ProjectUrl, URL, VERSION, WINDOWS_ICON};
 use crate::target::{Os, Target};
 use crate::tools::{FILE_MODE, PROGRAM_MODE, ToolError, copy, fresh_dir, remove_dir, run, write};
 use crate::windows::defines::defines;
@@ -13,8 +13,17 @@ use crate::windows::{NSIS_SCRIPT, program_name};
 pub const FORMAT: Format = Format {
     kind: Kind::Nsis,
     os: Os::Windows,
-    build,
 };
+
+#[derive(Debug, Clone, clap::Args)]
+pub struct Options {
+    #[arg(long, value_name = "URL", default_value = URL)]
+    #[doc = "The project's web address, starting with http:// or https://, shown in the installed program's entry"]
+    pub url: ProjectUrl,
+    #[arg(long, value_name = "COMMAND")]
+    #[doc = "A command that signs a file named by %1, run on the installer and its uninstaller; when not given, neither is signed"]
+    pub sign_command: Option<String>,
+}
 
 fn stage(launcher: &LauncherFiles, target: &Target, into: &Path) -> Result<(), ToolError> {
     copy(
@@ -33,10 +42,10 @@ fn stage(launcher: &LauncherFiles, target: &Target, into: &Path) -> Result<(), T
     )
 }
 
-fn build(
+pub fn build(
     launcher: &LauncherFiles,
     target: &Target,
-    _tools: &Tools,
+    options: &Options,
     out: &Path,
 ) -> Result<Vec<PathBuf>, PackagerError> {
     let work = fresh_dir(&out.join(".nsis"))?;
@@ -50,7 +59,7 @@ fn build(
     ));
     let mut command = Command::new("makensis");
     command.args(["-V2", "-INPUTCHARSET", "UTF8"]);
-    for (name, value) in defines(target, &staged, &launcher.license(), &made) {
+    for (name, value) in defines(target, &staged, &launcher.license(), &made, options) {
         command.arg(format!("-D{name}={value}"));
     }
     run(command.arg(&script))?;

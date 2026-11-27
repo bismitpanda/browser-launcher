@@ -3,7 +3,7 @@ use std::process::Command;
 
 use browser_launcher_core::identity::{PRODUCT, PROGRAM};
 
-use crate::formats::{Format, Kind, PackagerError, Tools, app};
+use crate::formats::{Format, Kind, PackagerError, app};
 use crate::launcher::{LauncherFiles, VERSION};
 use crate::target::{Os, Target};
 use crate::tools::{ToolError, fresh_dir, remove_dir, run, symlink};
@@ -11,8 +11,9 @@ use crate::tools::{ToolError, fresh_dir, remove_dir, run, symlink};
 pub const FORMAT: Format = Format {
     kind: Kind::Dmg,
     os: Os::Macos,
-    build,
 };
+
+pub type Options = app::Options;
 
 fn disk_image(bundle: &Path, target: &Target, out: &Path) -> Result<PathBuf, ToolError> {
     let work = fresh_dir(&out.join(".dmg"))?;
@@ -30,13 +31,16 @@ fn disk_image(bundle: &Path, target: &Target, out: &Path) -> Result<PathBuf, Too
     Ok(made)
 }
 
-fn build(
+pub fn build(
     launcher: &LauncherFiles,
     target: &Target,
-    _tools: &Tools,
+    options: &Options,
     out: &Path,
 ) -> Result<Vec<PathBuf>, PackagerError> {
-    let bundle = app::bundle(launcher, out)?;
+    let bundle = app::bundle(launcher, options, out)?;
     let dmg = disk_image(&bundle, target, out)?;
+    if let Some(identity) = &options.sign_identity {
+        app::codesign(&dmg, identity)?;
+    }
     Ok(vec![bundle, dmg])
 }

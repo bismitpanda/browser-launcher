@@ -78,11 +78,18 @@ Installing the launcher makes it one of the browsers the system offers; nothing 
 
 ```bash
 cargo build --release -p browser-launcher-app
-cargo run -p browser-launcher-packager -- --program target/release/browser-launcher \
-  --target-triple x86_64-unknown-linux-gnu --root . --out dist --formats deb,rpm
+cargo run -p browser-launcher-packager -- bundle --program target/release/browser-launcher \
+  --target-triple x86_64-unknown-linux-gnu --root . --out dist deb --packager "Name <name@example.org>"
 ```
 
-`--formats` takes `deb`, `rpm`, `pacman` and `appimage` on Linux, `app` and `dmg` on macOS and `nsis` on Windows, and `--program` names `browser-launcher.exe` on Windows. Each format is built by its own tool, which must be on the `PATH`: `dpkg-deb`; `rpmbuild`; `makepkg` with `fakeroot` and `bsdtar`; `objdump`, which reads the glibc version the deb, the rpm and the pacman package require from the program; `ldd`, `patchelf` and the appimagetool and AppImage runtime named by `--appimagetool` and `--appimage-runtime`; `iconutil`, `codesign`, `ditto` and `hdiutil`; `makensis`. The release workflow, `.github/workflows/release.yml`, installs the Linux ones, `objdump` among them through binutils, from Ubuntu's packages and downloads NSIS and the AppImage tools at the versions it pins.
+Each run builds one format: what every format takes comes after `bundle`, then the format's name and its own flags, which `bundle <format> --help` lists. The formats are `deb`, `rpm`, `pacman` and `appimage` on Linux, `app` and `dmg` on macOS and `nsis` on Windows, and `--program` names `browser-launcher.exe` on Windows.
+
+- The deb, the rpm and the pacman package need who packages them, `--packager "Name <address>"`, and write the project's address, the repository unless `--url` gives another; the rpm and the pacman package take `--revision`, 1 unless given.
+- The app and the disk image name the oldest macOS they run on, read from the program unless `--minimum-system-version` gives it; `--sign-identity` signs them with an identity from the keychain instead of the app's ad-hoc signature.
+- The Windows installer writes the project's address into its uninstall entry, from `--url` too, and `--sign-command` signs it and its uninstaller with a command that takes the file as `%1`.
+- Neither signing flag has been tried.
+
+Each format is built by its own tool, which must be on the `PATH`: `dpkg-deb`; `rpmbuild`; `makepkg` with `fakeroot` and `bsdtar`; `objdump`, which reads the glibc version the deb, the rpm and the pacman package require from the program; `ldd`, `patchelf` and the appimagetool and AppImage runtime named by `--appimagetool` and `--runtime`; `iconutil`, `codesign`, `otool`, which reads the oldest macOS the program runs on, `ditto` and `hdiutil`; `makensis`. The release workflow, `.github/workflows/release.yml`, installs the Linux ones, `objdump` among them through binutils, from Ubuntu's packages and downloads NSIS and the AppImage tools at the versions it pins; it takes the packager from the repository variable `PACKAGER`.
 
 The icon's one source is `brand/logo.svg`, and `brand/icons/` holds it rendered through librsvg at each size `ICON_SIZES` in `crates/packager/src/launcher.rs` lists. Render them all again with:
 

@@ -31,7 +31,7 @@ jobs:
           - name: Linux x64
             os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-            formats: deb,rpm,pacman,appimage
+            formats: deb rpm pacman appimage
           - name: macOS Apple Silicon
             os: macos-latest
             target: aarch64-apple-darwin
@@ -88,18 +88,31 @@ jobs:
       - name: Build the release program
         run: cargo build --release --locked -p browser-launcher-app
       - name: Build the installers
+        env:
+          PACKAGER: ${{ vars.PACKAGER }}
         run: |
           program=target/release/browser-launcher
-          tools=()
           if [ "$RUNNER_OS" = Windows ]; then
             program="$program.exe"
           fi
-          if [ "$RUNNER_OS" = Linux ]; then
-            tools=(--appimagetool "$RUNNER_TEMP/appimagetool" --appimage-runtime "$RUNNER_TEMP/appimage-runtime")
-          fi
-          cargo run --locked -p browser-launcher-packager -- \
-            --program "$program" --target-triple "${{ matrix.target }}" --root . --out dist \
-            --formats "${{ matrix.formats }}" "${tools[@]}"
+          for format in ${{ matrix.formats }}; do
+            flags=()
+            case "$format" in
+              deb | rpm | pacman)
+                if [ -z "$PACKAGER" ]; then
+                  echo "The repository variable PACKAGER is not set; set it to \"Name <address>\"" >&2
+                  exit 1
+                fi
+                flags=(--packager "$PACKAGER")
+                ;;
+              appimage)
+                flags=(--appimagetool "$RUNNER_TEMP/appimagetool" --runtime "$RUNNER_TEMP/appimage-runtime")
+                ;;
+            esac
+            cargo run --locked -p browser-launcher-packager -- bundle \
+              --program "$program" --target-triple "${{ matrix.target }}" --root . --out dist \
+              "$format" "${flags[@]}"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: browser-launcher-${{ matrix.target }}

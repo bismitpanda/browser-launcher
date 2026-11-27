@@ -2,6 +2,7 @@ use browser_launcher_core::identity::{BUNDLE_ID, PRODUCT, PROGRAM};
 use plist::{Dictionary, Value};
 
 use crate::launcher::{COPYRIGHT, VERSION};
+use crate::macos::version::MacosVersion;
 
 const URL_SCHEMES: [&str; 2] = ["http", "https"];
 
@@ -19,7 +20,7 @@ fn dictionary(entries: Vec<(&str, Value)>) -> Value {
 }
 
 #[must_use]
-pub fn info_plist() -> Value {
+pub fn info_plist(minimum: &MacosVersion) -> Value {
     dictionary(vec![
         ("CFBundleDevelopmentRegion", text("en")),
         ("CFBundleDisplayName", text(PRODUCT)),
@@ -42,7 +43,26 @@ pub fn info_plist() -> Value {
             ])]),
         ),
         ("CFBundleVersion", text(VERSION)),
+        ("LSMinimumSystemVersion", text(&minimum.to_string())),
         ("NSHighResolutionCapable", Value::Boolean(true)),
         ("NSHumanReadableCopyright", text(COPYRIGHT)),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_property_list_names_the_oldest_macos_the_app_runs_on() {
+        let minimum: MacosVersion = "12.3".parse().unwrap();
+        let plist = info_plist(&minimum);
+        assert_eq!(
+            plist
+                .as_dictionary()
+                .and_then(|entries| entries.get("LSMinimumSystemVersion"))
+                .and_then(Value::as_string),
+            Some("12.3")
+        );
+    }
 }

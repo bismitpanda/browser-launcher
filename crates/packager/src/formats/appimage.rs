@@ -4,7 +4,7 @@ use std::process::Command;
 
 use browser_launcher_core::identity::{APP_ID, PROGRAM};
 
-use crate::formats::{Format, Kind, PackagerError, Tools};
+use crate::formats::{Format, Kind, PackagerError};
 use crate::launcher::{LauncherFiles, VERSION};
 use crate::linux::desktop_entry::desktop_entry;
 use crate::linux::layout::{program_path, stage_linux};
@@ -17,7 +17,6 @@ use crate::tools::{
 pub const FORMAT: Format = Format {
     kind: Kind::AppImage,
     os: Os::Linux,
-    build,
 };
 
 const BASE_SYSTEM: [&str; 13] = [
@@ -48,9 +47,13 @@ pub enum AppImageError {
     Tool(#[from] ToolError),
 }
 
-#[derive(Debug, Clone)]
-pub struct AppImageTools {
+#[derive(Debug, Clone, clap::Args)]
+pub struct Options {
+    #[arg(long, value_name = "PATH")]
+    #[doc = "The appimagetool program"]
     pub appimagetool: PathBuf,
+    #[arg(long, value_name = "PATH")]
+    #[doc = "The runtime each appimage starts with"]
     pub runtime: PathBuf,
 }
 
@@ -119,7 +122,7 @@ fn set_runpath(file: &Path, runpath: &str) -> Result<(), ToolError> {
 fn appimage(
     launcher: &LauncherFiles,
     target: &Target,
-    tools: &AppImageTools,
+    tools: &Options,
     out: &Path,
 ) -> Result<PathBuf, AppImageError> {
     let work = fresh_dir(&out.join(".appimage"))?;
@@ -158,17 +161,13 @@ fn appimage(
     Ok(made)
 }
 
-fn build(
+pub fn build(
     launcher: &LauncherFiles,
     target: &Target,
-    tools: &Tools,
+    options: &Options,
     out: &Path,
 ) -> Result<Vec<PathBuf>, PackagerError> {
-    let tools = tools
-        .appimage
-        .as_ref()
-        .ok_or(PackagerError::AppImageToolsMissing)?;
-    Ok(vec![appimage(launcher, target, tools, out)?])
+    Ok(vec![appimage(launcher, target, options, out)?])
 }
 
 #[cfg(test)]

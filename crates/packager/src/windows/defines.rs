@@ -2,6 +2,7 @@ use std::path::Path;
 
 use browser_launcher_core::identity::{PRODUCT, WINDOWS_CLASS, WINDOWS_CLIENT};
 
+use crate::formats::nsis::Options;
 use crate::launcher::{LICENSE_FILE, NOTICES, PUBLISHER, SUMMARY, VERSION, WINDOWS_ICON};
 use crate::target::Target;
 use crate::windows::program_name;
@@ -12,6 +13,7 @@ pub fn defines(
     stage: &Path,
     license: &Path,
     out_file: &Path,
+    options: &Options,
 ) -> Vec<(String, String)> {
     [
         ("PRODUCT", PRODUCT.to_owned()),
@@ -21,6 +23,7 @@ pub fn defines(
         ("VERSION", VERSION.to_owned()),
         ("PUBLISHER", PUBLISHER.to_owned()),
         ("SUMMARY", SUMMARY.to_owned()),
+        ("URL", options.url.as_str().replace('$', "$$")),
         ("ICON", WINDOWS_ICON.to_owned()),
         ("LICENSE_NAME", LICENSE_FILE.to_owned()),
         ("STAGE", stage.to_string_lossy().into_owned()),
@@ -32,6 +35,12 @@ pub fn defines(
         NOTICES
             .iter()
             .map(|notice| (notice.define, notice.file.to_owned())),
+    )
+    .chain(
+        options
+            .sign_command
+            .iter()
+            .map(|command| ("SIGN", command.clone())),
     )
     .map(|(name, value)| (name.to_owned(), value))
     .collect()

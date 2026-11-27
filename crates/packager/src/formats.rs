@@ -1,7 +1,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use clap::ValueEnum;
+use clap::{Subcommand, ValueEnum};
 
 use crate::launcher::{LauncherError, LauncherFiles};
 use crate::macos::MacosError;
@@ -16,7 +16,7 @@ pub mod nsis;
 pub mod pacman;
 pub mod rpm;
 
-use appimage::{AppImageError, AppImageTools};
+use appimage::AppImageError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PackagerError {
@@ -26,8 +26,6 @@ pub enum PackagerError {
         builds_on: Os,
         here: Os,
     },
-    #[error("the appimage format needs --appimagetool and --appimage-runtime")]
-    AppImageToolsMissing,
     #[error("{path} cannot be made absolute against the current folder: {source}")]
     NotAbsolute {
         path: PathBuf,
@@ -45,7 +43,7 @@ pub enum PackagerError {
     Macos(#[from] MacosError),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 #[value(rename_all = "lower")]
 pub enum Kind {
     Deb,
@@ -79,28 +77,61 @@ impl fmt::Display for Kind {
     }
 }
 
-pub type Build = fn(&LauncherFiles, &Target, &Tools, &Path) -> Result<Vec<PathBuf>, PackagerError>;
-
 #[derive(Clone, Copy)]
 pub struct Format {
     pub kind: Kind,
     pub os: Os,
-    pub build: Build,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct Tools {
-    pub appimage: Option<AppImageTools>,
+#[derive(Debug, Clone, Subcommand)]
+pub enum Bundle {
+    #[doc = "A Debian package, built with dpkg-deb"]
+    Deb(deb::Options),
+    #[doc = "An RPM package, built with rpmbuild"]
+    Rpm(rpm::Options),
+    #[doc = "An Arch Linux package, built with makepkg"]
+    Pacman(pacman::Options),
+    #[command(name = "appimage")]
+    #[doc = "An appimage, built with appimagetool"]
+    AppImage(appimage::Options),
+    #[doc = "A macOS app"]
+    App(app::Options),
+    #[doc = "A macOS disk image holding the app, which it builds too"]
+    Dmg(dmg::Options),
+    #[doc = "A Windows installer, built with makensis"]
+    Nsis(nsis::Options),
 }
 
-fn plan(kinds: &[Kind]) -> Vec<Kind> {
-    let mut planned: Vec<Kind> = kinds.to_vec();
-    planned.sort_unstable();
-    planned.dedup();
-    if planned.contains(&Kind::Dmg) {
-        planned.retain(|kind| *kind != Kind::App);
+impl Bundle {
+    #[must_use]
+    pub const fn kind(&self) -> Kind {
+        match self {
+            Self::Deb(_) => Kind::Deb,
+            Self::Rpm(_) => Kind::Rpm,
+            Self::Pacman(_) => Kind::Pacman,
+            Self::AppImage(_) => Kind::AppImage,
+            Self::App(_) => Kind::App,
+            Self::Dmg(_) => Kind::Dmg,
+            Self::Nsis(_) => Kind::Nsis,
+        }
     }
-    planned
+
+    fn build(
+        &self,
+        launcher: &LauncherFiles,
+        target: &Target,
+        out: &Path,
+    ) -> Result<Vec<PathBuf>, PackagerError> {
+        match self {
+            Self::Deb(options) => deb::build(launcher, target, options, out),
+            Self::Rpm(options) => rpm::build(launcher, target, options, out),
+            Self::Pacman(options) => pacman::build(launcher, target, options, out),
+            Self::AppImage(options) => appimage::build(launcher, target, options, out),
+            Self::App(options) => app::build(launcher, options, out),
+            Self::Dmg(options) => dmg::build(launcher, target, options, out),
+            Self::Nsis(options) => nsis::build(launcher, target, options, out),
+        }
+    }
 }
 
 fn absolute(path: &Path) -> Result<PathBuf, PackagerError> {
@@ -112,16 +143,12 @@ fn absolute(path: &Path) -> Result<PathBuf, PackagerError> {
 
 pub fn package(
     launcher: &LauncherFiles,
-    kinds: &[Kind],
-    tools: &Tools,
+    bundle: &Bundle,
     out: &Path,
 ) -> Result<Vec<PathBuf>, PackagerError> {
+    let format = bundle.kind().format();
     let here = Os::running();
-    if let Some(format) = kinds
-        .iter()
-        .map(|kind| kind.format())
-        .find(|format| format.os != here)
-    {
+    if format.os != here {
         return Err(PackagerError::WrongPlatform {
             format: format.kind,
             builds_on: format.os,
@@ -137,38 +164,15 @@ pub fn package(
     launcher.check()?;
     let target = Target::parse(&launcher.target_triple)?;
     std::fs::create_dir_all(&out).map_err(io_error(&out))?;
-    let mut made = Vec::new();
-    for kind in plan(kinds) {
-        made.extend((kind.format().build)(&launcher, &target, tools, &out)?);
-    }
-    Ok(made)
+    bundle.build(&launcher, &target, &out)
 }
 
 #[cfg(test)]
 mod tests {
-    use proptest::prelude::*;
-
     use super::*;
 
-    proptest! {
-        #[test]
-        fn a_plan_builds_each_format_once_and_the_app_once(kinds in prop::collection::vec(prop::sample::select(Kind::value_variants().to_vec()), 0..12)) {
-            let planned = plan(&kinds);
-            let mut unique = planned.clone();
-            unique.dedup();
-            prop_assert_eq!(&unique, &planned);
-            prop_assert!(!(planned.contains(&Kind::App) && planned.contains(&Kind::Dmg)));
-            for kind in &kinds {
-                prop_assert!(planned.contains(kind) || (*kind == Kind::App && planned.contains(&Kind::Dmg)));
-            }
-            for kind in &planned {
-                prop_assert!(kinds.contains(kind));
-            }
-        }
-    }
-
     #[test]
-    fn every_kind_the_command_line_knows_maps_to_the_format_of_that_kind() {
+    fn every_kind_maps_to_the_format_of_that_kind() {
         for kind in Kind::value_variants() {
             assert_eq!(kind.format().kind, *kind);
         }
@@ -180,6 +184,18 @@ mod tests {
             Kind::value_variants()
                 .iter()
                 .map(Kind::to_string)
+                .collect::<Vec<_>>(),
+            ["deb", "rpm", "pacman", "appimage", "app", "dmg", "nsis"]
+        );
+    }
+
+    #[test]
+    fn each_format_is_a_subcommand_of_bundle_by_its_name() {
+        let bundle = Bundle::augment_subcommands(clap::Command::new("bundle"));
+        assert_eq!(
+            bundle
+                .get_subcommands()
+                .map(|format| format.get_name().to_owned())
                 .collect::<Vec<_>>(),
             ["deb", "rpm", "pacman", "appimage", "app", "dmg", "nsis"]
         );

@@ -1,10 +1,13 @@
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use browser_launcher_core::identity::PROGRAM;
 
-use crate::formats::{Format, Kind, PackagerError, Tools};
-use crate::launcher::{DESCRIPTION, LauncherFiles, PUBLISHER, SUMMARY, VERSION, licences};
+use crate::formats::{Format, Kind, PackagerError};
+use crate::launcher::{
+    DESCRIPTION, LauncherFiles, PUBLISHER, Packager, ProjectUrl, SUMMARY, URL, VERSION, licences,
+};
 use crate::linux::deps::{glibc_needed, rpm_requires};
 use crate::linux::layout::stage_linux;
 use crate::target::{Os, Target};
@@ -13,13 +16,23 @@ use crate::tools::{fresh_dir, remove_dir, run, write};
 pub const FORMAT: Format = Format {
     kind: Kind::Rpm,
     os: Os::Linux,
-    build,
 };
 
-const RELEASE: &str = "1";
+#[derive(Debug, Clone, clap::Args)]
+pub struct Options {
+    #[arg(long, value_name = "PACKAGER")]
+    #[doc = "Who builds the package, as a name and an email address: \"Name <name@example.org>\""]
+    pub packager: Packager,
+    #[arg(long, value_name = "URL", default_value = URL)]
+    #[doc = "The project's web address, starting with http:// or https://"]
+    pub url: ProjectUrl,
+    #[arg(long, value_name = "NUMBER", default_value_t = NonZeroU32::MIN)]
+    #[doc = "The package's revision, raised for each new package of the same version"]
+    pub revision: NonZeroU32,
+}
 
 #[must_use]
-pub fn spec(requires: &[String], root: &Path, owned: &[String]) -> String {
+pub fn spec(requires: &[String], root: &Path, owned: &[String], options: &Options) -> String {
     let mut lines = vec![
         "%global debug_package %{nil}".to_owned(),
         "%global __os_install_post %{nil}".to_owned(),
@@ -28,10 +41,12 @@ pub fn spec(requires: &[String], root: &Path, owned: &[String]) -> String {
         "%global _binary_payload w19.zstdio".to_owned(),
         format!("Name: {PROGRAM}"),
         format!("Version: {VERSION}"),
-        format!("Release: {RELEASE}"),
+        format!("Release: {}", options.revision),
         format!("Summary: {SUMMARY}"),
         format!("License: {}", licences().join(" AND ")),
         format!("Vendor: {PUBLISHER}"),
+        format!("Packager: {}", options.packager),
+        format!("URL: {}", options.url.as_str().replace('%', "%%")),
         "AutoReqProv: no".to_owned(),
     ];
     lines.extend(requires.iter().map(|soname| format!("Requires: {soname}")));
@@ -50,10 +65,10 @@ pub fn spec(requires: &[String], root: &Path, owned: &[String]) -> String {
     lines.join("\n")
 }
 
-fn build(
+pub fn build(
     launcher: &LauncherFiles,
     target: &Target,
-    _tools: &Tools,
+    options: &Options,
     out: &Path,
 ) -> Result<Vec<PathBuf>, PackagerError> {
     let work = fresh_dir(&out.join(".rpm"))?;
@@ -66,9 +81,13 @@ fn build(
             &rpm_requires(glibc_needed(&launcher.program)?.as_ref()),
             &root,
             &owned,
+            options,
         ),
     )?;
-    let name = format!("{PROGRAM}-{VERSION}-{RELEASE}.{}.rpm", target.arch);
+    let name = format!(
+        "{PROGRAM}-{VERSION}-{}.{}.rpm",
+        options.revision, target.arch
+    );
     run(Command::new("rpmbuild")
         .arg("-bb")
         .arg("--define")
@@ -89,7 +108,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_spec_requires_each_library_copies_the_tree_and_owns_each_path() {
+    fn the_spec_names_its_packager_url_and_revision_requires_each_library_and_owns_each_path() {
         let text = spec(
             &["libc.so.6()(64bit)".to_owned()],
             Path::new("/work/root"),
@@ -97,6 +116,13 @@ mod tests {
                 "/usr/bin/browser-launcher".to_owned(),
                 "/usr/share/licenses/browser-launcher".to_owned(),
             ],
+            &Options {
+                packager: "Wren Halloway <wren@kestrel.example>".parse().unwrap(),
+                url: "https://kestrel.example/launcher?q=%7Bnil%7D"
+                    .parse()
+                    .unwrap(),
+                revision: NonZeroU32::new(7).unwrap(),
+            },
         );
         assert_eq!(
             text,
@@ -108,10 +134,12 @@ mod tests {
                  %global _binary_payload w19.zstdio\n\
                  Name: browser-launcher\n\
                  Version: {}\n\
-                 Release: 1\n\
+                 Release: 7\n\
                  Summary: Choose the browser profile a link opens in\n\
                  License: GPL-3.0-or-later AND OFL-1.1 AND BSD-3-Clause AND MPL-2.0\n\
                  Vendor: Bismit Panda\n\
+                 Packager: Wren Halloway <wren@kestrel.example>\n\
+                 URL: https://kestrel.example/launcher?q=%%7Bnil%%7D\n\
                  AutoReqProv: no\n\
                  Requires: libc.so.6()(64bit)\n\
                  \n\
