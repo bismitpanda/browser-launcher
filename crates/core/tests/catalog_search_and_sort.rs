@@ -31,6 +31,7 @@ fn profile(selector: &str, name: &str) -> Profile {
         picture: Picture::Initials(None),
         last_used: Some(at(1_600_000_000)),
         is_managed: true,
+        local_name: None,
         icon: None,
     }
 }
@@ -487,6 +488,77 @@ fn the_name_order_ignores_case_and_accents_and_breaks_ties_by_id() {
             .map(|profile| profile.id.selector.to_string_lossy().into_owned())
             .collect::<Vec<_>>(),
         ["p1", "p2", "p3", "p5", "p4"]
+    );
+}
+
+fn renamed(selector: &str, own: &str, local: &str) -> Profile {
+    Profile {
+        local_name: Some(local.to_owned()),
+        ..signed_out(selector, own)
+    }
+}
+
+fn renamed_mockup() -> Vec<Profile> {
+    let mut profiles = mockup();
+    profiles[0].local_name = Some("Day job".to_owned());
+    profiles[6].local_name = Some("Okafors".to_owned());
+    profiles
+}
+
+#[test]
+fn a_word_of_the_browsers_own_name_finds_a_profile_shown_by_a_name_of_its_own() {
+    assert_eq!(searched("family", &renamed_mockup()), strings(&["Family"]));
+}
+
+#[test]
+fn a_word_of_a_name_of_its_own_finds_the_profile() {
+    assert_eq!(
+        searched("day", &renamed_mockup()),
+        strings(&["Work", "Research"])
+    );
+}
+
+#[test]
+fn the_emphasis_falls_on_the_name_shown() {
+    let profiles = renamed_mockup();
+
+    let found = search("job", &profiles);
+
+    assert_eq!(
+        (
+            found[0].profile.name.as_str(),
+            found[0]
+                .emphasis
+                .iter()
+                .map(|range| (range.start, range.end))
+                .collect::<Vec<_>>()
+        ),
+        ("Work", vec![(4, 7)])
+    );
+}
+
+#[test]
+fn a_word_found_only_in_the_browsers_own_name_emphasises_nothing() {
+    let profiles = renamed_mockup();
+
+    let found = search("family", &profiles);
+
+    assert_eq!(found[0].emphasis, []);
+}
+
+#[test]
+fn the_name_order_follows_the_name_shown() {
+    let mut profiles = vec![
+        renamed("p1", "Zed", "Archive"),
+        signed_out("p2", "Mango"),
+        renamed("p3", "Alder", "Willow"),
+    ];
+
+    sort_by_name(&mut profiles);
+
+    assert_eq!(
+        profiles.iter().map(Profile::shown_name).collect::<Vec<_>>(),
+        ["Archive", "Mango", "Willow"]
     );
 }
 

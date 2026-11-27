@@ -10,6 +10,7 @@
 - **Its own arrangement and settings live in one database of its own** ([store.md](agent-docs/store.md)). **A browser's files are only ever read.**
 - **Two browser families, each with one reader**: Chromium ([chromium.md](agent-docs/chromium.md)) and Firefox ([firefox.md](agent-docs/firefox.md)); how a browser is found is in [browsers.md](agent-docs/browsers.md).
 - **Outside the scope**: creating, renaming, reordering or deleting a browser's profiles, which stay in the browser's own interface; syncing the arrangement between machines; a tray icon, a background process, a file watcher and starting at login. The launcher is opened, used and dismissed, and a link that arrives starts it for that one choice.
+  - A name of the person's own for a profile is the launcher's, kept in its own database ([store.md](agent-docs/store.md)); the browser keeps its own name for the profile.
 
 ## Non-negotiable invariants
 
@@ -26,7 +27,7 @@ Breaking one of these is a defect in what the application is.
 
 ## Boundaries
 
-- **Never** write under a browser's data directory, in any version, behind any flag, for any feature. A request to rename, reorder, re-picture or delete a profile is answered by pointing at the browser's own interface.
+- **Never** write under a browser's data directory, in any version, behind any flag, for any feature. A request to rename, reorder, re-picture or delete a profile in the browser is answered by pointing at the browser's own interface; the launcher's own name for a profile lives in its database and touches no browser file.
 - **Never** widen an error type or relax an invariant above to make a test pass. Fix the test or raise the problem.
 - **Never** commit a real `Local State`, `profiles.ini`, profile picture or account address, in the repository or in a fixture.
 - Do not add a tray, a background process, a file watcher or a start-at-login path.

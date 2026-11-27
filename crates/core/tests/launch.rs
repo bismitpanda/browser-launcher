@@ -57,6 +57,7 @@ fn profile(launch: LaunchArguments, selector: &str, leading_arguments: &[&str]) 
         },
         last_used: None,
         is_managed: true,
+        local_name: None,
         icon: None,
     }
 }

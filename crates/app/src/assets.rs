@@ -57,6 +57,7 @@ icon_assets!(
         ShoppingBag,
         Star,
         Trash,
+        Undo2,
         User,
         UserRound,
         Users,

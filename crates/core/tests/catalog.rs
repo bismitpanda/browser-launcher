@@ -248,6 +248,7 @@ fn a_chromium_source_lists_each_profile_with_what_a_launch_needs() {
                 },
                 last_used: Some(UNIX_EPOCH + Duration::from_millis(1_650_000_000_250)),
                 is_managed: false,
+                local_name: None,
                 icon: None,
             },
             Profile {
@@ -271,6 +272,7 @@ fn a_chromium_source_lists_each_profile_with_what_a_launch_needs() {
                 },
                 last_used: Some(UNIX_EPOCH + Duration::from_millis(1_700_000_000_500)),
                 is_managed: true,
+                local_name: None,
                 icon: None,
             },
         ]
@@ -309,6 +311,7 @@ fn a_firefox_source_lists_each_profile_with_its_directory_as_the_selector_and_it
                 },
                 last_used: None,
                 is_managed: false,
+                local_name: None,
                 icon: None,
             },
             Profile {
@@ -332,6 +335,7 @@ fn a_firefox_source_lists_each_profile_with_its_directory_as_the_selector_and_it
                 },
                 last_used: None,
                 is_managed: false,
+                local_name: None,
                 icon: None,
             },
         ]

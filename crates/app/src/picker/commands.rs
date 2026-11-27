@@ -93,6 +93,12 @@ impl Picker {
                     self.act(&id, action, window, cx);
                 }
             }
+            Command::Rename => {
+                self.menu = None;
+                if let Some(id) = self.current() {
+                    self.start_naming(id, window, cx);
+                }
+            }
             Command::Clear => self.clear_query(window, cx),
             Command::Close => {
                 if self.may_close(cx) {
@@ -216,6 +222,8 @@ impl Picker {
             Choice::Launch(request) => self.start(id, &request, window, cx),
             Choice::Edit(edit) => self.edit(&edit, cx),
             Choice::Folders => self.open_new_folder(window, cx),
+            Choice::Rename => self.start_naming(id.clone(), window, cx),
+            Choice::UseBrowsersName => self.use_browsers_name(id, window, cx),
         }
     }
 
@@ -279,10 +287,17 @@ impl Picker {
 
     fn menu_for(&self, id: ProfileId, at: Point<Pixels>, leftward: bool) -> TileMenu {
         let layout = self.session.layout();
+        let renamed_from = self
+            .session
+            .profiles()
+            .iter()
+            .find(|profile| profile.id == id && profile.local_name.is_some())
+            .map(|profile| profile.name.as_str());
         let lines = menu(
             layout.is_pinned(&id),
             layout.folder_of(&id).map(|folder| folder.id),
             &layout.folders,
+            renamed_from,
         );
         TileMenu {
             profile: id,

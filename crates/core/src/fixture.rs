@@ -55,6 +55,7 @@ pub fn listed(selector: &str, name: &str) -> Profile {
         },
         last_used: Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
         is_managed: true,
+        local_name: None,
         icon: None,
     }
 }

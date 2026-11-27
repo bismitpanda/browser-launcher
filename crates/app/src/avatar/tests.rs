@@ -139,6 +139,22 @@ fn a_profile_the_browser_gives_nothing_for_shows_its_initials_on_the_launchers_o
 }
 
 #[test]
+fn a_profile_with_a_name_of_its_own_shows_the_initials_of_that_name() {
+    let given = browser_launcher_core::catalog::Profile {
+        local_name: Some("Day job".to_owned()),
+        ..profile("Harbour Lights", Picture::Initials(Some(HEATH)))
+    };
+
+    assert_eq!(
+        avatar(&given),
+        Avatar::Initials {
+            letters: "DJ".to_owned(),
+            colours: Colours::Browser(HEATH),
+        }
+    );
+}
+
+#[test]
 fn the_launchers_own_colour_is_the_palettes_swatch_in_both_forms() {
     let palette = light();
     let colours = Colours::Swatch(3);

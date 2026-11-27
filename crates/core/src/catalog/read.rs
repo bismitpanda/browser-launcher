@@ -99,6 +99,7 @@ pub fn read_folder(source: &Source) -> FolderRead {
             picture: listed.picture,
             last_used: listed.last_used,
             is_managed: listed.is_managed,
+            local_name: None,
         });
     }
     FolderRead {

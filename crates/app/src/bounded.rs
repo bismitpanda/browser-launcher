@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 use std::ops::Range;
 
 use browser_launcher_core::catalog::LONGEST_QUERY;
-use browser_launcher_core::layout::LONGEST_FOLDER_NAME;
+use browser_launcher_core::layout::{LONGEST_FOLDER_NAME, LONGEST_LOCAL_NAME};
 use browser_launcher_core::limits::{SystemLimits, characters, first_characters, fitting};
 use browser_launcher_platform::starter;
 use gpui_kit::component::input::InputState;
@@ -17,6 +17,7 @@ const COUNTED_FROM: usize = 48;
 pub enum Bound {
     Query,
     FolderName,
+    LocalName,
     Path,
 }
 
@@ -26,6 +27,7 @@ impl Bound {
         match self {
             Self::Query => LONGEST_QUERY,
             Self::FolderName => LONGEST_FOLDER_NAME,
+            Self::LocalName => LONGEST_LOCAL_NAME,
             Self::Path => starter().limits().path,
         }
     }
@@ -33,7 +35,7 @@ impl Bound {
     #[must_use]
     pub fn length(self, text: &str) -> usize {
         match self {
-            Self::Query | Self::FolderName => characters(text),
+            Self::Query | Self::FolderName | Self::LocalName => characters(text),
             Self::Path => starter().length(OsStr::new(text)),
         }
     }
@@ -48,16 +50,16 @@ impl Bound {
         let around = self.length(&value[..selected.start]) + self.length(&value[selected.end..]);
         let room = self.most().saturating_sub(around);
         match self {
-            Self::Query | Self::FolderName => first_characters(pasted, room),
+            Self::Query | Self::FolderName | Self::LocalName => first_characters(pasted, room),
             Self::Path => fitting(&starter(), pasted, room),
         }
     }
 }
 
 #[must_use]
-pub fn folder_name_count(value: &str) -> Option<String> {
-    let length = characters(value);
-    (length >= COUNTED_FROM).then(|| format!("{length}/{LONGEST_FOLDER_NAME}"))
+pub fn name_count(value: &str, bound: Bound) -> Option<String> {
+    let length = bound.length(value);
+    (length >= COUNTED_FROM).then(|| format!("{length}/{}", bound.most()))
 }
 
 pub fn bounded(input: InputState, bound: Bound) -> InputState {

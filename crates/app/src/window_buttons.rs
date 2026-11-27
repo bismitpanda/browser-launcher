@@ -3,9 +3,9 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{ElementExt, Icon, h_flex, window_corner_radii};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, Bounds, Div, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, Pixels, RenderOnce, Role, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, ViewElement, Window, WindowControlArea, div,
+    AnyElement, App, Bounds, Div, Global, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, RenderOnce, Role, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, ViewElement, Window, WindowControlArea, div,
 };
 
 use crate::controls::{OnClick, OnTip, press_keeps_focus};
@@ -18,6 +18,15 @@ const MINIMISE: &str = "Minimise";
 const MAXIMISE: &str = "Maximise";
 const RESTORE: &str = "Restore";
 const CLOSE: &str = "Close";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ControlPress(pub bool);
+
+impl Global for ControlPress {}
+
+fn marks_the_press(_: &MouseDownEvent, _: &mut Window, cx: &mut App) {
+    cx.set_global(ControlPress(true));
+}
 
 pub struct Chrome {
     pub controls: Controls,
@@ -167,6 +176,7 @@ impl RenderOnce for WindowButton {
             .items_center()
             .justify_center()
             .rounded_tr(corner)
+            .capture_any_mouse_down(marks_the_press)
             .role(Role::Button)
             .aria_label(kind.label())
             .text_color(palette.secondary)
@@ -199,7 +209,12 @@ pub fn drag_area(
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
-    let area = div().id(id).absolute().top_0().left_0();
+    let area = div()
+        .id(id)
+        .absolute()
+        .top_0()
+        .left_0()
+        .capture_any_mouse_down(marks_the_press);
     match double_press(controls) {
         DoublePress::LeftToTheSystem if marked(controls, covered) => {
             area.window_control_area(WindowControlArea::Drag)

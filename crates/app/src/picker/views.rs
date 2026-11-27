@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use browser_launcher_core::launch::{FolderOpener, Host};
 use browser_launcher_core::layout::{
-    DeletedFolder, Edit, FolderIcon, FolderId, LONGEST_FOLDER_NAME, RemovedRule,
+    DeletedFolder, DroppedName, Edit, FolderIcon, FolderId, LONGEST_FOLDER_NAME, RemovedRule,
 };
 use browser_launcher_core::limits::first_characters;
 use browser_launcher_core::session::{Adding, Checked, SessionError, Step};
@@ -28,7 +28,8 @@ use crate::notice::{
 };
 use crate::preferences::{browser_refusal, browser_to_add, edit_refusal};
 use crate::settings_view::{
-    ADD_BROWSER, CHOOSE_ICON, Group, OPEN_DATA_FOLDER, PathField, browser_trash, rule_trash,
+    ADD_BROWSER, CHOOSE_ICON, Group, OPEN_DATA_FOLDER, PathField, browser_trash, name_trash,
+    rule_trash,
 };
 use crate::text::clipped;
 use crate::toast::{self, TRY_AGAIN, Toast, Tone, UNDO};
@@ -40,6 +41,7 @@ pub enum Restore {
     Rule(RemovedRule),
     Browser(RemovedBrowser),
     Added(BrowserId, String),
+    Name(DroppedName),
 }
 
 fn undrawable(icon: Option<&Path>, svg: &SvgRenderer) -> Option<SessionError> {
@@ -62,6 +64,12 @@ fn undoing(restore: &Restore) -> String {
         ),
         Restore::Browser(removed) => format!("bring back {}", clipped(&removed.browser().name, 40)),
         Restore::Added(_, name) => format!("remove {} again", clipped(name, 40)),
+        Restore::Name(dropped) => {
+            format!(
+                "bring back the name “{}”",
+                clipped(&dropped.local().name, 40)
+            )
+        }
     }
 }
 
@@ -69,6 +77,7 @@ type Answer<E> = Result<gpui_kit::Result<Option<Vec<PathBuf>>>, E>;
 
 impl Picker {
     fn leave_views(&mut self, cx: &mut Context<Self>) {
+        self.renaming = None;
         self.chooser = None;
         self.folders.renaming = None;
         self.folders.refusal = None;
@@ -168,7 +177,9 @@ impl Picker {
     }
 
     pub(super) fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings.icon_menu.take().is_some() || self.chooser.take().is_some() {
+        if self.renaming.is_some() {
+            self.stop_naming(window, cx);
+        } else if self.settings.icon_menu.take().is_some() || self.chooser.take().is_some() {
             cx.notify();
         } else if self.folders.renaming.is_some() {
             self.stop_renaming(cx);
@@ -286,7 +297,7 @@ impl Picker {
         cx.notify();
     }
 
-    fn offer(
+    pub(super) fn offer(
         tone: Tone,
         message: String,
         restore: Option<Restore>,
@@ -339,6 +350,9 @@ impl Picker {
                 .session
                 .edit_settings(&SettingsEdit::RestoreBrowser(removed.clone())),
             Restore::Added(browser, _) => self.session.remove_browser(*browser).map(drop),
+            Restore::Name(dropped) => self
+                .session
+                .edit_layout(&Edit::RestoreName(dropped.clone())),
         };
         match done {
             Ok(()) => {
@@ -370,6 +384,13 @@ impl Picker {
                         .find(|added| added.data_dir == removed.browser().data_dir)
                         .map(|added| browser_trash(added.id)),
                     Restore::Added(..) => Some(ADD_BROWSER.to_owned()),
+                    Restore::Name(dropped) => self
+                        .session
+                        .layout()
+                        .names
+                        .iter()
+                        .position(|named| named.profile == dropped.local().profile)
+                        .map(name_trash),
                 };
             }
             Err(error) => {
@@ -614,7 +635,7 @@ impl Picker {
                     .iter()
                     .find(|profile| profile.id == rule.profile)
             })
-            .map(|profile| profile.name.clone());
+            .map(|profile| profile.shown_name().to_owned());
         match self.session.remove_rule(host) {
             Ok(removed) => {
                 self.settings.refusal = None;

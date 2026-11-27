@@ -7,20 +7,20 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
 
 | Concern            | Where                                                                                                                                                                                                                                 |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Opening and saving | `crates/core/src/store.rs` → `Store`, `StoreError`, `EditError`, `open_database`, `check`, `upgrade`, `Upgrade`, `compatible`, `uncopyable`, `load`, `change_layout`, `save`, `VERSION`, `DATABASE_FILE`                              |
+| Opening and saving | `crates/core/src/store.rs` → `Store`, `StoreError`, `EditError`, `open_database`, `check`, `upgrade`, `Upgrade`, `compatible`, `uncopyable`, `load`, `change_layout`, `name_profile`, `save`, `VERSION`, `DATABASE_FILE`                              |
 | Migrations         | `crates/core/src/store/migration.rs` → `MIGRATIONS`, `Migration`, `Line`, `steps`                                                                                                                                                     |
-| Layout tables      | `crates/core/src/store/layout_tables.rs` → `FOLDERS`, `FILED`, `PINNED`, `USES`, `RULES`, `LAST_OPENED`, `encode`, `write_folders`, `key`                                                                                             |
+| Layout tables      | `crates/core/src/store/layout_tables.rs` → `FOLDERS`, `FILED`, `PINNED`, `USES`, `RULES`, `LAST_OPENED`, `NAMES`, `encode`, `write_folders`, `key`                                                                                             |
 | Settings tables    | `crates/core/src/store/settings_tables.rs` → `THEME`, `CLOSE_AFTER_LAUNCH`, `WINDOW`, `ADDED`, `ADDED_ICONS`, `WORK_MARK`, `SPACING`, `encode`                                                                                        |
-| Layout             | `crates/core/src/layout/model.rs` → `Layout`, `Folder`, `FolderId`, `Use`, `Site`, `HOSTS_REMEMBERED`; `crates/core/src/layout/edit.rs` → `Edit`, `DeletedFolder`, `RemovedRule`, `LayoutError`, `apply`, `deleting`, `removing_rule` |
+| Layout             | `crates/core/src/layout/model.rs` → `Layout`, `Folder`, `FolderId`, `Use`, `Site`, `LocalName`, `HOSTS_REMEMBERED`, `LONGEST_LOCAL_NAME`; `crates/core/src/layout/edit.rs` → `Edit`, `DeletedFolder`, `RemovedRule`, `DroppedName`, `Naming`, `LayoutError`, `apply`, `deleting`, `removing_rule`, `naming` |
 | Folder icons       | `crates/core/src/layout/folder_icon.rs` → `FolderIcon`                                                                                                                                                                                |
-| Reconcile          | `crates/core/src/layout/reconcile.rs` → `reconcile`                                                                                                                                                                                   |
+| Reconcile          | `crates/core/src/layout/reconcile.rs` → `reconcile`, `without_browsers_names`                                                                                                                                                         |
 | Settings           | `crates/core/src/settings/model.rs` → `Settings`, `Theme`, `WorkMark`, `Geometry`, `Size`, `AddedBrowser`, `RemovedBrowser`; `crates/core/src/settings/edit.rs` → `SettingsEdit`, `SettingsError`, `removing`                         |
 | Tests              | `crates/core/src/store/tests.rs`, `crates/core/src/layout/tests.rs`, `crates/core/src/settings/tests.rs`                                                                                                                              |
 
 ## Rules
 
 - **Everything the launcher keeps of its own is in one `redb` database, `launcher.redb`, in the launcher's folder.**
-  - The arrangement: the folders and their icons, filings, pins, each profile's use, the site rules and the profile last used for each site.
+  - The arrangement: the folders and their icons, filings, pins, each profile's use, the site rules, the profile last used for each site and the names the person gave profiles.
   - The settings: the theme, closing after a start, the mark on managed profiles, the window's geometry and the browsers added by hand with the path of each one's icon.
   - No TOML or JSON file holds launcher state, and no configuration file is read; the only other file kept in that folder is the single-instance claim ([instance.md](instance.md)).
 - **The real file is opened only after a copy of it is accepted**, which is how a database that fails to open stays untouched ([AGENTS.md](../AGENTS.md) invariants). Opening a `redb` file writes to it and can panic on damaged pages, so `open_database` checks a copy first:
@@ -68,6 +68,12 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
 - **A start that succeeded is recorded as one edit** (`Edit::RecordLaunch`): the profile's count of uses and the time of its last use; with a link, the profile last used for its host; with a link and "always", the rule for its host.
   - This record is the launcher's own; the last use a browser keeps for a profile is what the catalog reads ([catalog.md](catalog.md)), and the two are never mixed.
 - **A site rule sends a host to one profile**: rules are listed in the order they were made, one per host, and a rule for a host that has one replaces it and goes last; setting the rule a host already has changes nothing.
+- **A profile's name of its own is the launcher's record, kept in `NAMES` in the order the names were given** (`Layout::naming`); the browser's name for the profile stays as the browser keeps it, and no browser file is touched.
+  - A typed name is trimmed and holds at most `LONGEST_LOCAL_NAME` characters, counted as code points (`LocalNameTooLong`); renaming a profile that has a name keeps its place in the order.
+  - A name equal to the browser's own after trimming keeps no name (`Naming::MatchesBrowser`), a blank one drops the name the profile had (`Naming::Cleared`), and the name it already has changes nothing; the comparison keeps case.
+  - Dropping gives back a `DroppedName` that restores the name at its place (`Edit::RestoreName`), refused while the profile has another name of its own (`RenamedSince`) or once it left the catalog (`NoSuchProfile`).
+  - A database with no `NAMES` table holds no name of its own, so one written before the table existed opens as it was.
+  - A name that has come to equal the browser's own for a profile shown, by the browser renaming the profile or an Undo, is dropped in memory after every refresh and layout edit (`without_browsers_names`, `Store::forget_browsers_names`) and leaves the file with the next layout edit, as reconciling does.
 - **The profile last used for a host is kept for the `HOSTS_REMEMBERED` most recently opened hosts**, most recent first; a host opened again moves first, and the least recent beyond the bound is dropped.
   - It is a record of the hosts the person opened, so it lives only in the launcher's own database and nothing else reads it.
 - **Each refusal of a browser added by hand is its own case of `SettingsError`**, because the person fixes each differently; its data folder is judged by `data_dir_family` ([browsers.md](browsers.md)).
@@ -78,7 +84,7 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
 - **The grid's spacing is `Spacing::Compact` by default**, kept as its code in `SPACING`; a database with no such table reads as compact, and a code this version does not know fails the open (`UnknownSpacing`).
 - **A recorded window size is positive in both directions** (`Size::new`); a non-positive one is refused, and one read back from the file is dropped.
 - **Reconciling keeps every key whose data folder was not read whole in this refresh** (the invariant is in [AGENTS.md](../AGENTS.md)), and drops a filed entry whose folder is gone (`reconcile`).
-  - It covers every record that names a profile: pins, filings, uses, rules and the profile last used for each host.
+  - It covers every record that names a profile: pins, filings, uses, rules, the profile last used for each host and names of their own.
   - A profile list that could not be read, followed by any edit, would otherwise erase that browser's pins and folders. A key can outlive its browser in the database; the view shows only catalog profiles.
   - Reconciling runs in memory on each refresh (`Store::reconcile`), and every layout edit reconciles before it applies (`change_layout`), so the dropped keys leave the file with the next layout edit that changes the layout.
 

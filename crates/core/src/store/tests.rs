@@ -13,10 +13,12 @@ use tempfile::TempDir;
 use crate::catalog::ProfileId;
 use crate::fixture::{
     KESTREL, Machine, QUILLMERE, add, any_edit, any_settings_edits, at, catalog, host, launcher_at,
-    machine, profile, profile_in, read_whole, record, settings_edits, site,
+    listed, machine, profile, profile_in, read_whole, record, settings_edits, site,
 };
 use crate::installed::Identifier;
-use crate::layout::{DeletedFolder, Edit, Folder, FolderIcon, FolderId, Layout, LayoutError, Use};
+use crate::layout::{
+    DeletedFolder, Edit, Folder, FolderIcon, FolderId, Layout, LayoutError, LocalName, Naming, Use,
+};
 use crate::locate::Directories;
 use crate::order::Order;
 use crate::settings::{
@@ -381,6 +383,7 @@ fn every_part_of_the_layout_survives_a_reopen() {
                 site("docs.larchmere.example", profile("p3")),
                 site("mail.larchmere.example", profile("p2")),
             ],
+            names: Vec::new(),
         }
     );
 }
@@ -1703,4 +1706,127 @@ proptest! {
         let reopened = open(launcher_dir.path());
         prop_assert_eq!(reopened.layout(), &layout);
     }
+}
+
+fn name(store: &mut Store, selector: &str, own: &str, typed: &str) -> Naming {
+    store
+        .name_profile(
+            &listed(selector, own),
+            typed,
+            &Order::default(),
+            &the_catalog(),
+            &BTreeSet::new(),
+        )
+        .unwrap()
+}
+
+fn local(selector: &str, name: &str) -> LocalName {
+    LocalName {
+        profile: profile(selector),
+        name: name.to_owned(),
+    }
+}
+
+#[test]
+fn names_of_its_own_survive_a_reopen_in_the_order_they_were_given() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut store = open(launcher_dir.path());
+    name(&mut store, "p3", "Saltmarsh", "Okafors");
+    name(&mut store, "p1", "Kiln", "Dzień pracy");
+    name(&mut store, "p2", "Heron", "Home");
+    name(&mut store, "p3", "Saltmarsh", "Okafor family");
+    drop(store);
+
+    assert_eq!(
+        open(launcher_dir.path()).layout().names,
+        [
+            local("p3", "Okafor family"),
+            local("p1", "Dzień pracy"),
+            local("p2", "Home")
+        ]
+    );
+}
+
+#[test]
+fn a_dropped_name_leaves_the_database_and_comes_back_through_its_undo_value_after_a_reopen() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut store = open(launcher_dir.path());
+    name(&mut store, "p1", "Kiln", "Day job");
+    name(&mut store, "p2", "Heron", "Home");
+    let Naming::Cleared(dropped) = name(&mut store, "p1", "Kiln", "") else {
+        panic!("the name was not dropped");
+    };
+    drop(store);
+    let mut reopened = open(launcher_dir.path());
+    let after_drop = reopened.layout().names.clone();
+
+    edited(&mut reopened, &[Edit::RestoreName(dropped)]);
+    drop(reopened);
+
+    assert_eq!(
+        (after_drop, open(launcher_dir.path()).layout().names.clone()),
+        (
+            vec![local("p2", "Home")],
+            vec![local("p1", "Day job"), local("p2", "Home")]
+        )
+    );
+}
+
+#[test]
+fn a_database_written_before_names_of_their_own_opens_with_none() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    with_database(launcher_dir.path(), |transaction| {
+        transaction
+            .open_table(FOLDERS)
+            .unwrap()
+            .insert(0, (1, "Tidewater", 0))
+            .unwrap();
+    });
+
+    let store = open(launcher_dir.path());
+
+    assert_eq!(
+        (
+            store.failure().map(ToString::to_string),
+            store.layout().folders.len(),
+            store.layout().names.clone()
+        ),
+        (None, 1, Vec::new())
+    );
+}
+
+#[test]
+fn a_name_that_changes_nothing_writes_nothing() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    name(&mut open(launcher_dir.path()), "p1", "Kiln", "Day job");
+    let database = fs::read(database_path(launcher_dir.path())).unwrap();
+
+    let unchanged = after_a_session(&database, |store| {
+        name(store, "p1", "Kiln", "Day job");
+        name(store, "p2", "Heron", "Heron");
+        name(store, "p3", "Saltmarsh", "");
+    });
+
+    assert_eq!(unchanged, after_a_session(&database, |_| ()));
+}
+
+#[test]
+fn naming_a_profile_is_refused_with_the_failure_of_a_database_that_did_not_open() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    fs::write(database_path(launcher_dir.path()), b"not a database").unwrap();
+    let mut store = open(launcher_dir.path());
+    let failure = Arc::clone(store.failure().unwrap());
+
+    let refused = store.name_profile(
+        &listed("p1", "Kiln"),
+        "Day job",
+        &Order::default(),
+        &the_catalog(),
+        &BTreeSet::new(),
+    );
+
+    assert!(
+        matches!(&refused, Err(EditError::Unavailable(kept)) if Arc::ptr_eq(kept, &failure)),
+        "{refused:?}"
+    );
 }

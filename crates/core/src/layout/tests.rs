@@ -3,14 +3,17 @@ use std::path::PathBuf;
 
 use proptest::prelude::*;
 
-use crate::catalog::ProfileId;
+use crate::catalog::{Profile, ProfileId};
 use crate::fixture::{
     HOSTS, KESTREL, QUILLMERE, SELECTORS, any_edit, any_edit_of, any_folder_id, any_host, any_icon,
-    any_name, any_selector, any_time, at, catalog, host, profile, profile_in, read_whole, site,
+    any_name, any_selector, any_time, at, catalog, host, listed, profile, profile_in, read_whole,
+    site,
 };
 use crate::layout::{
-    Edit, Folder, FolderIcon, FolderId, HOSTS_REMEMBERED, Layout, LayoutError, Site, Use, reconcile,
+    DroppedName, Edit, Folder, FolderIcon, FolderId, HOSTS_REMEMBERED, Layout, LayoutError,
+    LocalName, Naming, Site, Use, reconcile, without_browsers_names,
 };
+use crate::order::Order;
 
 fn folder(id: u64, name: &str) -> Folder {
     Folder {
@@ -1154,6 +1157,11 @@ fn any_site() -> impl Strategy<Value = Site> {
     (any_host(), any_profile_in_any_folder()).prop_map(|(host, profile)| Site { host, profile })
 }
 
+fn any_local_name() -> impl Strategy<Value = LocalName> {
+    (any_profile_in_any_folder(), any_name())
+        .prop_map(|(profile, name)| LocalName { profile, name })
+}
+
 fn any_layout() -> impl Strategy<Value = Layout> {
     (
         prop::collection::vec((any_folder_id(), any_name(), any_icon()), 0..4),
@@ -1166,9 +1174,10 @@ fn any_layout() -> impl Strategy<Value = Layout> {
         ),
         prop::collection::vec(any_site(), 0..5),
         prop::collection::vec(any_site(), 0..5),
+        prop::collection::vec(any_local_name(), 0..5),
     )
         .prop_map(
-            |(folders, filed, pinned, uses, rules, last_opened)| Layout {
+            |(folders, filed, pinned, uses, rules, last_opened, names)| Layout {
                 folders: folders
                     .into_iter()
                     .map(|(id, name, icon)| Folder { id, name, icon })
@@ -1178,6 +1187,7 @@ fn any_layout() -> impl Strategy<Value = Layout> {
                 uses,
                 rules,
                 last_opened,
+                names,
             },
         )
 }
@@ -1480,6 +1490,9 @@ proptest! {
         for site in layout.last_opened.iter().filter(|site| unread(&site.profile)) {
             prop_assert!(reconciled.last_opened.contains(site), "{:?}", site);
         }
+        for named in layout.names.iter().filter(|named| unread(&named.profile)) {
+            prop_assert!(reconciled.names.contains(named), "{:?}", named);
+        }
     }
 
     #[test]
@@ -1500,5 +1513,310 @@ proptest! {
         for site in layout.last_opened.iter().filter(|site| read(&site.profile)) {
             prop_assert_eq!(reconciled.last_opened.contains(site), catalog.contains(&site.profile));
         }
+        for named in layout.names.iter().filter(|named| read(&named.profile)) {
+            prop_assert_eq!(reconciled.names.contains(named), catalog.contains(&named.profile));
+        }
     }
+}
+
+fn own(selector: &str, name: &str) -> Profile {
+    listed(selector, name)
+}
+
+fn named(selector: &str, name: &str) -> LocalName {
+    LocalName {
+        profile: profile(selector),
+        name: name.to_owned(),
+    }
+}
+
+fn naming(layout: &Layout, profile: &Profile, typed: &str) -> (Layout, Naming) {
+    layout
+        .naming(
+            profile,
+            typed,
+            &catalog(&["p1", "p2", "p3"]),
+            &Order::default(),
+        )
+        .unwrap()
+}
+
+fn with_names(names: &[(&str, &str)]) -> Layout {
+    Layout {
+        names: names
+            .iter()
+            .map(|(selector, name)| named(selector, name))
+            .collect(),
+        ..Layout::default()
+    }
+}
+
+fn dropped_by(layout: &Layout, profile: &Profile) -> (Layout, DroppedName) {
+    match naming(layout, profile, "") {
+        (layout, Naming::Cleared(dropped)) => (layout, dropped),
+        (_, other) => panic!("the name was not dropped: {other:?}"),
+    }
+}
+
+#[test]
+fn a_typed_name_becomes_the_profiles_name_of_its_own() {
+    let (layout, outcome) = naming(&Layout::default(), &own("p1", "Saltmarsh"), "Day job");
+
+    assert_eq!(
+        (layout.names, outcome),
+        (vec![named("p1", "Day job")], Naming::Named)
+    );
+}
+
+#[test]
+fn a_typed_name_is_kept_without_the_spaces_around_it() {
+    let (layout, _) = naming(&Layout::default(), &own("p1", "Saltmarsh"), "  Day job \t");
+
+    assert_eq!(layout.local_name(&profile("p1")), Some("Day job"));
+}
+
+#[test]
+fn a_profile_named_later_is_listed_after_those_named_before_it() {
+    let (layout, _) = naming(
+        &with_names(&[("p2", "Heron")]),
+        &own("p1", "Saltmarsh"),
+        "Day job",
+    );
+
+    assert_eq!(layout.names, [named("p2", "Heron"), named("p1", "Day job")]);
+}
+
+#[test]
+fn renaming_a_profile_that_has_a_name_of_its_own_keeps_its_place_in_the_list() {
+    let (layout, outcome) = naming(
+        &with_names(&[("p1", "Day job"), ("p2", "Heron")]),
+        &own("p1", "Saltmarsh"),
+        "Night shift",
+    );
+
+    assert_eq!(
+        (layout.names, outcome),
+        (
+            vec![named("p1", "Night shift"), named("p2", "Heron")],
+            Naming::Named
+        )
+    );
+}
+
+#[test]
+fn the_browsers_own_name_typed_on_a_profile_with_no_name_of_its_own_changes_nothing() {
+    let (layout, outcome) = naming(&Layout::default(), &own("p1", "Saltmarsh"), " Saltmarsh ");
+
+    assert_eq!((layout, outcome), (Layout::default(), Naming::Unchanged));
+}
+
+#[test]
+fn the_browsers_own_name_typed_drops_the_name_the_profile_had() {
+    let before = with_names(&[("p2", "Heron"), ("p1", "Day job")]);
+
+    let (layout, outcome) = naming(&before, &own("p1", "Saltmarsh"), "Saltmarsh");
+
+    let Naming::MatchesBrowser(dropped) = outcome else {
+        panic!("the name was not dropped: {outcome:?}");
+    };
+    assert_eq!(
+        (layout.names, dropped.local()),
+        (vec![named("p2", "Heron")], &named("p1", "Day job"))
+    );
+}
+
+#[test]
+fn the_browsers_own_name_in_other_letter_cases_is_a_name_of_its_own() {
+    let (layout, _) = naming(&Layout::default(), &own("p1", "Saltmarsh"), "SALTMARSH");
+
+    assert_eq!(layout.names, [named("p1", "SALTMARSH")]);
+}
+
+#[test]
+fn the_name_a_profile_already_has_changes_nothing() {
+    let before = with_names(&[("p1", "Day job")]);
+
+    let (layout, outcome) = naming(&before, &own("p1", "Saltmarsh"), "Day job ");
+
+    assert_eq!((layout, outcome), (before, Naming::Unchanged));
+}
+
+#[test]
+fn an_empty_name_drops_the_name_the_profile_had_and_gives_it_back_to_restore() {
+    let before = with_names(&[("p1", "Day job"), ("p2", "Heron")]);
+
+    let (layout, outcome) = naming(&before, &own("p1", "Saltmarsh"), "  ");
+
+    let Naming::Cleared(dropped) = outcome else {
+        panic!("the name was not dropped: {outcome:?}");
+    };
+    assert_eq!(
+        (layout.names, dropped.local()),
+        (vec![named("p2", "Heron")], &named("p1", "Day job"))
+    );
+}
+
+#[test]
+fn an_empty_name_on_a_profile_with_no_name_of_its_own_changes_nothing() {
+    let before = with_names(&[("p2", "Heron")]);
+
+    let (layout, outcome) = naming(&before, &own("p1", "Saltmarsh"), "");
+
+    assert_eq!((layout, outcome), (before, Naming::Unchanged));
+}
+
+#[test]
+fn a_name_of_sixty_four_letters_with_marks_is_kept_and_one_of_sixty_five_is_refused() {
+    let longest = "é".repeat(64);
+    let catalog = catalog(&["p1"]);
+    let profile = own("p1", "Saltmarsh");
+    let keeping = Layout::default().naming(&profile, &longest, &catalog, &Order::default());
+    let refusing = Layout::default().naming(
+        &profile,
+        &format!("{longest}e"),
+        &catalog,
+        &Order::default(),
+    );
+
+    assert_eq!(
+        (
+            keeping.map(|(layout, _)| layout.names),
+            refusing.map(|(layout, _)| layout.names)
+        ),
+        (
+            Ok(vec![named("p1", &longest)]),
+            Err(LayoutError::LocalNameTooLong)
+        )
+    );
+}
+
+#[test]
+fn naming_a_profile_the_catalog_does_not_hold_is_refused() {
+    let refused = Layout::default().naming(
+        &own("p4", "Saltmarsh"),
+        "Day job",
+        &catalog(&["p1"]),
+        &Order::default(),
+    );
+
+    assert_eq!(
+        refused,
+        Err(LayoutError::NoSuchProfile {
+            profile: profile("p4")
+        })
+    );
+}
+
+#[test]
+fn restoring_a_dropped_name_puts_it_back_in_its_place() {
+    let before = with_names(&[("p1", "Day job"), ("p2", "Heron"), ("p3", "Okafors")]);
+    let (layout, dropped) = dropped_by(&before, &own("p2", "Kiln"));
+
+    let restored = layout
+        .apply(&Edit::RestoreName(dropped), &catalog(&["p1", "p2", "p3"]))
+        .unwrap();
+
+    assert_eq!(restored, before);
+}
+
+#[test]
+fn two_dropped_names_restored_in_either_order_return_to_their_places() {
+    let before = with_names(&[("p1", "Day job"), ("p2", "Heron"), ("p3", "Okafors")]);
+    let catalog = catalog(&["p1", "p2", "p3"]);
+    let (once, first) = dropped_by(&before, &own("p1", "Saltmarsh"));
+    let (twice, second) = once
+        .naming(&own("p3", "Kiln"), "", &catalog, first.order())
+        .map(|(layout, outcome)| match outcome {
+            Naming::Cleared(dropped) => (layout, dropped),
+            other => panic!("the name was not dropped: {other:?}"),
+        })
+        .unwrap();
+    let restore = |layout: &Layout, dropped: &DroppedName| {
+        layout
+            .apply(&Edit::RestoreName(dropped.clone()), &catalog)
+            .unwrap()
+    };
+
+    assert_eq!(
+        [
+            restore(&restore(&twice, &first), &second).names,
+            restore(&restore(&twice, &second), &first).names
+        ],
+        [before.names.clone(), before.names]
+    );
+}
+
+#[test]
+fn restoring_a_name_is_refused_while_the_profile_has_another_name_of_its_own() {
+    let (layout, dropped) = dropped_by(&with_names(&[("p1", "Day job")]), &own("p1", "Saltmarsh"));
+    let (renamed, _) = naming(&layout, &own("p1", "Saltmarsh"), "Night shift");
+
+    assert_eq!(
+        refusal(&renamed, &Edit::RestoreName(dropped)),
+        LayoutError::RenamedSince {
+            name: "Night shift".to_owned()
+        }
+    );
+}
+
+#[test]
+fn restoring_a_name_is_refused_once_its_profile_left_the_catalog() {
+    let (layout, dropped) = dropped_by(&with_names(&[("p1", "Day job")]), &own("p1", "Saltmarsh"));
+
+    assert_eq!(
+        layout.apply(&Edit::RestoreName(dropped), &catalog(&["p2"])),
+        Err(LayoutError::NoSuchProfile {
+            profile: profile("p1")
+        })
+    );
+}
+
+#[test]
+fn reconciling_drops_a_name_whose_profile_left_a_folder_read_whole() {
+    let layout = with_names(&[("p1", "Day job"), ("p2", "Heron")]);
+
+    let reconciled = reconcile(&layout, &catalog(&["p2"]), &read_whole(&[QUILLMERE]));
+
+    assert_eq!(reconciled.names, [named("p2", "Heron")]);
+}
+
+#[test]
+fn reconciling_keeps_a_name_under_a_folder_that_was_not_read_whole() {
+    let layout = Layout {
+        names: vec![LocalName {
+            profile: profile_in(KESTREL, "Profile 2"),
+            name: "Day job".to_owned(),
+        }],
+        ..Layout::default()
+    };
+
+    let reconciled = reconcile(&layout, &catalog(&["p1"]), &read_whole(&[QUILLMERE]));
+
+    assert_eq!(reconciled, layout);
+}
+
+#[test]
+fn a_name_the_browser_has_come_to_give_the_profile_itself_is_no_longer_kept() {
+    let layout = with_names(&[("p1", "Day job"), ("p2", "Heron"), ("p3", "Okafors")]);
+
+    let kept = without_browsers_names(
+        &layout,
+        &[
+            own("p1", " Day job "),
+            own("p2", "Kiln"),
+            own("p3", "okafors"),
+        ],
+    );
+
+    assert_eq!(kept.names, [named("p2", "Heron"), named("p3", "Okafors")]);
+}
+
+#[test]
+fn a_name_of_a_profile_not_shown_is_kept_whatever_it_is() {
+    let layout = with_names(&[("p1", "Day job")]);
+
+    assert_eq!(
+        without_browsers_names(&layout, &[own("p2", "Day job")]),
+        layout
+    );
 }

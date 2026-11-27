@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use browser_launcher_core::catalog::ProfileId;
 use browser_launcher_core::launch::Host;
 use browser_launcher_core::settings::{BrowserId, Spacing, Theme, WorkMark};
 use gpui_kit::assets::IconName;
@@ -24,10 +25,10 @@ use crate::controls::{
 use crate::mark::Mark;
 use crate::metrics::{
     BOX_RADIUS, CLEAR, DOMAIN, FIELD_ICON, FOCUS_RING, FORM_LABEL, FORM_ROW, HAIRLINE, ICON,
-    ICON_BUTTON, ICON_MENU_WIDTH, ICON_SEGMENTS, LINE, MENU_ROW, MINI_AVATAR, POPOVER_RADIUS,
-    RADIO, RADIO_DOT, RADIUS, RADIUS_M, SAMPLE_HEIGHT, SAMPLE_WIDTH, SEGMENT, SMALL, SMALL_SEGMENT,
-    SPACE_2XL, SPACE_2XS, SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, SWITCH_RADIUS, TEXT,
-    TILE_RADIUS, TILE_WIDTH, tiles,
+    ICON_BUTTON, ICON_MENU_WIDTH, ICON_SEGMENTS, LINE, LOCAL_NAME, MENU_ROW, MINI_AVATAR,
+    MINI_BADGE, POPOVER_RADIUS, RADIO, RADIO_DOT, RADIUS, RADIUS_M, SAMPLE_HEIGHT, SAMPLE_WIDTH,
+    SEGMENT, SMALL, SMALL_SEGMENT, SPACE_2XL, SPACE_2XS, SPACE_L, SPACE_M, SPACE_S, SPACE_XL,
+    SPACE_XS, SWITCH_RADIUS, TEXT, TILE_RADIUS, TILE_WIDTH, tiles,
 };
 use crate::name::Fit;
 use crate::palette::Palette;
@@ -80,6 +81,11 @@ pub fn rule_trash(index: usize) -> String {
     format!("remove-rule-{index}")
 }
 
+#[must_use]
+pub fn name_trash(index: usize) -> String {
+    format!("drop-name-{index}")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
     General,
@@ -87,6 +93,7 @@ pub enum Group {
     Marks,
     Browsers,
     Sites,
+    Names,
     Data,
 }
 
@@ -153,6 +160,16 @@ pub struct Rule {
     pub profile: Option<(String, Face)>,
 }
 
+pub struct Named {
+    pub profile: ProfileId,
+    pub local: String,
+    pub local_cut: bool,
+    pub own: String,
+    pub browser: String,
+    pub face: Face,
+    pub badge: Option<Arc<RenderImage>>,
+}
+
 pub struct Sample {
     pub face: Face,
     pub badge: Option<Arc<RenderImage>>,
@@ -166,6 +183,8 @@ pub struct Facts<'a> {
     pub sample: Sample,
     pub added: Vec<Added>,
     pub rules: Vec<Rule>,
+    pub names: Vec<Named>,
+    pub menu_cap: String,
     pub data_folder: Option<(String, String)>,
     pub fields: [Option<String>; 3],
     pub unknown_folder: String,
@@ -219,6 +238,7 @@ pub fn settings_view(
         marks(facts, draw, window, cx),
         browsers(facts, draw, window, cx),
         sites(facts, draw, cx),
+        names(facts, draw, cx),
         data(facts, draw, window, cx),
     ]
 }
@@ -1058,8 +1078,8 @@ fn form(
                 Field {
                     state,
                     paste: Some(Bound::Path),
-                    label: name,
-                    placeholder,
+                    label: name.into(),
+                    placeholder: placeholder.into(),
                     mono: Some(facts.mono.clone()),
                     ringed: draw.rings(state),
                     lead,
@@ -1296,6 +1316,112 @@ fn sites(facts: &Facts<'_>, draw: &Draw<'_>, cx: &Context<Picker>) -> AnyElement
         "Sites that always open in a profile",
         None,
         with_refusal(boxed(rows, palette), Group::Sites, facts, draw),
+        palette,
+    )
+}
+
+fn named_disc(named: &Named, index: usize, draw: &Draw<'_>) -> AnyElement {
+    let palette = draw.palette;
+    let owner = format!("name-disc-{index}");
+    let badge = div()
+        .absolute()
+        .right(-(SPACE_XS + SPACE_2XS))
+        .bottom(-(SPACE_XS + SPACE_2XS))
+        .size(MINI_BADGE + SPACE_XS)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(palette.raised)
+        .child(browser_icon(named.badge.clone(), MINI_BADGE, palette));
+    tipped(
+        div()
+            .id(SharedString::from(owner.clone()))
+            .relative()
+            .flex_shrink_0()
+            .size(MINI_AVATAR)
+            .role(Role::Image)
+            .aria_label(named.browser.clone())
+            .child(mini_face(named.face.clone()))
+            .child(badge),
+        &owner,
+        named.browser.clone(),
+        None,
+        draw.tip,
+    )
+    .into_any_element()
+}
+
+fn names(facts: &Facts<'_>, draw: &Draw<'_>, cx: &Context<Picker>) -> AnyElement {
+    let palette = draw.palette;
+    let mut rows: Vec<AnyElement> = facts
+        .names
+        .iter()
+        .enumerate()
+        .map(|(index, named)| {
+            let profile = named.profile.clone();
+            let local = div()
+                .id(SharedString::from(format!("local-name-{index}")))
+                .w(LOCAL_NAME)
+                .flex_shrink_0()
+                .truncate()
+                .child(named.local.clone());
+            let local = if named.local_cut {
+                let owner = format!("local-name-{index}");
+                tipped(local, &owner, named.local.clone(), None, draw.tip).into_any_element()
+            } else {
+                local.into_any_element()
+            };
+            let owner = format!("own-name-{index}");
+            row(false)
+                .child(named_disc(named, index, draw))
+                .child(local)
+                .child(
+                    Icon::new(IconName::ArrowRight)
+                        .size(ICON)
+                        .text_color(palette.secondary),
+                )
+                .child(tipped(
+                    div()
+                        .id(SharedString::from(owner.clone()))
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(named.own.clone()),
+                    &owner,
+                    format!("“{}” in {}", named.own, named.browser),
+                    None,
+                    draw.tip,
+                ))
+                .child(icon_button(
+                    name_trash(index),
+                    IconName::Trash,
+                    format!(
+                        "Use the browser’s name, “{}”, in {}",
+                        named.own, named.browser
+                    ),
+                    true,
+                    draw,
+                    clicked(cx, move |picker, window, cx| {
+                        picker.drop_name(&profile, window, cx);
+                    }),
+                ))
+                .into_any_element()
+        })
+        .collect();
+    if rows.is_empty() {
+        rows.push(quiet_line(
+            format!(
+                "No profile has a name of its own. Rename one from its menu ({}).",
+                facts.menu_cap
+            ),
+            palette,
+        ));
+    }
+    group(
+        "Profiles with a name of your own",
+        None,
+        with_refusal(boxed(rows, palette), Group::Names, facts, draw),
         palette,
     )
 }

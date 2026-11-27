@@ -46,6 +46,12 @@ pub const FOLDERS: Shortcut = Shortcut {
     shift: true,
 };
 
+pub const RENAME: Shortcut = Shortcut {
+    key: "f2",
+    lead: Lead::Bare,
+    shift: false,
+};
+
 pub const QUIT: Shortcut = Shortcut {
     key: "q",
     lead: Lead::Primary,
@@ -96,6 +102,7 @@ pub enum Command {
     Menu,
     Pin,
     Move,
+    Rename,
     Clear,
     Close,
     Settings,
@@ -183,6 +190,8 @@ fn in_grid(press: Press<'_>, state: State) -> Routing {
         Some(Command::Pin)
     } else if shortcut(MOVE) {
         Some(Command::Move)
+    } else if shortcut(RENAME) {
+        Some(Command::Rename)
     } else if primary && !press.shift {
         number(press.key)
             .filter(|number| *number <= state.numbered && !state.menu)
@@ -260,10 +269,10 @@ pub fn primary_cap(key: &str, cx: &App) -> String {
 
 #[must_use]
 pub fn cap(shortcut: Shortcut, cx: &App) -> String {
-    let lead = if shortcut.lead == Lead::Alt {
-        Modifiers::alt()
-    } else {
-        Modifiers::secondary_key(cx)
+    let lead = match shortcut.lead {
+        Lead::Alt => Modifiers::alt(),
+        Lead::Bare => Modifiers::none(),
+        Lead::Primary | Lead::Other => Modifiers::secondary_key(cx),
     };
     let modifiers = Modifiers {
         shift: shortcut.shift,

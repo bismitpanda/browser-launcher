@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use crate::catalog::ProfileId;
+use crate::catalog::{Profile, ProfileId};
 use crate::layout::model::Layout;
 
 #[must_use]
@@ -20,5 +20,17 @@ pub fn reconcile(
     reconciled.uses.retain(|profile, _| kept(profile));
     reconciled.rules.retain(|rule| kept(&rule.profile));
     reconciled.last_opened.retain(|site| kept(&site.profile));
+    reconciled.names.retain(|named| kept(&named.profile));
     reconciled
+}
+
+#[must_use]
+pub fn without_browsers_names(layout: &Layout, profiles: &[Profile]) -> Layout {
+    let mut kept = layout.clone();
+    kept.names.retain(|named| {
+        !profiles
+            .iter()
+            .any(|profile| profile.id == named.profile && profile.name.trim() == named.name)
+    });
+    kept
 }

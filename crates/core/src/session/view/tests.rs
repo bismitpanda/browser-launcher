@@ -121,6 +121,33 @@ fn with_no_pin_and_no_use_there_is_no_quick_row_and_every_profile_is_in_the_rest
 }
 
 #[test]
+fn the_rest_orders_profiles_by_the_name_shown_and_a_query_finds_either_name() {
+    let mut profiles = [
+        listed("p1", "Work"),
+        listed("p2", "Banking"),
+        listed("p3", "Family"),
+    ];
+    profiles[0].local_name = Some("Day job".to_owned());
+    profiles[2].local_name = Some("Okafors".to_owned());
+    let shown = |query| view(&profiles, &Layout::default(), query, Filter::Every, ROW).profiles();
+    let order = |found: Vec<&Profile>| {
+        found
+            .iter()
+            .map(|profile| profile.shown_name().to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        [order(shown("")), order(shown("work")), order(shown("day"))],
+        [
+            strings(&["Banking", "Day job", "Okafors"]),
+            strings(&["Day job"]),
+            strings(&["Day job"])
+        ]
+    );
+}
+
+#[test]
 fn the_rest_orders_names_ignoring_case_and_accents_and_breaks_ties_by_id() {
     let profiles = [
         listed("p3", "zed"),

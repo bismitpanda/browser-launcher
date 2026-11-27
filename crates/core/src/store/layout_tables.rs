@@ -6,7 +6,7 @@ use redb::{ReadTransaction, ReadableTable, TableDefinition, WriteTransaction};
 
 use crate::catalog::ProfileId;
 use crate::launch::Host;
-use crate::layout::{Folder, FolderIcon, FolderId, Layout, Site, Use};
+use crate::layout::{Folder, FolderIcon, FolderId, Layout, LocalName, Site, Use};
 use crate::store::{EditError, existing};
 
 pub const FOLDERS: TableDefinition<u64, (u64, &str, u8)> = TableDefinition::new("folders");
@@ -21,9 +21,13 @@ const RULES: TableDefinition<u64, (&str, &str, &str)> = TableDefinition::new("ru
 
 const LAST_OPENED: TableDefinition<u64, (&str, &str, &str)> = TableDefinition::new("last_opened");
 
+const NAMES: TableDefinition<u64, (&str, &str, &str)> = TableDefinition::new("names");
+
 type Key<'a> = (&'a str, &'a str);
 
 type StoredSite<'a> = (&'a str, &'a str, &'a str);
+
+type StoredName<'a> = (&'a str, &'a str, &'a str);
 
 pub enum Unknown {
     FolderIcon(u8),
@@ -37,6 +41,7 @@ pub struct Encoded<'a> {
     uses: Vec<(Key<'a>, (u64, u32, u64))>,
     rules: Vec<StoredSite<'a>>,
     last_opened: Vec<StoredSite<'a>>,
+    names: Vec<StoredName<'a>>,
 }
 
 pub fn key(profile: &ProfileId) -> Option<Key<'_>> {
@@ -72,6 +77,14 @@ pub fn encode(layout: &Layout) -> Result<Encoded<'_>, EditError> {
             .collect::<Result<_, EditError>>()?,
         rules: stored_sites(&layout.rules)?,
         last_opened: stored_sites(&layout.last_opened)?,
+        names: layout
+            .names
+            .iter()
+            .map(|named| {
+                let (data_dir, selector) = stored(&named.profile)?;
+                Ok((data_dir, selector, named.name.as_str()))
+            })
+            .collect::<Result<_, EditError>>()?,
     })
 }
 
@@ -92,11 +105,15 @@ pub fn write(transaction: &WriteTransaction, encoded: &Encoded) -> Result<(), re
     for (profile, used) in &encoded.uses {
         uses.insert(profile, used)?;
     }
-    for (definition, sites) in [(RULES, &encoded.rules), (LAST_OPENED, &encoded.last_opened)] {
+    for (definition, rows) in [
+        (RULES, &encoded.rules),
+        (LAST_OPENED, &encoded.last_opened),
+        (NAMES, &encoded.names),
+    ] {
         let mut table = transaction.open_table(definition)?;
         table.retain(|_, _| false)?;
-        for (position, site) in (0_u64..).zip(sites) {
-            table.insert(position, site)?;
+        for (position, row) in (0_u64..).zip(rows) {
+            table.insert(position, row)?;
         }
     }
     Ok(())
@@ -160,6 +177,16 @@ pub fn read(transaction: &ReadTransaction) -> Result<Result<Layout, Unknown>, re
     }
     layout.rules = read_sites(transaction, RULES)?;
     layout.last_opened = read_sites(transaction, LAST_OPENED)?;
+    if let Some(table) = existing(transaction, NAMES)? {
+        for entry in table.iter()? {
+            let (_, named) = entry?;
+            let (data_dir, selector, name) = named.value();
+            layout.names.push(LocalName {
+                profile: profile_id((data_dir, selector)),
+                name: name.to_owned(),
+            });
+        }
+    }
     Ok(Ok(layout))
 }
 

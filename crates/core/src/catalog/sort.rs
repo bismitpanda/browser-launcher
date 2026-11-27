@@ -8,5 +8,5 @@ pub fn sort_by_name<P: Borrow<Profile>>(profiles: &mut [P]) {
 }
 
 pub(super) fn name_key(profile: &Profile) -> (String, ProfileId) {
-    (fold(&profile.name), profile.id.clone())
+    (fold(profile.shown_name()), profile.id.clone())
 }

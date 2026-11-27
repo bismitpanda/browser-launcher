@@ -8,8 +8,8 @@ use browser_launcher_core::session::Step;
 use gpui_kit::assets::IconName;
 
 use crate::assets::folder_icon;
-use crate::keys::{MOVE, PIN, Shortcut};
-use crate::text::shown;
+use crate::keys::{MOVE, PIN, RENAME, Shortcut};
+use crate::text::{clipped, shown};
 
 pub const OPEN: &str = "Open";
 const OPEN_PRIVATE: &str = "Open in a private window";
@@ -18,6 +18,8 @@ const UNPIN_LABEL: &str = "Unpin";
 const MOVE_TO_FOLDER: &str = "Move to folder";
 const NEW_FOLDER: &str = "New folder…";
 const REMOVE_FROM_FOLDER: &str = "Remove from folder";
+const RENAME_LABEL: &str = "Rename…";
+const NAME_IN_A_MENU: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TileAction {
@@ -28,6 +30,8 @@ pub enum TileAction {
     File(FolderId),
     Unfile,
     NewFolder,
+    Rename,
+    UseBrowsersName,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +39,8 @@ pub enum Choice {
     Launch(LaunchRequest),
     Edit(Edit),
     Folders,
+    Rename,
+    UseBrowsersName,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +91,8 @@ impl TileAction {
             }),
             Self::Unfile => Choice::Edit(Edit::Unfile(profile.clone())),
             Self::NewFolder => Choice::Folders,
+            Self::Rename => Choice::Rename,
+            Self::UseBrowsersName => Choice::UseBrowsersName,
         }
     }
 }
@@ -116,7 +124,17 @@ pub const fn pin_toggle(pinned: bool) -> TileAction {
 }
 
 #[must_use]
-pub fn menu(pinned: bool, filed: Option<FolderId>, folders: &[Folder]) -> Vec<Line> {
+pub fn browsers_name_back(own: &str) -> String {
+    format!("Use the browser’s name, “{}”", clipped(own, NAME_IN_A_MENU))
+}
+
+#[must_use]
+pub fn menu(
+    pinned: bool,
+    filed: Option<FolderId>,
+    folders: &[Folder],
+    renamed_from: Option<&str>,
+) -> Vec<Line> {
     let (pin_label, pin_icon) = if pinned {
         (UNPIN_LABEL, IconName::PinOff)
     } else {
@@ -177,6 +195,22 @@ pub fn menu(pinned: bool, filed: Option<FolderId>, folders: &[Folder]) -> Vec<Li
             None,
             TileAction::Unfile,
         ));
+    }
+    lines.push(Line::Separator);
+    lines.push(Line::item(
+        RENAME_LABEL,
+        IconName::Pencil,
+        Some(Hint::Shortcut(RENAME)),
+        TileAction::Rename,
+    ));
+    if let Some(own) = renamed_from {
+        lines.push(Line::Item(Item {
+            label: browsers_name_back(own),
+            icon: IconName::Undo2,
+            hint: None,
+            action: TileAction::UseBrowsersName,
+            checked: false,
+        }));
     }
     lines
 }

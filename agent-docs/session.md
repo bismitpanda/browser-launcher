@@ -7,7 +7,7 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 
 | Concern           | Where                                                                                                                                      |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Session           | `crates/core/src/session.rs` → `Session`, `Launched`, `Shown`, `Browser`, `RefreshFailure`, `SessionError`, `browsers`, `described`        |
+| Session           | `crates/core/src/session.rs` → `Session`, `Session::name_profile`, `Launched`, `Shown`, `Browser`, `RefreshFailure`, `SessionError`, `browsers`, `described`, `named` |
 | Reading           | `crates/core/src/session/reading.rs` → `Read`, `Answered`, `Ticket`, `Waiting`, `Shelf`; `crates/app/src/main.rs` → `answering`             |
 | Adding by hand    | `crates/core/src/session/adding.rs` → `Session::check_added`, `Check`, `Checked`, `Session::add_checked`, `Adding`; `crates/core/src/settings/edit.rs` → `checked_browser`, `CheckedBrowser`, `Settings::with_checked` |
 | View              | `crates/core/src/session/view.rs` → `view`, `View`, `Filter`                                                                               |
@@ -48,6 +48,9 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
   - The addition refuses what the check refused; when the browsers added by hand changed while the check ran, it adds nothing and gives a new check instead (`Adding::Again`).
   - `edit_settings` adding a browser runs the same check in place.
   - A settings edit naming a path is checked against the system's limits first, through the starter (`path_fits`, `SessionError::Path`, [launch.md](launch.md)).
+- **Each profile the session shows carries its name of its own, set from the layout after every answer and every layout edit** (`named`, `Profile::local_name`), so everything that names a profile uses `Profile::shown_name` and `Profile::name` stays the browser's.
+  - Before that, a name equal to the browser's own name for the profile is dropped (`show_names`, [store.md](store.md)), so no profile keeps a name of its own that names the same thing twice.
+  - `Session::name_profile` takes the typed text for a profile the catalog holds and hands the browser's name to `Layout::naming` ([store.md](store.md)).
 - **A launch names a profile by id**, and an id the catalog does not hold is refused (`SessionError::NoSuchProfile`); the profile's own command and arguments do the rest ([launch.md](launch.md)).
 - **A start that succeeded is recorded; one that failed records nothing** (`Session::launch`): the caller passes the time and whether "always use this profile" was chosen, and nothing in `core` reads a clock.
   - The record is one layout edit, `Edit::RecordLaunch`, under the store's rules ([store.md](store.md)).
@@ -55,13 +58,14 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
   - With a database that failed to open, a launch starts the browser and records nothing, and that is no failure of the launch.
 - **What is recorded is read from the layout**: the uses (`Layout::uses`), the rules (`Layout::rules`, `rule_for`) and the profile last used for a host (`last_opened_for`); with a database that failed to open they are empty.
 - **The session keeps the rules each refresh's reconciling dropped**, in memory, so an arriving link for such a site is told its profile is gone rather than asked as if it had no rule (`Session::arriving`, [instance.md](instance.md)).
-- **Each delete through the session gives back the value that restores it, and keeping or dropping it is the caller's choice**: a folder (`Session::delete_folder`, restored by `Edit::RestoreFolder`), a site rule (`Session::remove_rule`, `Edit::RestoreRule`) and a browser added by hand (`Session::remove_browser`, `SettingsEdit::RestoreBrowser`).
+- **Each delete through the session gives back the value that restores it, and keeping or dropping it is the caller's choice**.
+  - A folder (`Session::delete_folder`, restored by `Edit::RestoreFolder`), a site rule (`Session::remove_rule`, `Edit::RestoreRule`), a browser added by hand (`Session::remove_browser`, `SettingsEdit::RestoreBrowser`) and a name of its own (`Session::name_profile`, `Edit::RestoreName`).
   - Removing or restoring a browser added by hand changes the shelves at once, so its profiles leave at once and come back when its folder answers.
   - The session remembers, in memory, the order of each kind as it stood before every removal, and each removal record carries it, so Undos taken in any order restore the original order ([store.md](store.md)).
 - **`browsers()` lists every installation found and every browser added by hand, without repeats**, the latter with no family when its folder cannot be read, so the window tells "no browser found" from "no profile".
   - A repeat is a name and family listed before, and the first one's icon is kept.
 - **The view is a pure function of the profiles, the layout, the query, the filter and the row's length** (`view`), so the same inputs give the same view; the folder filter restricts the profiles before anything else.
-  - With a blank query it is two zones (`View::Zones`): the quick row, the pinned profiles in pin order and then the profiles the launcher opened most recently (`Layout::uses`, newest first, ties in name order), one row of the window's columns in all; and the rest, every other profile in name order ([catalog.md](catalog.md)).
+  - With a blank query it is two zones (`View::Zones`): the quick row, the pinned profiles in pin order and then the profiles the launcher opened most recently (`Layout::uses`, newest first, ties in name order), one row of the window's columns in all; and the rest, every other profile in the order of the names shown ([catalog.md](catalog.md)).
   - No profile is in both zones; with no pin and no use there is no quick row, and a pin past the row's length is in the rest.
   - With a query it is the matches alone, best first, each with the ranges of its name to emphasise (`View::Matches`, [catalog.md](catalog.md)).
 - **The selection is a profile, never a position**, so a refresh, a pin or a new query that still shows it leaves it in place.

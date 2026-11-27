@@ -24,6 +24,7 @@ pub fn profile(name: &str, picture: Picture) -> Profile {
         picture,
         last_used: None,
         is_managed: true,
+        local_name: None,
         icon: None,
     }
 }

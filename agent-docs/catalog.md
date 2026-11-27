@@ -9,7 +9,7 @@ Where the sources come from is in [browsers.md](browsers.md), what each family's
 | -------- | ---------------------------------------------------------------------------------------------------------------------- |
 | Sources  | `crates/core/src/catalog/source.rs` → `Source`, `sources`; `crates/core/src/settings/sources.rs` → `added_source`      |
 | Reading  | `crates/core/src/catalog/read.rs` → `read_folder`, `FolderRead`, `CatalogError`                                        |
-| Profiles | `crates/core/src/catalog/profile.rs` → `Profile`, `ProfileId`, `cut_name`, `LONGEST_NAME`; the picture each carries is `crates/core/src/picture.rs` → `Picture` |
+| Profiles | `crates/core/src/catalog/profile.rs` → `Profile`, `Profile::shown_name`, `ProfileId`, `cut_name`, `LONGEST_NAME`; the picture each carries is `crates/core/src/picture.rs` → `Picture` |
 | Search   | `crates/core/src/catalog/search.rs` → `search`, `Found`                                                                |
 | Folding  | `crates/core/src/catalog/fold.rs` → `fold`                                                                             |
 | Sort     | `crates/core/src/catalog/sort.rs` → `sort_by_name`                                                                     |
@@ -33,7 +33,7 @@ Where the sources come from is in [browsers.md](browsers.md), what each family's
   - A folder that does not exist lists nothing and reports nothing.
   - A Firefox folder whose profile group cannot be read keeps its other profiles and reports the group; a profile skipped for its path is reported the same way ([firefox.md](firefox.md)).
 - **`read_whole` holds each folder read without any failure, its profile groups included**; reconciling drops a key only under such a folder ([store.md](store.md)).
-- **Search is fuzzy, through `frizbee`** (`search`): every white-space-separated word of the query must appear, its letters in order with gaps allowed, in the name, the account, the account name or the browser's name.
+- **Search is fuzzy, through `frizbee`** (`search`): every white-space-separated word of the query must appear, its letters in order with gaps allowed, in the name shown, the account, the account name, the browser's name or, for a profile with a name of its own, the browser's name for it.
   - Typo tolerance is off (`max_typos(Some(0))`) because among thirty profiles a tolerated typo matches names that hold none of the typed letter, which reads as a wrong result; a typed letter no field holds matches nothing.
   - A word is matched against one field at a time, never across two.
   - A query longer than `LONGEST_QUERY` code points as typed, or with a word longer than every field of every profile, matches nothing and builds no matcher (`words_to_match`): `frizbee` allocates about 4 KB per byte of each word, so a pasted blob cannot freeze the window.
@@ -46,7 +46,8 @@ Where the sources come from is in [browsers.md](browsers.md), what each family's
 - **Case and accents are ignored by folding the query and every field** (`fold`): each letter is lower-cased, decomposed canonically through `unicode-normalization`, its marks from the Combining Diacritical Marks blocks dropped and a final `ς` made `σ`, so `uber` and `UBER` find `Überprüfung`, and Greek and Cyrillic accents fold the same way.
   - Every other mark is kept, because in Indic, Thai and Japanese scripts a mark is a letter: `が` does not find `かっこう`, nor `कि` find `काम`.
   - The standard library has no canonical decomposition, and a hand-kept table would cover Latin, Greek and Cyrillic only by listing hundreds of letters.
-- **Profiles are ordered by name, folded, ties broken by id** (`sort_by_name`), the one name ordering there is.
+- **Profiles are ordered by the name shown, folded, ties broken by id** (`sort_by_name`), the one name ordering there is.
+  - The name shown is the profile's name of its own where the person gave one ([store.md](store.md)), else the browser's; emphasis falls on the name shown.
 
 ## How it works
 

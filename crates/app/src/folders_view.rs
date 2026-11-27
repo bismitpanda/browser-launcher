@@ -14,7 +14,7 @@ use gpui_kit::{
 
 use crate::action::Hint;
 use crate::assets::folder_icon;
-use crate::bounded::{Bound, bounded, folder_name_count};
+use crate::bounded::{Bound, bounded, name_count};
 use crate::caps::{CapFace, boxed as cap, face};
 use crate::controls::{Field, IconButton, Look, OnClick, field};
 use crate::folders::profile_count;
@@ -203,12 +203,12 @@ pub fn folders_view(
                         Field {
                             state: &form.new_name,
                             paste: Some(Bound::FolderName),
-                            label: "Folder name",
-                            placeholder: "Folder name",
+                            label: "Folder name".into(),
+                            placeholder: "Folder name".into(),
                             mono: None,
                             ringed: draw.rings(&form.new_name),
                             lead: None,
-                            trail: counter(&form.new_name, palette, cx),
+                            trail: counter(&form.new_name, Bound::FolderName, palette, cx),
                             cut: None,
                         },
                         palette,
@@ -299,12 +299,12 @@ pub fn folders_view(
             Field {
                 state: &form.name,
                 paste: Some(Bound::FolderName),
-                label: NEW_FOLDER,
-                placeholder: NEW_FOLDER,
+                label: NEW_FOLDER.into(),
+                placeholder: NEW_FOLDER.into(),
                 mono: None,
                 ringed: draw.rings(&form.name),
                 lead: None,
-                trail: counter(&form.name, palette, cx),
+                trail: counter(&form.name, Bound::FolderName, palette, cx),
                 cut: None,
             },
             palette,
@@ -345,8 +345,13 @@ pub fn folders_view(
 }
 
 // NOTE: no gap before the count: the kit's input keeps 10 px after its text, the gap drawn.
-fn counter(state: &Entity<InputState>, palette: &Palette, cx: &App) -> Option<AnyElement> {
-    let count = folder_name_count(&state.read(cx).value())?;
+pub fn counter(
+    state: &Entity<InputState>,
+    bound: Bound,
+    palette: &Palette,
+    cx: &App,
+) -> Option<AnyElement> {
+    let count = name_count(&state.read(cx).value(), bound)?;
     Some(
         div()
             .flex_shrink_0()

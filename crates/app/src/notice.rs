@@ -124,7 +124,8 @@ pub fn unruled(link: &Link, why: &Unruled, profiles: &[Profile]) -> Message {
                     |listed| {
                         format!(
                             "{} in {}, where {host} always opens",
-                            listed.name, listed.browser
+                            listed.shown_name(),
+                            listed.browser
                         )
                     },
                 );
@@ -269,6 +270,26 @@ pub fn removed_browser(name: &str) -> String {
     )
 }
 
+const OWN_NAME: &str = "The browser’s own name for this profile";
+
+#[must_use]
+pub fn own_name_tip(name: &str, cut: bool) -> String {
+    if cut {
+        format!("{name}\n{OWN_NAME}")
+    } else {
+        OWN_NAME.to_owned()
+    }
+}
+
+#[must_use]
+pub fn named_again(local: &str, own: &str) -> String {
+    format!(
+        "“{}” is called “{}” again.",
+        clipped(local, NAME_IN_A_TOAST),
+        clipped(own, NAME_IN_A_TOAST)
+    )
+}
+
 #[must_use]
 pub fn added_browser(name: &str) -> String {
     format!("Added {}.", clipped(name, NAME_IN_A_TOAST))
@@ -305,6 +326,13 @@ pub fn not_undone(error: &SessionError, undoing: &str) -> Undone {
             format!(
                 "{} has another rule now. Remove that rule, then try again.",
                 clipped(&host.unicode(), NAME_IN_A_TOAST)
+            ),
+            true,
+        ),
+        SessionError::Edit(EditError::Layout(LayoutError::RenamedSince { name })) => because(
+            format!(
+                "the profile is called “{}” now. Give it the browser’s name back, then try again.",
+                clipped(name, NAME_IN_A_TOAST)
             ),
             true,
         ),

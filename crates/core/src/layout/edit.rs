@@ -1,11 +1,12 @@
 use std::collections::BTreeSet;
 use std::time::SystemTime;
 
-use crate::catalog::ProfileId;
+use crate::catalog::{Profile, ProfileId};
 use crate::launch::Host;
 use crate::layout::folder_icon::FolderIcon;
 use crate::layout::model::{
-    Folder, FolderId, HOSTS_REMEMBERED, LONGEST_FOLDER_NAME, Layout, Site, Use,
+    Folder, FolderId, HOSTS_REMEMBERED, LONGEST_FOLDER_NAME, LONGEST_LOCAL_NAME, Layout, LocalName,
+    Site, Use,
 };
 use crate::limits::characters;
 use crate::order::Order;
@@ -36,6 +37,7 @@ pub enum Edit {
     SetRule(Site),
     RemoveRule(Host),
     RestoreRule(RemovedRule),
+    RestoreName(DroppedName),
     RecordLaunch {
         profile: ProfileId,
         at: SystemTime,
@@ -56,6 +58,32 @@ pub struct DeletedFolder {
 pub struct RemovedRule {
     rule: Site,
     place: Order<Host>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DroppedName {
+    named: LocalName,
+    place: Order<ProfileId>,
+}
+
+impl DroppedName {
+    #[must_use]
+    pub const fn local(&self) -> &LocalName {
+        &self.named
+    }
+
+    #[must_use]
+    pub const fn order(&self) -> &Order<ProfileId> {
+        &self.place
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Naming {
+    Unchanged,
+    Named,
+    Cleared(DroppedName),
+    MatchesBrowser(DroppedName),
 }
 
 impl RemovedRule {
@@ -104,6 +132,10 @@ pub enum LayoutError {
     NoSuchRule { host: Host },
     #[error("{} has another rule now, so the removed one cannot come back", host.as_str())]
     RuleReturned { host: Host },
+    #[error("A name of your own for a profile can be at most {LONGEST_LOCAL_NAME} characters long")]
+    LocalNameTooLong,
+    #[error("The profile is called {name} now, so the name it had cannot come back")]
+    RenamedSince { name: String },
 }
 
 impl Edit {
@@ -117,6 +149,10 @@ impl Edit {
             | Self::SetRule(Site { profile, .. })
             | Self::RestoreRule(RemovedRule {
                 rule: Site { profile, .. },
+                ..
+            })
+            | Self::RestoreName(DroppedName {
+                named: LocalName { profile, .. },
                 ..
             })
             | Self::RecordLaunch { profile, .. } => Some(profile),
@@ -184,6 +220,7 @@ impl Layout {
                 let at = removed.place.index_in(&removed.rule.host, &layout.hosts());
                 layout.rules.insert(at, removed.rule.clone());
             }
+            Edit::RestoreName(dropped) => layout.restore_name(dropped)?,
             Edit::RecordLaunch {
                 profile,
                 at,
@@ -264,6 +301,81 @@ impl Layout {
         let mut layout = self.clone();
         let rule = layout.rules.remove(at);
         Ok((layout, RemovedRule { rule, place }))
+    }
+
+    pub fn naming(
+        &self,
+        profile: &Profile,
+        typed: &str,
+        catalog: &BTreeSet<ProfileId>,
+        remembered: &Order<ProfileId>,
+    ) -> Result<(Self, Naming), LayoutError> {
+        if !catalog.contains(&profile.id) {
+            return Err(LayoutError::NoSuchProfile {
+                profile: profile.id.clone(),
+            });
+        }
+        let typed = typed.trim();
+        if characters(typed) > LONGEST_LOCAL_NAME {
+            return Err(LayoutError::LocalNameTooLong);
+        }
+        let held = self.local_name(&profile.id);
+        let unchanged = (self.clone(), Naming::Unchanged);
+        if held == Some(typed) {
+            return Ok(unchanged);
+        }
+        let cleared = typed.is_empty();
+        if cleared || typed == profile.name.trim() {
+            let Some(at) = self
+                .names
+                .iter()
+                .position(|named| named.profile == profile.id)
+            else {
+                return Ok(unchanged);
+            };
+            let place = remembered.merged(&self.named_profiles());
+            let mut layout = self.clone();
+            let named = layout.names.remove(at);
+            let dropped = DroppedName { named, place };
+            let naming = if cleared {
+                Naming::Cleared(dropped)
+            } else {
+                Naming::MatchesBrowser(dropped)
+            };
+            return Ok((layout, naming));
+        }
+        let mut layout = self.clone();
+        match layout
+            .names
+            .iter_mut()
+            .find(|named| named.profile == profile.id)
+        {
+            Some(named) => typed.clone_into(&mut named.name),
+            None => layout.names.push(LocalName {
+                profile: profile.id.clone(),
+                name: typed.to_owned(),
+            }),
+        }
+        Ok((layout, Naming::Named))
+    }
+
+    fn restore_name(&mut self, dropped: &DroppedName) -> Result<(), LayoutError> {
+        let profile = &dropped.named.profile;
+        if let Some(name) = self.local_name(profile) {
+            return Err(LayoutError::RenamedSince {
+                name: name.to_owned(),
+            });
+        }
+        let at = dropped.place.index_in(profile, &self.named_profiles());
+        self.names.insert(at, dropped.named.clone());
+        Ok(())
+    }
+
+    fn named_profiles(&self) -> Vec<ProfileId> {
+        self.names
+            .iter()
+            .map(|named| named.profile.clone())
+            .collect()
     }
 
     fn restore(

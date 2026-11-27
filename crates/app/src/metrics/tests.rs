@@ -2,7 +2,7 @@ use browser_launcher_core::settings::Spacing;
 use gpui_kit::{Pixels, px};
 use proptest::prelude::*;
 
-use super::{SUBMENU_WIDEST, SUBMENU_WIDTH, cell, columns, submenu_width, tiles};
+use super::{SUBMENU_WIDEST, SUBMENU_WIDTH, cell, columns, name_field_left, submenu_width, tiles};
 
 const STEPS: [Spacing; 3] = [Spacing::Compact, Spacing::Comfortable, Spacing::Spacious];
 
@@ -148,4 +148,19 @@ proptest! {
         let width = submenu_width(px(row));
         prop_assert!(width >= SUBMENU_WIDTH && width <= SUBMENU_WIDEST, "{width:?}");
     }
+}
+
+#[test]
+fn the_name_field_is_centred_on_its_tile_and_kept_twelve_pixels_inside_the_window() {
+    let cell = px(108.);
+
+    assert_eq!(
+        [0, 1, 3, 6].map(|column| tenths(name_field_left(column, cell, px(796.)))),
+        [-80, -660, -660, -1240]
+    );
+}
+
+#[test]
+fn a_window_narrower_than_the_name_field_keeps_it_at_the_left_margin() {
+    assert_eq!(tenths(name_field_left(1, px(108.), px(200.))), -1160);
 }

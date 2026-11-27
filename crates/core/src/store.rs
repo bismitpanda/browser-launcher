@@ -19,9 +19,12 @@ use redb::{
 use semver::{Comparator, Op, Version, VersionReq};
 use tempfile::TempDir;
 
-use crate::catalog::ProfileId;
+use crate::catalog::{Profile, ProfileId};
 use crate::launch::Host;
-use crate::layout::{DeletedFolder, Edit, FolderId, Layout, LayoutError, RemovedRule, reconcile};
+use crate::layout::{
+    DeletedFolder, Edit, FolderId, Layout, LayoutError, Naming, RemovedRule, reconcile,
+    without_browsers_names,
+};
 use crate::locate::Directories;
 use crate::order::Order;
 use crate::settings::{
@@ -273,6 +276,10 @@ impl Store {
         self.layout = reconcile(&self.layout, catalog, read_whole);
     }
 
+    pub fn forget_browsers_names(&mut self, profiles: &[Profile]) {
+        self.layout = without_browsers_names(&self.layout, profiles);
+    }
+
     pub fn edit_layout(
         &mut self,
         edit: &Edit,
@@ -311,6 +318,19 @@ impl Store {
     ) -> Result<RemovedRule, EditError> {
         self.change_layout(catalog, read_whole, |layout| {
             Ok(layout.removing_rule_after(host, remembered)?)
+        })
+    }
+
+    pub fn name_profile(
+        &mut self,
+        profile: &Profile,
+        typed: &str,
+        remembered: &Order<ProfileId>,
+        catalog: &BTreeSet<ProfileId>,
+        read_whole: &BTreeSet<PathBuf>,
+    ) -> Result<Naming, EditError> {
+        self.change_layout(catalog, read_whole, |layout| {
+            Ok(layout.naming(profile, typed, catalog, remembered)?)
         })
     }
 

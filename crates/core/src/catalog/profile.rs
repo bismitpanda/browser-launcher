@@ -30,6 +30,14 @@ pub struct Profile {
     pub picture: Picture,
     pub last_used: Option<SystemTime>,
     pub is_managed: bool,
+    pub local_name: Option<String>,
+}
+
+impl Profile {
+    #[must_use]
+    pub fn shown_name(&self) -> &str {
+        self.local_name.as_deref().unwrap_or(&self.name)
+    }
 }
 
 #[must_use]

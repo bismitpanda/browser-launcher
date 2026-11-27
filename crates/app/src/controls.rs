@@ -333,8 +333,8 @@ impl RenderOnce for TextButton {
 pub struct Field<'a> {
     pub state: &'a Entity<InputState>,
     pub paste: Option<Bound>,
-    pub label: &'static str,
-    pub placeholder: &'static str,
+    pub label: SharedString,
+    pub placeholder: SharedString,
     pub mono: Option<SharedString>,
     pub ringed: bool,
     pub lead: Option<AnyElement>,

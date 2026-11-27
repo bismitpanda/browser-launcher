@@ -1,6 +1,6 @@
-use gpui_kit::px;
+use gpui_kit::{Bounds, point, px, size};
 
-use super::{Span, after_removal, revealing};
+use super::{Span, after_removal, revealing, wholly_inside};
 
 #[test]
 fn the_row_that_moves_into_the_removed_place_takes_the_focus() {
@@ -59,5 +59,16 @@ fn the_scroll_never_passes_either_end() {
     assert_eq!(
         revealing(span(20., 48.), span(56., 580.), px(-10.), px(-120.)),
         Some(px(0.))
+    );
+}
+
+#[test]
+fn a_field_counts_as_seen_only_while_all_of_it_lies_inside_the_room() {
+    let room = Bounds::new(point(px(0.), px(86.)), size(px(796.), px(450.)));
+    let field = |y: f32| Bounds::new(point(px(12.), px(y)), size(px(240.), px(28.)));
+
+    assert_eq!(
+        [86., 85., 508., 509.].map(|y| wholly_inside(field(y), room)),
+        [true, false, true, false]
     );
 }

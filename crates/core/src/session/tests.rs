@@ -22,7 +22,9 @@ use crate::installed::{
 };
 use crate::instance::{Refusal, Request};
 use crate::launch::{LaunchRequest, Link, StartError, Starter};
-use crate::layout::{Edit, Folder, FolderIcon, FolderId, Layout, LayoutError, Site, Use};
+use crate::layout::{
+    Edit, Folder, FolderIcon, FolderId, Layout, LayoutError, LocalName, Naming, Site, Use,
+};
 use crate::limits::{Limits, PathError, SystemLimits};
 use crate::locate::Directories;
 use crate::session::{
@@ -1127,6 +1129,9 @@ fn a_database_that_failed_to_open_refuses_every_edit_with_its_failure() {
     ]
     .map(|edit| session.edit_layout(&edit));
     let deleted = session.delete_folder(FolderId(1)).map(drop);
+    let named = session
+        .name_profile(&kestrel(&desk, "Profile 4"), "Day job")
+        .map(drop);
     let settings_edits = [
         SettingsEdit::ChooseTheme(Theme::Dark),
         add(&desk.heronwick, &desk.added_dir()),
@@ -1137,7 +1142,11 @@ fn a_database_that_failed_to_open_refuses_every_edit_with_its_failure() {
         matches!(&*failure, StoreError::LauncherDirUncreatable { path, .. } if *path == desk.launcher_dir()),
         "{failure:?}"
     );
-    for refused in layout_edits.iter().chain(&settings_edits).chain([&deleted]) {
+    for refused in layout_edits
+        .iter()
+        .chain(&settings_edits)
+        .chain([&deleted, &named])
+    {
         assert!(refused_with_the_failure(refused), "{refused:?}");
     }
 }
@@ -2228,5 +2237,274 @@ fn a_ruled_link_whose_profile_is_shown_awaits_no_other_browsers_first_read() {
     assert_eq!(
         (waiting(&session), session.awaits(&link)),
         (vec![("Wolfsbane".to_owned(), false)], false)
+    );
+}
+
+fn shown_names(profiles: &[Profile]) -> Vec<(String, String)> {
+    profiles
+        .iter()
+        .map(|profile| (profile.name.clone(), profile.shown_name().to_owned()))
+        .collect()
+}
+
+fn day_job(desk: &Desk) -> Vec<LocalName> {
+    vec![LocalName {
+        profile: kestrel(desk, "Profile 4"),
+        name: "Day job".to_owned(),
+    }]
+}
+
+#[test]
+fn a_profile_given_a_name_of_its_own_shows_it_and_keeps_the_browsers_name_beside_it() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+
+    let named = session
+        .name_profile(&kestrel(&desk, "Profile 4"), "Day job")
+        .unwrap();
+
+    assert_eq!(
+        (named, shown_names(session.profiles())),
+        (
+            Naming::Named,
+            vec![
+                ("Brackenfold".to_owned(), "Day job".to_owned()),
+                ("Gullhaven".to_owned(), "Gullhaven".to_owned())
+            ]
+        )
+    );
+}
+
+#[test]
+fn a_name_of_its_own_survives_a_restart() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+    session
+        .name_profile(&kestrel(&desk, "Profile 4"), "Day job")
+        .unwrap();
+    drop(session);
+
+    let restarted = start(&desk, &listed, &recording);
+
+    assert_eq!(
+        shown_names(restarted.profiles())[0],
+        ("Brackenfold".to_owned(), "Day job".to_owned())
+    );
+}
+
+#[test]
+fn a_name_of_its_own_is_dropped_once_its_browsers_list_is_read_whole_without_the_profile() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+    session
+        .name_profile(&kestrel(&desk, "Profile 4"), "Day job")
+        .unwrap();
+    write_local_state(&desk.kestrel, &[("Profile 9", "Saltmarsh")]);
+    session.refresh();
+    let in_memory = session.layout().names.clone();
+
+    session.edit_layout(&create("Kiln")).unwrap();
+    drop(session);
+
+    assert_eq!(
+        (in_memory, desk.reopened().layout().names.clone()),
+        (Vec::new(), Vec::new())
+    );
+}
+
+#[test]
+fn a_name_of_its_own_is_kept_while_its_browsers_list_cannot_be_read_and_shows_when_it_can() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+    session
+        .name_profile(&kestrel(&desk, "Profile 4"), "Day job")
+        .unwrap();
+    fs::write(desk.kestrel.join("Local State"), "{ damaged").unwrap();
+    session.refresh();
+    session.edit_layout(&create("Kiln")).unwrap();
+    let while_unread = session.layout().names.clone();
+    write_local_state(&desk.kestrel, &[("Profile 4", "Brackenfold")]);
+
+    session.refresh();
+    let shown = shown_names(session.profiles())[0].clone();
+    drop(session);
+
+    assert_eq!(
+        (while_unread, desk.reopened().layout().names.clone(), shown),
+        (
+            day_job(&desk),
+            day_job(&desk),
+            ("Brackenfold".to_owned(), "Day job".to_owned())
+        )
+    );
+}
+
+#[test]
+fn naming_a_profile_outside_the_catalog_is_refused_and_changes_nothing() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+
+    let refused = session.name_profile(&kestrel(&desk, "Profile 7"), "Day job");
+
+    assert!(
+        matches!(
+            &refused,
+            Err(SessionError::Edit(EditError::Layout(LayoutError::NoSuchProfile { profile })))
+                if *profile == kestrel(&desk, "Profile 7")
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(session.layout(), &Layout::default());
+}
+
+#[test]
+fn an_empty_name_gives_the_profile_back_its_browsers_name_and_its_undo_restores_the_name() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+    session
+        .name_profile(&kestrel(&desk, "Profile 4"), "Day job")
+        .unwrap();
+
+    let Naming::Cleared(dropped) = session
+        .name_profile(&kestrel(&desk, "Profile 4"), "")
+        .unwrap()
+    else {
+        panic!("the name was not dropped");
+    };
+    let cleared = shown_names(session.profiles())[0].clone();
+    session.edit_layout(&Edit::RestoreName(dropped)).unwrap();
+
+    assert_eq!(
+        (cleared, shown_names(session.profiles())[0].clone()),
+        (
+            ("Brackenfold".to_owned(), "Brackenfold".to_owned()),
+            ("Brackenfold".to_owned(), "Day job".to_owned())
+        )
+    );
+}
+
+#[test]
+fn two_names_dropped_and_restored_in_the_order_they_were_dropped_return_to_their_places() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    write_local_state(
+        &desk.kestrel,
+        &[
+            ("Profile 4", "Brackenfold"),
+            ("Profile 5", "Saltmarsh"),
+            ("Profile 6", "Kiln"),
+        ],
+    );
+    let mut session = start(&desk, &listed, &recording);
+    for (key, name) in [
+        ("Profile 4", "Day job"),
+        ("Profile 5", "Home"),
+        ("Profile 6", "Okafors"),
+    ] {
+        session.name_profile(&kestrel(&desk, key), name).unwrap();
+    }
+    let before = session.layout().names.clone();
+    let mut undos = Vec::new();
+    for key in ["Profile 4", "Profile 6"] {
+        if let Naming::Cleared(dropped) = session.name_profile(&kestrel(&desk, key), "").unwrap() {
+            undos.push(dropped);
+        }
+    }
+
+    for dropped in undos {
+        session.edit_layout(&Edit::RestoreName(dropped)).unwrap();
+    }
+
+    assert_eq!(session.layout().names, before);
+}
+
+#[test]
+fn the_middle_name_then_the_first_dropped_and_restored_in_the_order_dropped_return_to_their_places()
+{
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    write_local_state(
+        &desk.kestrel,
+        &[
+            ("Profile 4", "Brackenfold"),
+            ("Profile 5", "Saltmarsh"),
+            ("Profile 6", "Kiln"),
+        ],
+    );
+    let mut session = start(&desk, &listed, &recording);
+    for (key, name) in [
+        ("Profile 4", "Day job"),
+        ("Profile 5", "Home"),
+        ("Profile 6", "Okafors"),
+    ] {
+        session.name_profile(&kestrel(&desk, key), name).unwrap();
+    }
+    let mut undos = Vec::new();
+    for key in ["Profile 5", "Profile 4"] {
+        if let Naming::Cleared(dropped) = session.name_profile(&kestrel(&desk, key), "").unwrap() {
+            undos.push(dropped);
+        }
+    }
+
+    for dropped in undos {
+        session.edit_layout(&Edit::RestoreName(dropped)).unwrap();
+    }
+
+    assert_eq!(
+        session
+            .layout()
+            .names
+            .iter()
+            .map(|named| named.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Day job", "Home", "Okafors"]
+    );
+}
+
+#[test]
+fn a_name_the_browser_comes_to_give_the_profile_itself_leaves_the_layout_and_the_database() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+    session
+        .name_profile(&kestrel(&desk, "Profile 4"), "Day job")
+        .unwrap();
+    write_local_state(&desk.kestrel, &[("Profile 4", "Day job")]);
+
+    session.refresh();
+    let in_memory = (
+        session.layout().names.clone(),
+        session.profiles()[0].local_name.clone(),
+    );
+    session.edit_layout(&create("Kiln")).unwrap();
+    drop(session);
+
+    assert_eq!(
+        (in_memory, desk.reopened().layout().names.clone()),
+        ((Vec::new(), None), Vec::new())
+    );
+}
+
+#[test]
+fn an_undo_restoring_a_name_the_browser_has_since_given_the_profile_keeps_no_name() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+    session
+        .name_profile(&kestrel(&desk, "Profile 4"), "Day job")
+        .unwrap();
+    let Naming::Cleared(dropped) = session
+        .name_profile(&kestrel(&desk, "Profile 4"), "")
+        .unwrap()
+    else {
+        panic!("the name was not dropped");
+    };
+    write_local_state(&desk.kestrel, &[("Profile 4", "Day job")]);
+    session.refresh();
+
+    session.edit_layout(&Edit::RestoreName(dropped)).unwrap();
+
+    assert_eq!(
+        (
+            session.layout().names.clone(),
+            session.profiles()[0].local_name.clone()
+        ),
+        (Vec::new(), None)
     );
 }

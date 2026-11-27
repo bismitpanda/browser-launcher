@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use gpui_kit::Pixels;
+use gpui_kit::{Bounds, Pixels};
 
 use crate::metrics::REVEAL_MARGIN;
 
@@ -32,4 +32,12 @@ pub fn revealing(control: Span, viewport: Span, offset: Pixels, lowest: Pixels) 
         return None;
     };
     Some(moved.min(Pixels::ZERO).max(lowest))
+}
+
+#[must_use]
+pub fn wholly_inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
+    inner.left() >= outer.left()
+        && inner.top() >= outer.top()
+        && inner.right() <= outer.right()
+        && inner.bottom() <= outer.bottom()
 }

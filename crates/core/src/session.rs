@@ -25,7 +25,9 @@ use crate::catalog::{CatalogError, Profile, ProfileId, Source};
 use crate::icon::Icon;
 use crate::installed::{Installation, InstalledBrowsers, Listing};
 use crate::launch::{Host, LaunchRequest, Link, StartError, Starter, launch};
-use crate::layout::{DeletedFolder, Edit, FolderId, Layout, RemovedRule, Site};
+use crate::layout::{
+    DeletedFolder, Edit, FolderId, Layout, LayoutError, Naming, RemovedRule, Site,
+};
 use crate::limits::{PathError, path_fits};
 use crate::locate::Directories;
 use crate::order::Order;
@@ -106,6 +108,7 @@ struct Removed {
     folders: Order<String>,
     rules: Order<Host>,
     browsers: Order<PathBuf>,
+    names: Order<ProfileId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -287,6 +290,8 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
             &readable,
         );
         let described = described(self.failures());
+        self.store.forget_browsers_names(&profiles);
+        named(&mut profiles, self.store.layout());
         let shown = if profiles == self.profiles
             && browsers == self.browsers
             && described == self.described
@@ -315,6 +320,7 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
     pub fn edit_layout(&mut self, edit: &Edit) -> Result<(), SessionError> {
         let catalog = self.catalog();
         self.store.edit_layout(edit, &catalog, &self.read_whole)?;
+        self.show_names();
         Ok(())
     }
 
@@ -334,6 +340,36 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
                 .remove_rule(host, &self.removed.rules, &catalog, &self.read_whole)?;
         self.removed.rules = removed.order().clone();
         Ok(removed)
+    }
+
+    pub fn name_profile(
+        &mut self,
+        profile: &ProfileId,
+        typed: &str,
+    ) -> Result<Naming, SessionError> {
+        let listed = self
+            .profiles
+            .iter()
+            .find(|listed| listed.id == *profile)
+            .ok_or_else(|| {
+                EditError::from(LayoutError::NoSuchProfile {
+                    profile: profile.clone(),
+                })
+            })?
+            .clone();
+        let catalog = self.catalog();
+        let naming = self.store.name_profile(
+            &listed,
+            typed,
+            &self.removed.names,
+            &catalog,
+            &self.read_whole,
+        )?;
+        if let Naming::Cleared(dropped) | Naming::MatchesBrowser(dropped) = &naming {
+            self.removed.names = dropped.order().clone();
+        }
+        self.show_names();
+        Ok(naming)
     }
 
     pub fn launch(
@@ -364,6 +400,11 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
             .err()
             .filter(|error| !matches!(error, EditError::Unavailable(_)));
         Ok(Launched { unrecorded })
+    }
+
+    fn show_names(&mut self) {
+        self.store.forget_browsers_names(&self.profiles);
+        named(&mut self.profiles, self.store.layout());
     }
 
     fn catalog(&self) -> BTreeSet<ProfileId> {
@@ -560,6 +601,12 @@ fn browsers(
         }
     }
     browsers
+}
+
+fn named(profiles: &mut [Profile], layout: &Layout) {
+    for profile in profiles {
+        profile.local_name = layout.local_name(&profile.id).map(str::to_owned);
+    }
 }
 
 fn described(failures: Vec<&RefreshFailure>) -> Vec<Vec<String>> {

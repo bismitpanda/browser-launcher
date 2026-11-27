@@ -7,7 +7,7 @@ use browser_launcher_core::session::SessionError;
 use browser_launcher_core::settings::{BrowserId, SettingsError};
 use browser_launcher_core::store::EditError;
 
-use super::{chooser_line, edit_line, explained, not_undone};
+use super::{Undone, chooser_line, edit_line, explained, named_again, not_undone, own_name_tip};
 
 fn refused(cause: &str) -> StartError {
     StartError::Refused {
@@ -105,4 +105,45 @@ fn an_undo_of_something_gone_for_good_offers_no_retry() {
             folder: FolderId(3)
         }
     ))));
+}
+
+#[test]
+fn a_dropped_name_is_told_as_the_profile_called_by_the_browsers_name_again() {
+    assert_eq!(
+        named_again("Okafors", "Family"),
+        "“Okafors” is called “Family” again."
+    );
+}
+
+#[test]
+fn an_undo_of_a_dropped_name_refused_by_a_newer_name_offers_to_try_again() {
+    let undone = not_undone(
+        &SessionError::Edit(EditError::Layout(LayoutError::RenamedSince {
+            name: "Night shift".to_owned(),
+        })),
+        "bring back the name “Day job”",
+    );
+
+    assert_eq!(
+        undone,
+        Undone {
+            text: "Could not bring back the name “Day job”, because the profile is called “Night \
+                   shift” now. Give it the browser’s name back, then try again."
+                .to_owned(),
+            retry: true,
+        }
+    );
+}
+
+#[test]
+fn the_browsers_own_name_cut_in_the_footer_shows_whole_in_its_tooltip() {
+    let name = "Client: A very long client name that will not fit on one line";
+
+    assert_eq!(
+        [own_name_tip(name, false), own_name_tip(name, true)],
+        [
+            "The browser’s own name for this profile".to_owned(),
+            format!("{name}\nThe browser’s own name for this profile")
+        ]
+    );
 }

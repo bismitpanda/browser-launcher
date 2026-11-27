@@ -103,6 +103,12 @@ pub const FILTER_LABEL: Pixels = px(100.);
 pub const PATH_NAME_LEAST: Pixels = px(60.);
 pub const MORE_MENU_WIDTH: Pixels = px(264.);
 pub const FOOTER_BROWSER: Pixels = px(200.);
+pub const FOOTER_PROFILE: Pixels = px(160.);
+pub const NAME_FIELD: Pixels = px(240.);
+pub const NAME_FIELD_LIFT: Pixels = HAIRLINE;
+pub const NAME_FIELD_MARGIN: Pixels = SPACE_XL;
+pub const LOCAL_NAME: Pixels = px(180.);
+pub const MINI_BADGE: Pixels = SPACE_XL;
 pub const MINI_AVATAR: Pixels = px(24.);
 pub const GLYPH: Pixels = px(56.);
 pub const GLYPH_ICON: Pixels = px(24.);
@@ -197,6 +203,14 @@ pub fn columns(width: Pixels, tiles: Tiles) -> usize {
 #[must_use]
 pub fn cell(width: Pixels, columns: usize) -> Pixels {
     (width - GUTTER * 2.) / f32::from(u16::try_from(columns.max(1)).unwrap_or(u16::MAX))
+}
+
+#[must_use]
+pub fn name_field_left(column: usize, cell: Pixels, width: Pixels) -> Pixels {
+    let tile_left = GUTTER + cell * f32::from(u16::try_from(column).unwrap_or(u16::MAX));
+    let centred = tile_left + (cell - NAME_FIELD) / 2.;
+    let last = (width - NAME_FIELD_MARGIN - NAME_FIELD).max(NAME_FIELD_MARGIN);
+    centred.clamp(NAME_FIELD_MARGIN, last) - tile_left
 }
 
 #[must_use]

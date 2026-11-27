@@ -9,6 +9,8 @@ pub const HOSTS_REMEMBERED: usize = 256;
 
 pub const LONGEST_FOLDER_NAME: usize = 64;
 
+pub const LONGEST_LOCAL_NAME: usize = 64;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FolderId(pub u64);
 
@@ -31,6 +33,12 @@ pub struct Site {
     pub profile: ProfileId,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalName {
+    pub profile: ProfileId,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Layout {
     pub folders: Vec<Folder>,
@@ -39,6 +47,7 @@ pub struct Layout {
     pub uses: BTreeMap<ProfileId, Use>,
     pub rules: Vec<Site>,
     pub last_opened: Vec<Site>,
+    pub names: Vec<LocalName>,
 }
 
 impl Layout {
@@ -55,6 +64,14 @@ impl Layout {
     #[must_use]
     pub fn is_pinned(&self, profile: &ProfileId) -> bool {
         self.pinned.contains(profile)
+    }
+
+    #[must_use]
+    pub fn local_name(&self, profile: &ProfileId) -> Option<&str> {
+        self.names
+            .iter()
+            .find(|named| named.profile == *profile)
+            .map(|named| named.name.as_str())
     }
 
     #[must_use]

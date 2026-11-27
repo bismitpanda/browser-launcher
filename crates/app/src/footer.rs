@@ -15,7 +15,8 @@ use crate::caps::{CapFace, boxed, face};
 use crate::controls::OnTip;
 use crate::mark::MANAGED;
 use crate::metrics::{
-    FOOTER, FOOTER_BROWSER, GUTTER, ICON, LINE, MARK, SMALL, SPACE_M, SPACE_XL, SPACE_XS,
+    FOOTER, FOOTER_BROWSER, FOOTER_PROFILE, GUTTER, ICON, LINE, MARK, SMALL, SPACE_M, SPACE_XL,
+    SPACE_XS,
 };
 use crate::palette::Palette;
 use crate::text::shown;
@@ -36,6 +37,8 @@ pub enum Hints {
 pub struct Detail {
     pub icon: Option<Arc<RenderImage>>,
     pub browser: String,
+    pub profile: String,
+    pub profile_tip: String,
     pub account: Option<String>,
     pub managed: bool,
 }
@@ -84,6 +87,7 @@ pub fn footer(
                                 .text_color(palette.text)
                                 .child(shown(&detail.browser)),
                         )
+                        .child(own_name(&detail.profile, detail.profile_tip, palette, tip))
                         .when(detail.managed, |this| this.child(managed(palette, tip)))
                         .child(
                             div()
@@ -119,6 +123,30 @@ pub fn footer(
                 .ml(SPACE_XS)
                 .children(buttons),
         )
+}
+
+fn own_name(name: &str, told: String, palette: &Palette, tip: &OnTip) -> AnyElement {
+    let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+    let measured = Rc::clone(&bounds);
+    let tip = Rc::clone(tip);
+    div()
+        .id("own-name")
+        .flex_shrink_0()
+        .max_w(FOOTER_PROFILE)
+        .truncate()
+        .text_color(palette.text)
+        .aria_description(told.clone())
+        .on_prepaint(move |over, _, _| measured.set(over))
+        .on_hover(move |hovered, window, cx| {
+            let shown = Tip::above(
+                TipOwner::Button("own-name".into()),
+                told.clone(),
+                bounds.get(),
+            );
+            tip(*hovered, shown, window, cx);
+        })
+        .child(shown(name))
+        .into_any_element()
 }
 
 fn managed(palette: &Palette, tip: &OnTip) -> AnyElement {

@@ -91,7 +91,7 @@ pub fn avatar(profile: &Profile) -> Avatar<'_> {
     match &profile.picture {
         Picture::File { file, paint } => Avatar::Picture {
             file,
-            initials: initials(&profile.name),
+            initials: initials(profile.shown_name()),
             colours: colours(*paint),
         },
         Picture::Drawing { drawing, paint } => Avatar::Drawing {
@@ -99,7 +99,7 @@ pub fn avatar(profile: &Profile) -> Avatar<'_> {
             colours: colours(*paint),
         },
         Picture::Initials(paint) => Avatar::Initials {
-            letters: initials(&profile.name),
+            letters: initials(profile.shown_name()),
             colours: colours(*paint),
         },
     }

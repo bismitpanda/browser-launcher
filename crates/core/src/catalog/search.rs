@@ -43,7 +43,7 @@ pub fn search<'a>(query: &str, profiles: impl IntoIterator<Item = &'a Profile>) 
         .into_iter()
         .map(|profile| Candidate {
             profile,
-            name: folded(&profile.name),
+            name: folded(profile.shown_name()),
             others: elsewhere(profile).into_iter().flatten().map(fold).collect(),
         })
         .collect();
@@ -83,11 +83,12 @@ fn words_to_match(query: &str, longest: usize) -> Option<Vec<String>> {
         .then_some(words)
 }
 
-fn elsewhere(profile: &Profile) -> [Option<&str>; 3] {
+fn elsewhere(profile: &Profile) -> [Option<&str>; 4] {
     [
         profile.account.as_deref(),
         profile.account_name.as_deref(),
         Some(&profile.browser),
+        profile.local_name.as_ref().map(|_| profile.name.as_str()),
     ]
 }
 
@@ -133,7 +134,7 @@ fn ranked<'a>(candidate: &Candidate<'a>, words: &mut [Word]) -> Option<(Rank, Fo
         rank,
         Found {
             profile: candidate.profile,
-            emphasis: merged(whole_letters(&candidate.profile.name, letters)),
+            emphasis: merged(whole_letters(candidate.profile.shown_name(), letters)),
         },
     ))
 }
