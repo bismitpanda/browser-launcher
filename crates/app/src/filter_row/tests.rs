@@ -1,11 +1,14 @@
 use browser_launcher_core::layout::{Folder, FolderIcon, FolderId, Layout};
 use browser_launcher_core::session::Filter;
 use gpui_kit::px;
+use proptest::prelude::*;
 
 use super::{
-    LinePlace, entries, filter_left, filter_room_at, kept, label_line, label_shows, line_label,
-    line_place, pinned_away, room, surviving,
+    LinePlace, Under, edge_band, edge_depth, edge_shown, entries, filter_left, filter_lift,
+    filter_room_at, kept, label_line, label_shows, line_label, line_place, line_top, pinned_away,
+    revealed_at, room, surviving,
 };
+use crate::metrics::BAR;
 
 fn filed() -> Layout {
     Layout {
@@ -172,4 +175,97 @@ fn a_line_holding_only_a_label_scrolls_away_with_the_tiles() {
 #[test]
 fn a_line_with_neither_label_nor_filter_is_not_drawn() {
     assert_eq!(line_place(false, false), LinePlace::Absent);
+}
+
+#[test]
+fn the_filter_on_the_line_starts_12_px_under_the_bar() {
+    assert_eq!(BAR + line_top(false) - filter_lift(), px(56.));
+}
+
+#[test]
+fn the_first_row_of_tiles_starts_86_px_from_the_top_of_the_window() {
+    assert_eq!(BAR + line_top(false) + label_line(false, true), px(86.));
+    assert_eq!(BAR + line_top(false) + label_line(false, false), px(86.));
+}
+
+#[test]
+fn in_the_compact_spacing_the_line_starts_12_px_under_the_cards() {
+    assert_eq!(line_top(true), px(12.));
+}
+
+#[test]
+fn the_plain_band_under_the_fixed_line_ends_4_px_under_the_filter() {
+    assert_eq!(edge_band(Under::Line, false), px(2.));
+    assert_eq!(edge_band(Under::Line, true), px(4.));
+}
+
+#[test]
+fn without_a_fixed_line_the_tiles_pass_under_a_4_px_band_below_the_bar() {
+    assert_eq!(edge_band(Under::Bar, false), px(4.));
+    assert_eq!(edge_band(Under::Bar, true), px(4.));
+}
+
+#[test]
+fn the_whole_edge_is_its_band_and_a_12_px_fade() {
+    assert_eq!(edge_depth(Under::Line, false), px(14.));
+    assert_eq!(edge_depth(Under::Line, true), px(16.));
+    assert_eq!(edge_depth(Under::Bar, false), px(16.));
+}
+
+#[test]
+fn a_row_the_keyboard_reveals_from_above_the_view_rests_clear_of_the_edge() {
+    assert_eq!(revealed_at(px(224.), px(300.), px(14.)), Some(px(210.)));
+}
+
+#[test]
+fn a_row_the_keyboard_selects_under_the_edge_moves_down_clear_of_it() {
+    assert_eq!(revealed_at(px(224.), px(220.), px(14.)), Some(px(210.)));
+}
+
+#[test]
+fn a_row_already_clear_of_the_edge_stays_where_it_is() {
+    assert_eq!(revealed_at(px(224.), px(200.), px(14.)), None);
+}
+
+#[test]
+fn a_row_too_near_the_top_to_clear_the_edge_brings_the_grid_to_its_top() {
+    assert_eq!(revealed_at(px(10.), px(30.), px(16.)), Some(px(0.)));
+}
+
+#[test]
+fn the_edge_under_the_fixed_line_is_not_drawn_at_the_top_of_the_grid() {
+    assert!(edge_shown(px(0.)) <= 0.);
+}
+
+#[test]
+fn the_edge_under_the_fixed_line_comes_in_over_the_first_16_px_scrolled() {
+    assert!((edge_shown(px(4.)) - 0.25).abs() < f32::EPSILON);
+    assert!((edge_shown(px(8.)) - 0.5).abs() < f32::EPSILON);
+    assert!((edge_shown(px(16.)) - 1.).abs() < f32::EPSILON);
+    assert!((edge_shown(px(400.)) - 1.).abs() < f32::EPSILON);
+}
+
+proptest! {
+    #[test]
+    fn a_row_the_keyboard_reveals_rests_under_the_whole_edge_or_at_the_grids_top(
+        row in 0_u16..4000,
+        scrolled in 0_u16..4000,
+        depth in 0_u16..40,
+    ) {
+        let (row, scrolled, depth) = (px(f32::from(row)), px(f32::from(scrolled)), px(f32::from(depth)));
+        let rests = revealed_at(row, scrolled, depth).unwrap_or(scrolled);
+        prop_assert!(row - rests >= depth || rests == px(0.));
+        prop_assert!(rests >= px(0.));
+    }
+
+    #[test]
+    fn the_edge_under_the_fixed_line_only_strengthens_as_the_grid_scrolls(
+        nearer in 0_u16..2000,
+        further in 0_u16..2000,
+    ) {
+        let (nearer, further) = (nearer.min(further), nearer.max(further));
+        let at = |scrolled: u16| edge_shown(px(f32::from(scrolled)));
+        prop_assert!((0. ..=1.).contains(&at(nearer)));
+        prop_assert!(at(nearer) <= at(further));
+    }
 }

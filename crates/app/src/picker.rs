@@ -35,7 +35,7 @@ use gpui_kit::{
     EntityId, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, MouseDownEvent,
     MouseMoveEvent, ParentElement, Pixels, PlatformInput, Point, Render, ScrollHandle,
     ScrollStrategy, SharedString, Size, StatefulInteractiveElement, Styled, Subscription, Task,
-    Window, div, point, px, size,
+    Window, div, linear_color_stop, linear_gradient, point, px, size,
 };
 
 use crate::action::{Hint, OPEN};
@@ -46,8 +46,9 @@ use crate::controls::{
 };
 use crate::empty::{Glyph, Remedy, alone, balanced, empty_state};
 use crate::filter_row::{
-    Entry, LinePlace, entries, filter_left, filter_lift, filter_room_at, kept as kept_segments,
-    label_line, line_label, line_place, pinned_away, room as filter_room, surviving,
+    Entry, LinePlace, Under, edge_band, edge_depth, edge_shown, entries, filter_left, filter_lift,
+    filter_room_at, kept as kept_segments, label_line, line_label, line_place, line_top,
+    pinned_away, revealed_at, room as filter_room, surviving,
 };
 use crate::first_run::{ADD_BY_HAND, Page as FirstRun, ReasonRow, first_run};
 use crate::folders::{Room, chooser_top, filed_count, profile_count};
@@ -57,7 +58,7 @@ use crate::folders_view::{
 };
 use crate::fonts::{FAMILY, FontError};
 use crate::footer::{ALWAYS, Detail, MORE, PRIVATE, footer};
-use crate::frame::{drag_band, leading};
+use crate::frame::leading;
 use crate::images::Images;
 use crate::keys::{self, MENU, Place, QUIT, SETTINGS, cap};
 use crate::link::{BARE_START_GRACE, Opened, Pending};
@@ -68,11 +69,11 @@ use crate::message_view::{
     text_lines,
 };
 use crate::metrics::{
-    AVATAR, BADGE, CLEAR, DOMAIN, FIELD_ICON, FILTER_LABEL, FORM_LABEL, GUTTER, HAIRLINE, HEADING,
-    ICON, ICON_BUTTON, LINE, MINI_AVATAR, NAME_TILE_LIFT, RADIUS, REASON_ICON, SENTENCE_MOST,
-    SMALL, SPACE_2XL, SPACE_2XS, SPACE_3XL, SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, TEXT,
-    TILE_HEIGHT, TIP_MARGIN, TIP_SKIPPED, TIP_WIDE, VIEW_COLUMN, VIEW_HEADER, WINDOW_BUTTONS_TOP,
-    columns as columns_for, submenu_width,
+    AVATAR, BADGE, BAR, CLEAR, DOMAIN, EDGE_FADE, FIELD_ICON, FILTER_LABEL, FORM_LABEL, GUTTER,
+    HAIRLINE, HEADING, ICON, ICON_BUTTON, LINE, MINI_AVATAR, NAME_TILE_LIFT, RADIUS, REASON_ICON,
+    SENTENCE_MOST, SMALL, SPACE_2XL, SPACE_2XS, SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS,
+    TEXT, TILE_HEIGHT, TIP_MARGIN, TIP_SKIPPED, TIP_WIDE, VIEW_COLUMN, columns as columns_for,
+    submenu_width,
 };
 use crate::more_menu::{
     Folded, MoreMenu, OnMore, label_room as more_label_room, more_layer, row_owner,
@@ -1067,7 +1068,7 @@ impl Render for Picker {
         cx.set_global(TipFloor(if self.page == Page::Grid {
             TIP_MARGIN
         } else {
-            VIEW_HEADER + TIP_MARGIN
+            BAR + TIP_MARGIN
         }));
         let drawn = self.drawn_page();
         if self.focused_page.replace(drawn) != Some(drawn) {
@@ -1270,7 +1271,7 @@ impl Picker {
         let cards = self.cards(palette, &family, tip, !listing, window, cx);
         let mut shown: Vec<AnyElement> = vec![chrome.drag.size_full().into_any_element()];
         let below_buttons = if chrome.controls == Controls::System || chrome.buttons.is_some() {
-            WINDOW_BUTTONS_TOP + ICON_BUTTON + SPACE_XL
+            BAR + SPACE_XL
         } else {
             SPACE_XL
         };
@@ -1371,8 +1372,9 @@ impl Picker {
         shown.extend(chrome.buttons.map(|buttons| {
             buttons
                 .absolute()
-                .top(WINDOW_BUTTONS_TOP)
-                .right(GUTTER)
+                .top_0()
+                .right_0()
+                .h(BAR)
                 .into_any_element()
         }));
         shown
@@ -1804,11 +1806,17 @@ impl Picker {
                 }
             }
         }
+        let under = if fixed { Under::Line } else { Under::Bar };
         if let Some(index) = revealed.filter(|_| mem::take(reveal)) {
-            if Some(index) == first_row {
-                scroll.set_offset(Point::default());
-            } else {
-                scroll.scroll_to_item(index, ScrollStrategy::Top);
+            let list_top = if fixed { Pixels::ZERO } else { line_top(tight) };
+            let row = built[..index]
+                .iter()
+                .fold(list_top, |top, line| top + line.height(tight));
+            let offset = scroll.offset();
+            match revealed_at(row, -offset.y, edge_depth(under, tight)) {
+                _ if Some(index) == first_row => scroll.set_offset(Point::default()),
+                Some(scrolled) => scroll.set_offset(point(offset.x, -scrolled)),
+                None => scroll.scroll_to_item(index, ScrollStrategy::Top),
             }
         }
         let sizes: Rc<Vec<Size<Pixels>>> = Rc::new(
@@ -1911,22 +1919,14 @@ impl Picker {
                 tip,
             )
         });
-        let top_space = if tight { SPACE_XL } else { SPACE_2XL };
         let top = top_row(
             search,
             search.read(cx).value().is_empty(),
-            chrome.buttons,
+            (leading(chrome.controls, Pixels::ZERO), chrome.buttons),
             &palette,
-        )
-        .pt(top_space)
-        .pl(leading(chrome.controls, GUTTER));
-        let mut shown_children: Vec<AnyElement> = vec![
-            chrome
-                .drag
-                .right_0()
-                .h(drag_band(top_space))
-                .into_any_element(),
-        ];
+        );
+        let mut shown_children: Vec<AnyElement> =
+            vec![chrome.drag.right_0().h(BAR).into_any_element()];
         shown_children.push(top.into_any_element());
         if tight {
             shown_children.push(
@@ -1939,8 +1939,12 @@ impl Picker {
                     .into_any_element(),
             );
         }
-        let top = if tight { SPACE_XL } else { SPACE_3XL };
+        let top = line_top(tight);
         let headed = head.is_some();
+        let edge = empty
+            .is_none()
+            .then(|| under_the_line(under, tight, -scroll.offset().y, &palette))
+            .flatten();
         let list = match empty {
             Some(empty) => div()
                 .id("profiles")
@@ -1989,6 +1993,7 @@ impl Picker {
                 .flex_1()
                 .min_h_0()
                 .child(list)
+                .children(edge)
                 .vertical_scrollbar(&*scroll)
                 .into_any_element(),
         );
@@ -2412,6 +2417,24 @@ fn zone_label(
         .text_color(palette.secondary)
         .child(text)
         .children(filter.map(|(filter, left)| on_the_line(filter, left, palette)))
+}
+
+fn under_the_line(under: Under, tight: bool, scrolled: Pixels, palette: &Palette) -> Option<Div> {
+    let shown = edge_shown(scrolled);
+    (shown > 0.).then(|| {
+        v_flex()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .opacity(shown)
+            .child(div().h(edge_band(under, tight)).bg(palette.window))
+            .child(div().h(EDGE_FADE).bg(linear_gradient(
+                180.,
+                linear_color_stop(palette.window, 0.),
+                linear_color_stop(palette.window.opacity(0.), 1.),
+            )))
+    })
 }
 
 fn on_the_line(filter: &Filters, left: Option<Pixels>, palette: &Palette) -> Div {

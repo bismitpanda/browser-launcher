@@ -4,8 +4,8 @@ use gpui_kit::{Bounds, Edges, Pixels, point, px, size};
 use proptest::prelude::*;
 
 use super::{
-    Buttons, DoublePress, Least, around, buttons, content, double_press, drag_band, leading, least,
-    marked, room_for_content, within,
+    Buttons, DoublePress, Least, around, buttons, content, double_press, leading, least, marked,
+    room_for_content, within,
 };
 
 fn shadow(top: f32, right: f32, bottom: f32, left: f32) -> Edges<Pixels> {
@@ -90,11 +90,11 @@ proptest! {
 }
 
 #[test]
-fn macos_buttons_sit_where_the_kit_puts_them_centred_on_the_search_field() {
+fn macos_buttons_sit_at_the_kits_left_centred_in_the_top_bar() {
     assert_eq!(
         buttons(Controls::System),
         Buttons::System {
-            at: point(px(9.), px(26.))
+            at: point(px(9.), px(14.))
         }
     );
 }
@@ -145,12 +145,6 @@ fn a_window_whose_frame_the_system_draws_fits_its_content_into_the_whole_display
         room_for_content(geometry(0, 0, 1280, 800), false),
         geometry(0, 0, 1280, 800)
     );
-}
-
-#[test]
-fn the_grids_drag_band_ends_where_the_list_of_profiles_begins() {
-    assert_eq!(drag_band(px(16.)), px(52.));
-    assert_eq!(drag_band(px(12.)), px(48.));
 }
 
 #[test]

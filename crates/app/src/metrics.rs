@@ -44,7 +44,10 @@ pub const INITIALS: Pixels = px(16.);
 pub const LINE: Pixels = px(16.);
 pub const INITIALS_LINE: Pixels = px(20.);
 
-pub const CONTROL: Pixels = px(36.);
+pub const BAR: Pixels = px(44.);
+pub const SEARCH_BAR: Pixels = px(560.);
+pub const EDGE_GAP: Pixels = SPACE_XS;
+pub const EDGE_FADE: Pixels = SPACE_XL;
 pub const SEGMENT: Pixels = px(28.);
 pub const SMALL_SEGMENT: Pixels = px(24.);
 pub const SMALL_ICON: Pixels = px(14.);
@@ -80,7 +83,6 @@ pub const REVEAL_MARGIN: Pixels = SPACE_2XL;
 
 pub const HEADING: Pixels = px(16.);
 pub const HEADING_LINE: Pixels = px(20.);
-pub const VIEW_HEADER: Pixels = px(56.);
 pub const VIEW_COLUMN: Pixels = px(584.);
 pub const BOX_RADIUS: Pixels = TILE_RADIUS;
 pub const ROW: Pixels = px(40.);
@@ -100,7 +102,6 @@ pub const MARK_GLYPH: Pixels = px(12.);
 pub const FIELD_ICON: Pixels = px(16.);
 pub const CLEAR: Pixels = px(20.);
 pub const ICON_MENU_WIDTH: Pixels = px(232.);
-pub const SEARCH_LEAST: Pixels = px(280.);
 pub const FILTER_ON_LINE_MOST: Pixels = px(600.);
 pub const FILTER_LABEL: Pixels = px(100.);
 pub const PATH_NAME_LEAST: Pixels = px(60.);
@@ -118,7 +119,6 @@ pub const CHOOSER_CELL: Pixels = px(32.);
 pub const CHOOSER_COLUMNS: usize = 6;
 // NOTE: the kit's `SHADOW_SIZE` on Linux, kept private; the window's minimum is set before it exists.
 pub const WINDOW_SHADOW: Pixels = px(20.);
-pub const WINDOW_BUTTONS_TOP: Pixels = px(14.);
 pub const SHADOW_FAR: (Pixels, Pixels) = (px(8.), px(24.));
 pub const SHADOW_NEAR: (Pixels, Pixels) = (px(1.), px(3.));
 

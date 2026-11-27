@@ -2,17 +2,18 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, div,
+    AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, div,
 };
 
 use crate::controls::TextButton;
 use crate::frame::leading;
 use crate::metrics::{
-    BOX_RADIUS, GROUP_LABEL, GUTTER, HAIRLINE, HEADING, HEADING_LINE, LINE, ROW, SMALL, SPACE_2XL,
-    SPACE_2XS, SPACE_3XL, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, TEXT, VIEW_COLUMN, VIEW_HEADER,
+    BAR, BOX_RADIUS, GROUP_LABEL, HAIRLINE, HEADING, HEADING_LINE, LINE, ROW, SMALL, SPACE_2XL,
+    SPACE_2XS, SPACE_3XL, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, TEXT, VIEW_COLUMN,
 };
 use crate::palette::Palette;
+use crate::top_row::bar_line;
 use crate::window_buttons::{Chrome, over_drag};
 
 pub fn view(
@@ -34,14 +35,18 @@ pub fn view(
             h_flex()
                 .relative()
                 .flex_shrink_0()
-                .h(VIEW_HEADER)
+                .h(BAR)
                 .pl(leading(controls, SPACE_M))
-                .pr(if buttons.is_some() { GUTTER } else { SPACE_2XL })
-                .border_b(HAIRLINE)
-                .border_color(palette.line)
+                .pr(if buttons.is_some() {
+                    Pixels::ZERO
+                } else {
+                    SPACE_2XL
+                })
                 .child(drag.size_full())
                 .child(over_drag(back))
-                .children(buttons.map(|buttons| h_flex().flex_1().justify_end().child(buttons)))
+                .children(
+                    buttons.map(|buttons| h_flex().flex_1().h_full().justify_end().child(buttons)),
+                )
                 .child(
                     h_flex()
                         .absolute()
@@ -51,7 +56,8 @@ pub fn view(
                         .line_height(HEADING_LINE)
                         .font_weight(FontWeight::MEDIUM)
                         .child(title),
-                ),
+                )
+                .child(bar_line(palette)),
         )
         .child(
             div()

@@ -10,7 +10,8 @@ use gpui_kit::assets::IconName;
 
 use crate::assets::folder_icon;
 use crate::metrics::{
-    FILTER_ON_LINE_MOST, LINE, SEGMENT, SPACE_2XS, SPACE_M, SPACE_XL, SPACE_XS, TILE_HEIGHT,
+    EDGE_FADE, EDGE_GAP, FILTER_ON_LINE_MOST, LINE, SEGMENT, SPACE_2XS, SPACE_M, SPACE_XL,
+    SPACE_XS, TILE_HEIGHT,
 };
 use crate::text::shown;
 
@@ -76,6 +77,44 @@ pub fn room(line: Pixels, label: Option<Pixels>) -> Pixels {
 #[must_use]
 pub fn filter_lift() -> Pixels {
     (SEGMENT - LINE) / 2.
+}
+
+#[must_use]
+pub fn line_top(tight: bool) -> Pixels {
+    if tight {
+        SPACE_XL
+    } else {
+        SPACE_XL + filter_lift()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Under {
+    Line,
+    Bar,
+}
+
+#[must_use]
+pub fn edge_band(under: Under, tight: bool) -> Pixels {
+    match under {
+        Under::Line => EDGE_GAP - (label_line(tight, true) - (SEGMENT - filter_lift())),
+        Under::Bar => EDGE_GAP,
+    }
+}
+
+#[must_use]
+pub fn edge_depth(under: Under, tight: bool) -> Pixels {
+    edge_band(under, tight) + EDGE_FADE
+}
+
+#[must_use]
+pub fn revealed_at(row: Pixels, scrolled: Pixels, depth: Pixels) -> Option<Pixels> {
+    (row - scrolled < depth).then(|| (row - depth).max(Pixels::ZERO))
+}
+
+#[must_use]
+pub fn edge_shown(scrolled: Pixels) -> f32 {
+    (f32::from(scrolled) / f32::from(EDGE_GAP + EDGE_FADE)).clamp(0., 1.)
 }
 
 #[must_use]

@@ -1,6 +1,6 @@
 use browser_launcher_core::window::Controls;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ElementExt, Icon, h_flex};
+use gpui_kit::component::{ElementExt, Icon, h_flex, window_corner_radii};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, Bounds, Div, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use crate::controls::{OnClick, OnTip, press_keeps_focus};
 use crate::frame::{Buttons, DoublePress, buttons, double_press, marked};
-use crate::metrics::{ICON, ICON_BUTTON, RADIUS, SPACE_XS};
+use crate::metrics::{BAR, ICON};
 use crate::palette::Palette;
 use crate::tip::{Side, Tip, TipOwner};
 
@@ -105,7 +105,7 @@ pub fn window_buttons(
     Some(
         h_flex()
             .flex_shrink_0()
-            .gap(SPACE_XS)
+            .h_full()
             .child(button(Kind::Minimise, minimise, None))
             .child(button(Kind::Zoom { maximised }, zoom, None))
             .child(button(Kind::Close, close, Some(close_key))),
@@ -153,15 +153,20 @@ impl RenderOnce for WindowButton {
             Kind::Minimise | Kind::Zoom { .. } => (palette.hover, palette.text),
         };
         let measured = drawn.clone();
+        let corner = match kind {
+            Kind::Close => window_corner_radii(window, cx).top_right,
+            Kind::Minimise | Kind::Zoom { .. } => Pixels::ZERO,
+        };
         div()
             .id(id)
             .occlude()
-            .size(ICON_BUTTON)
+            .w(BAR)
+            .h_full()
             .flex()
             .flex_shrink_0()
             .items_center()
             .justify_center()
-            .rounded(RADIUS)
+            .rounded_tr(corner)
             .role(Role::Button)
             .aria_label(kind.label())
             .text_color(palette.secondary)

@@ -16,9 +16,8 @@ use crate::bounded::{Bound, bounded, pasting};
 use crate::controls::{OnTip, held, keyed, press_keeps_focus, ring, tab_stop};
 use crate::filter_row::Entry;
 use crate::metrics::{
-    CONTROL, FILTER_LABEL, GUTTER, HAIRLINE, ICON, RADIUS, RADIUS_M, SEARCH_LEAST, SEARCH_TEXT,
-    SEGMENT, SMALL, SMALL_ICON, SMALL_SEGMENT, SPACE_2XL, SPACE_2XS, SPACE_M, SPACE_S, SPACE_XL,
-    SPACE_XS,
+    BAR, FILTER_LABEL, HAIRLINE, ICON, RADIUS, RADIUS_M, SEARCH_BAR, SEARCH_TEXT, SEGMENT, SMALL,
+    SMALL_ICON, SMALL_SEGMENT, SPACE_2XL, SPACE_2XS, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS,
 };
 use crate::palette::Palette;
 use crate::tip::{Tip, TipOwner, tip_layer};
@@ -55,26 +54,22 @@ pub struct Filters {
 pub fn top_row(
     search: &Entity<InputState>,
     empty: bool,
-    buttons: Option<Div>,
+    (leading, buttons): (Pixels, Option<Div>),
     palette: &Palette,
 ) -> Div {
     h_flex()
+        .relative()
         .flex_shrink_0()
-        .gap(SPACE_XL)
-        .pt(SPACE_2XL)
-        .px(GUTTER)
+        .h(BAR)
+        .pl(leading)
         .child(
             h_flex()
                 .occlude()
-                .flex_1()
-                .min_w(SEARCH_LEAST)
-                .h(CONTROL)
-                .gap(SPACE_M)
-                .px(SPACE_XL)
-                .rounded(RADIUS)
-                .bg(palette.raised)
-                .border_1()
-                .border_color(palette.edge)
+                .flex_shrink_0()
+                .w(SEARCH_BAR)
+                .h_full()
+                .gap(SPACE_XL)
+                .px(SPACE_2XL)
                 .child(
                     Icon::new(IconName::Search)
                         .size(ICON)
@@ -100,7 +95,7 @@ pub fn top_row(
                                 h_flex()
                                     .absolute()
                                     .inset_0()
-                                    .pl(SPACE_M - HAIRLINE)
+                                    .pl(SPACE_XL)
                                     .text_size(SEARCH_TEXT)
                                     .text_color(palette.secondary)
                                     .child(SEARCH),
@@ -108,7 +103,19 @@ pub fn top_row(
                         }),
                 ),
         )
+        .child(div().flex_1())
         .children(buttons)
+        .child(bar_line(palette))
+}
+
+pub fn bar_line(palette: &Palette) -> Div {
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(HAIRLINE)
+        .bg(palette.line)
 }
 
 pub fn filter_segments(filters: &Filters, palette: &Palette) -> impl IntoElement + use<> {

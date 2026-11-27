@@ -16,10 +16,10 @@ The session it holds is in [session.md](session.md), links and the single instan
 | Palette and theme       | `crates/app/src/palette.rs` → `Palette`, `light`, `dark`, `current`, `SWATCHES`; `crates/app/src/palette/tests.rs` (the contrast floors); `crates/app/src/theme.rs` → `apply`, `paint`, `mode`, `THEMES` |
 | Font                    | `crates/app/src/fonts.rs` → `FILES`, `FAMILY`, `install`, `FontError`; `brand/fonts/noto-sans`; `scripts/fetch-fonts.sh`                                                                                       |
 | Sizes                   | `crates/app/src/metrics.rs` → the spacing and radius scales, every named size, `columns`, `width_for`; `crates/app/src/placement.rs` → `default_size`, `min_size`, `least_size`, `draw_frame_around`, `content`, `opening`, `frame`; `crates/app/src/frame.rs` → `insets`, `content`, `around`, `least` |
-| Window controls         | `crates/app/src/window_buttons.rs` → `window_buttons`, `drag_area`, `over_drag`, `Chrome`, `Presses`; `crates/core/src/window.rs` → `Controls`; `crates/platform/src/lib.rs` → `controls`; `crates/app/src/main.rs` → `open` |
-| Controls by system      | `crates/app/src/frame.rs` → `buttons`, `leading`, `double_press`, `drag_band`, `marked`, `room_for_content`, `within` |
+| Window controls         | `crates/app/src/window_buttons.rs` → `window_buttons`, `drag_area`, `over_drag`, `Chrome`, `Presses`; `crates/app/src/top_row.rs` → `top_row`, `bar_line`; `crates/core/src/window.rs` → `Controls`; `crates/platform/src/lib.rs` → `controls`; `crates/app/src/main.rs` → `open` |
+| Controls by system      | `crates/app/src/frame.rs` → `buttons`, `leading`, `double_press`, `marked`, `room_for_content`, `within` |
 | Top row and filter      | `crates/app/src/top_row.rs` → `top_row`, `search_field`, `filter_segments`, `Filters`, `More`, `segment_width`; `crates/app/src/more_menu.rs` → `more_layer`, `MoreMenu` |
-| Label line              | `crates/app/src/filter_row.rs` → `entries`, `surviving`, `kept`, `room`, `label_line`, `filter_lift`, `pinned_away`, `filter_room_at`, `filter_left`, `label_shows`, `line_label`, `line_place`; `crates/app/src/picker.rs` → `zone_label`, `on_the_line` |
+| Label line              | `crates/app/src/filter_row.rs` → `entries`, `surviving`, `kept`, `room`, `line_top`, `label_line`, `filter_lift`, `edge_band`, `edge_shown`, `pinned_away`, `filter_room_at`, `filter_left`, `label_shows`, `line_label`, `line_place`; `crates/app/src/picker.rs` → `zone_label`, `on_the_line`, `under_the_line` |
 | Tile                    | `crates/app/src/tile.rs` → `tile`, `Look`, `avatar`, `name_lines`; `crates/app/src/name.rs` → `lay_out`, `NameLines`, `Fit`; `crates/app/src/picker.rs` → `Names` |
 | Tile's disc and mark    | `crates/app/src/images.rs` → `Images`, `shrunk`; `crates/app/src/avatar.rs` → `avatar`, `Colours`, `initials`, `swatch`; `crates/app/src/mark.rs` → `on_tile`, `in_footer` |
 | Drawings                | `crates/app/src/drawing.rs` → `svg`, `icon_path`, `FIREFOX_AVATARS`; `crates/app/src/images.rs` → `Images::drawing`; `brand/avatars`; `scripts/fetch-avatars.sh` |
@@ -97,7 +97,8 @@ The session it holds is in [session.md](session.md), links and the single instan
   - Leaving a view by keyboard for the empty window where no browser is found hands the focus to "Add a browser by hand…" (`claim_by_keyboard`). Opened by the pointer or at start, neither shows a ring.
   - The window's handle is a focus target only on a view and the empty window, so a click on the grid never takes the focus from the search field.
 - **Exactly one tile is selected whenever anything is shown**, the profile `kept` gives; a changed query clears the choice so the first match is selected.
-  - An arrow move scrolls the row that holds the selection into view (`VirtualListScrollHandle::scroll_to_item` on the grid's lines); onto the first row it scrolls to the top, so the label and its padding show again.
+  - An arrow move scrolls the row that holds the selection into view; onto the first row it scrolls to the top, so the label and its padding show again.
+  - A row above the view or under the soft edge comes to rest just below the edge (`revealed_at`, `edge_depth`); one below the view is left to `VirtualListScrollHandle::scroll_to_item`.
   - The tile menu opened by its keys while the selected tile is scrolled out of view first scrolls it in, and opens two frames later beside it (`open_menu_by_key`).
 - **The grid builds only the lines in view, however many profiles there are** (`v_virtual_list` from the kit, `grid_lines`): each render turns the view into owned lines, a zone label, a row of tiles or the separator, each of a fixed height (`Line::height`), and the list asks for the ones its viewport crosses.
   - A line names its profiles by their place in the session's profiles (`Spot`), and the list draws it in the same frame the render built it, so the place cannot go stale.
@@ -177,7 +178,7 @@ The session it holds is in [session.md](session.md), links and the single instan
   - The pencil turns the name into a field holding it, selected; Enter saves, Escape keeps the old name.
   - A folder name cut at its end shows whole in a tooltip; the icon chooser's heading is one line, cut at its end.
   - The icon chooser opens below the list, else above its row, else over what follows, so it covers neither its own row nor the new-folder row when the window has room (`chooser_top`).
-- **The empty window shows where no profile is found, and says which of three things happened** (`alone`), with no search row and no footer.
+- **The empty window shows where no profile is found, and says which of three things happened** (`alone`), with no search and no footer, the buttons alone in the corner.
   - No browser found: one sentence and "Add a browser by hand…", which opens the settings with the form open and the program field focused.
   - Browsers found and none has a profile: the browsers named, and that a profile made in one appears the next time the launcher opens.
   - Browsers found whose profiles could not be read: those browsers named, then a boxed row per failure with the browser's icon, its name and one short reason (`ReasonRow`); these failures draw no card of their own there.
@@ -188,23 +189,28 @@ The session it holds is in [session.md](session.md), links and the single instan
   - The filter is the small segmented control (28 px, 12 px labels, 14 px icons) at the right end of the grid's label line, centred on its label; with nothing pinned or used the line holds the filter alone, and an empty state draws it at the same place.
   - A line holding the filter does not scroll: it is drawn between the cards and the list, which starts under it, so the filter is always drawn and Tab always reaches it, after the cards; tiles pass under the line and never over it.
   - A line holding only a label, with no folder, is the list's first line and scrolls away with the tiles, so no empty line stays above them (`line_place`); the same scroll offset leaves every tile in place when the line changes between the two.
+  - Scrolled tiles end in a soft edge: plain window colour 4 px under the fixed line's filter, or, where no line is fixed, 4 px under the top bar or under the cards while they show, then a 12 px fade from the window colour to transparent (`Under`, `edge_band`, `EDGE_GAP`, `EDGE_FADE`, `under_the_line`).
+  - That edge comes in with the first 16 px scrolled (`edge_shown`), and a row the keyboard reaches rests below it, so the edge never covers the selected row or its ring.
   - Once the pinned and recent row has scrolled wholly under the line (`pinned_away`), "Pinned and recent" goes and the filter slides to the line's start, its room opening to the whole line so folded folders come out of "N more" (`filter_room_at`, `filter_left`); back at the top it slides home.
   - Whatever the line's label and whatever starts the slide, the label shows only while the filter rests at the right end (`line_label`), so the two never overlap.
   - The slide is the kit's `transition` (220 ms), which adopts its end at once where the system asks for less motion; any other label, such as "3 profiles match", stays.
   - Beside a label it takes at most `FILTER_ON_LINE_MOST` and what the label leaves, else the line's whole width (`filter_row::room`); the segments that do not fit fold into "N more" (`kept`), which opens a scrolling menu of them ending above the footer and is drawn chosen while its folders hold the chosen one.
-  - The label line keeps its height, so the first tile row stays at y 96; in the compact spacing it grows by 2 px, so the filter overlaps no tile (`label_line`).
+  - The filter starts 12 px under the top bar and the first tile row at y 86 (`line_top`); in the compact spacing the label line grows by 2 px, so the filter overlaps no tile (`label_line`).
   - Its rows' names take the label rule below at the row's room (`more_menu::label_room`), with the tooltip on hover and on the row the arrows reach.
   - A label wider than `FILTER_LABEL` is cut in its middle keeping half its room at each end (`fitted_halves`), so two folders with the same long start stay told apart; its full name shows in a tooltip on hover and at once on keyboard focus.
   - With that menu open, the arrows, Enter and Escape act on it through the tile menu's commands.
 - **The window has no title bar from the system on any system: on Linux and Windows it draws its own minimise, maximise (restore while maximised) and close at its top right, and on macOS the system's own buttons sit inside it at the top left** (`Controls`).
   - `platform::controls` names the system's kind, and `frame::buttons`, `leading` and `double_press` decide what each kind gets.
-  - The launcher's own buttons sit in the existing window: 28 px icon buttons 4 px apart, 20 px from the right edge, at the right end of the grid's top row after the search field, in a view's header, and 14 px from the top of the empty windows; a card there starts below them.
-  - Hover gives the hover fill and the primary glyph, close the error fill and its on-colour; the tooltip ("Minimise", "Maximise" or "Restore", "Close" with its key, Primary+Q) opens below; they are not Tab stops and draw no focus, since the system's keys do the same.
+  - The grid's top and a view's header are one bar, `BAR` tall from edge to edge, whose only margin is a hairline drawn over its last row (`bar_line`), so a button's fill stops above it.
+  - In the grid the bar holds the search with no box of its own, `SEARCH_BAR` wide with 16 px inside, then a drag area, then the buttons; in a view, "Profiles Esc" at the left, the title centred and the buttons.
+  - The launcher's own buttons are `BAR`-wide squares side by side, flush with the top and right edges: in the bar, and alone in the corner of the empty windows, where a card starts 12 px under them.
+  - Hover fills the whole square with the hover fill and the primary glyph, close with the error fill and its on-colour; close's outer corner follows the kit's window corner (`window_corner_radii`), square while the launcher sets no window radius.
+  - The tooltip ("Minimise", "Maximise" or "Restore", "Close" with its key, Primary+Q) opens below; they are not Tab stops and draw no focus, since the system's keys do the same.
   - On Linux the launcher asks for its own decorations and acts on a press itself (`minimize_window`, `zoom_window`, and close through `may_close`, as Alt+F4); on Windows it marks each button and the drag areas with the library's `window_control_area`, and the system acts, which gives Windows its own maximise behaviour and Snap.
-  - On macOS the title bar is transparent and the window owns its drag (`app_owns_titlebar_drag`); the buttons are at the kit's x of 9 px, centred on the search field.
-  - There the grid's top row and a view's header start at the 80 px the kit's own title bar keeps for them, so the search field runs to the right margin; an empty window's card starts below them.
+  - On macOS the title bar is transparent and the window owns its drag (`app_owns_titlebar_drag`); the buttons are at the kit's x of 9 px, centred in the bar.
+  - There the grid's bar and a view's header start at the 80 px the kit's own title bar keeps for them; an empty window's card starts below them.
   - A press and drag moves the window on the drag areas (`drag_area`); a double press maximises or restores on Linux, does what the person chose for a title bar on macOS (`titlebar_double_click`), and is the system's on Windows.
-  - The drag areas: the grid's top band down to the search field's bottom, where the list begins, so a scrolled tile is never under it (`drag_band`); a view's whole header; and an empty window's whole background.
+  - The drag areas: the grid's whole bar, where the list never scrolls; a view's whole header; and an empty window's whole background.
   - Every control, text, row and card over a drag area occludes it (`over_drag`, `occlude`), each card on its own, so the gutters beside the cards stay draggable.
   - While a menu or the icon chooser is open, Windows' marks are dropped (`marked`), since the library's hit test for them looks through a menu's catcher, so a press there only closes the menu, as on Linux.
 - **Where the library draws the window's frame (Linux with its own decorations: a 20 px shadow and a 1 px edge on every side not against the screen's edge), the content keeps its size** (`frame.rs`).
@@ -228,7 +234,7 @@ The session it holds is in [session.md](session.md), links and the single instan
   - The card goes when the reads answer, and the grid moves up by the card's room in one step, with no slide.
   - Timers wake the window at `SHOWN_AFTER` and `SLOW` after a read is asked for (`watch`), and each answer redraws it.
 - **A window that cannot open ends the program with status 1 through `process::exit`**, after the claim is released, because `cx.quit` ends with status 0 on macOS.
-- **Everything the window tells the person is a card under the search row** (`message_view::card`).
+- **Everything the window tells the person is a card under the top bar** (`message_view::card`).
   - The cards: a database that could not open, a start that failed or a site's own profile not used, a refused link, a change not kept, browsers still being read, each folder not read, each Firefox-family profile skipped, a claim not made, the font not loaded, a pending link.
   - A browser not read is told in the launcher's own words (`reading::unread`): one short reason per kind of failure and a sentence naming the browser, its folder and what the person can do; no text of a library or the system reaches the window.
   - A skipped profile's card is neutral, as the link card is, and dismissible; a dismissed one stays hidden while the same profile stays skipped (`Picker::dismissed`).
@@ -238,7 +244,7 @@ The session it holds is in [session.md](session.md), links and the single instan
   - Cards stack `SPACE_M` apart, and the grid moves down by their total height, scrolling its last rows where they no longer fit.
   - A card that quotes refused text cuts the quotation in its middle to the room the rest of the sentence leaves, so what a link must start with always shows (`fitted_message`, `address::fitted_middle`).
   - The room a card's text or address gets is computed from the same named sizes the card is drawn with (`body_room` beside `card`, `CARD_INSET`, `CARD_GAP`, `CHECK_INSET`, `CHECK_GAP`).
-  - While any card shows, the top row, the zone label and the separator take their compact spacing, so with one card every profile of the default window still fits.
+  - While any card shows, the space above the label line, the zone label and the separator take their compact spacing, so with one card every profile of the default window still fits.
   - A refusal inside a view shows in place and says what to do (`folders.rs`, `preferences.rs`); where the grid is empty under a blank query, one sentence says why, with at most one action (`empty_state`); a folder it names is cut to its first `LONGEST_FOLDER_NAME` code points of whole letters.
 - **The link card shows the address on one line: the scheme, the domain in full-strength text at medium weight, then the port and path in the secondary colour** (`address::fitted`); any user name and password are left out of what is shown, and the browser still receives the link whole.
   - A long address is cut in its path with an ellipsis, measured with the text system, and never in its port; the domain is the link's host as the parser gives it, an internationalised one in its ASCII form, the form a site rule is kept by.
@@ -268,7 +274,7 @@ The session it holds is in [session.md](session.md), links and the single instan
 - **Where the machine has Noto Sans installed at normal width, the text system draws the installed face**, which may be another version of the same design; otherwise it draws the embedded one.
 - **A browser's colours carry no contrast floor**: initials or a glyph on them read as well as the browser made them, and a pale disc can sit close to the window's own fill.
 
-- **On macOS the system's buttons have one place on every page**, set when the window opens: centred on the grid's search field, so in a view's header they sit 6 px below the centre of "Profiles Esc"; the kit moves them only through a call that names macOS.
+- **On macOS the system's buttons have one place on every page**, set when the window opens: centred in the bar, which the grid and a view's header share; the kit moves them only through a call that names macOS.
 - **On X11 without a compositor the library falls back to the system's decorations**, so a window manager there draws its title bar beside the launcher's buttons, and the minimum keeps room for a frame that is not drawn.
 - **Positions are what each system reports**: Wayland reports no change of position and no primary display, X11 treats all monitors as one, and on macOS, where a position is counted from the corner of its own display, a window left on a display other than the primary may open on a different one.
 - **The interactions the view draws (the tile menu, the icon chooser, tooltips, the keys) and those the kit handles (focus, Tab, the file chooser) have no automated test**; they are checked by driving the window off-screen.

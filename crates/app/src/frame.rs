@@ -5,7 +5,7 @@ use browser_launcher_core::settings::{Geometry, Size as Extent};
 use browser_launcher_core::window::Controls;
 use gpui_kit::{Bounds, Edges, Pixels, Point, Size, point, px, size};
 
-use crate::metrics::{CONTROL, HAIRLINE, SPACE_2XL, WINDOW_SHADOW};
+use crate::metrics::{BAR, HAIRLINE, WINDOW_SHADOW};
 
 // NOTE: the kit's `TitleBar` keeps 80 px for macOS's buttons at (9, 9) in a 34 px bar, so 16 px tall.
 const SYSTEM_BUTTONS_ROOM: Pixels = px(80.);
@@ -88,10 +88,7 @@ pub fn buttons(controls: Controls) -> Buttons {
         Controls::Acted => Buttons::Own { acted: true },
         Controls::Marked => Buttons::Own { acted: false },
         Controls::System => Buttons::System {
-            at: point(
-                SYSTEM_BUTTONS_LEFT,
-                SPACE_2XL + (CONTROL - SYSTEM_BUTTON_HEIGHT) / 2.,
-            ),
+            at: point(SYSTEM_BUTTONS_LEFT, (BAR - SYSTEM_BUTTON_HEIGHT) / 2.),
         },
     }
 }
@@ -121,11 +118,6 @@ pub fn room_for_content(display: Geometry, drawn: bool) -> Geometry {
         Some(size) if drawn => Geometry { size, ..display },
         _ => display,
     }
-}
-
-#[must_use]
-pub fn drag_band(top_space: Pixels) -> Pixels {
-    top_space + CONTROL
 }
 
 #[must_use]
