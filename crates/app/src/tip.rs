@@ -8,7 +8,6 @@ use gpui_kit::{
     SharedString, Size, Styled, Window, anchored, deferred, div, point, size,
 };
 
-use crate::measure;
 use crate::metrics::{
     LINE, RADIUS, RADIUS_XS, SMALL, SPACE_L, SPACE_M, SPACE_S, SPACE_XS, TIP_GAP, TIP_MARGIN,
     TIP_MOST, TIP_PATH,
@@ -16,6 +15,7 @@ use crate::metrics::{
 use crate::palette::Palette;
 pub use crate::tip_place::Side;
 use crate::tip_place::{Across, Down, Room, placed};
+use crate::{measure, placement};
 
 pub const DELAY: Duration = Duration::from_millis(500);
 const LAYER: usize = 3;
@@ -123,25 +123,27 @@ pub fn tip_layer(tip: &Tip, palette: &Palette, window: &Window, cx: &App) -> Any
     let floor = cx
         .try_global::<TipFloor>()
         .map_or(TIP_MARGIN, |floor| floor.0);
+    let content = placement::content(window);
+    let origin = content.origin;
     let (across, down) = placed(
-        tip.over,
+        Bounds::new(tip.over.origin - origin, tip.over.size),
         estimated(tip, window, cx),
         tip.lift,
         Room {
-            window: window.viewport_size(),
+            window: content.size,
             floor,
             margin: TIP_MARGIN,
         },
         tip.side,
     );
     let (x, horizontal) = match across {
-        Across::Centre(x) => (x, Horizontal::Centre),
-        Across::Left(x) => (x, Horizontal::Left),
-        Across::Right(x) => (x, Horizontal::Right),
+        Across::Centre(x) => (origin.x + x, Horizontal::Centre),
+        Across::Left(x) => (origin.x + x, Horizontal::Left),
+        Across::Right(x) => (origin.x + x, Horizontal::Right),
     };
     let (y, bottom) = match down {
-        Down::BottomAt(y) => (y, true),
-        Down::TopAt(y) => (y, false),
+        Down::BottomAt(y) => (origin.y + y, true),
+        Down::TopAt(y) => (origin.y + y, false),
     };
     let anchor = match (horizontal, bottom) {
         (Horizontal::Centre, true) => Anchor::BottomCenter,

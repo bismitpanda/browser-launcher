@@ -10,9 +10,12 @@ use browser_launcher_core::launch::{FolderOpener, OpenFolderError, Starter};
 use browser_launcher_core::limits::{Limits, SystemLimits};
 use browser_launcher_core::locate::{Directories, LAUNCHER_DIR, existing_dirs};
 use browser_launcher_core::table::{BrowserEntry, MacosBase};
+use browser_launcher_core::window::Controls;
 
 pub use self::browsers::MacosBrowsers;
 use crate::unix::UnixStarter;
+
+pub const CONTROLS: Controls = Controls::System;
 
 pub const LINKS_BY_CALLBACK: bool = true;
 

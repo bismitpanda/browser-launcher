@@ -8,8 +8,8 @@ use gpui_kit::component::{ElementExt, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, Bounds, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
-    Role, ScrollHandle, Size, StatefulInteractiveElement, Styled, Toggled, Window, anchored,
-    deferred, div, point,
+    Role, ScrollHandle, StatefulInteractiveElement, Styled, Toggled, Window, anchored, deferred,
+    div, point,
 };
 
 use crate::controls::OnTip;
@@ -48,7 +48,7 @@ pub fn more_layer(
     menu: &MoreMenu,
     folded: Folded<'_>,
     below: Bounds<Pixels>,
-    viewport: Size<Pixels>,
+    room: Bounds<Pixels>,
     palette: &Palette,
     on: &OnMore,
     tip: &OnTip,
@@ -59,8 +59,8 @@ pub fn more_layer(
         selected,
     } = folded;
     let top = below.bottom() + SPACE_M;
-    let left = (below.right() - MORE_MENU_WIDTH).max(SPACE_M);
-    let tallest = (viewport.height - FOOTER - SPACE_M - top).max(MENU_ROW + SPACE_XS * 2.);
+    let left = (below.right() - MORE_MENU_WIDTH).max(room.left() + SPACE_M);
+    let tallest = (room.bottom() - FOOTER - SPACE_M - top).max(MENU_ROW + SPACE_XS * 2.);
     let rows = entries
         .iter()
         .zip(labels)
@@ -158,11 +158,11 @@ pub fn more_layer(
         .vertical_scrollbar(&menu.scroll);
     let dismiss = Rc::clone(on);
     deferred(
-        anchored().child(
+        anchored().position(room.origin).child(
             div()
                 .id("more-folders-layer")
-                .w(viewport.width)
-                .h(viewport.height)
+                .w(room.size.width)
+                .h(room.size.height)
                 .block_mouse_except_scroll()
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     dismiss(None, window, cx);

@@ -7,11 +7,13 @@ use gpui_kit::{
 };
 
 use crate::controls::TextButton;
+use crate::frame::leading;
 use crate::metrics::{
-    BOX_RADIUS, GROUP_LABEL, HAIRLINE, HEADING, HEADING_LINE, LINE, ROW, SMALL, SPACE_2XL,
+    BOX_RADIUS, GROUP_LABEL, GUTTER, HAIRLINE, HEADING, HEADING_LINE, LINE, ROW, SMALL, SPACE_2XL,
     SPACE_2XS, SPACE_3XL, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, TEXT, VIEW_COLUMN, VIEW_HEADER,
 };
 use crate::palette::Palette;
+use crate::window_buttons::{Chrome, over_drag};
 
 pub fn view(
     title: &'static str,
@@ -19,7 +21,13 @@ pub fn view(
     column: Vec<AnyElement>,
     scroll: &ScrollHandle,
     palette: &Palette,
+    chrome: Chrome,
 ) -> Div {
+    let Chrome {
+        controls,
+        drag,
+        buttons,
+    } = chrome;
     v_flex()
         .size_full()
         .child(
@@ -27,11 +35,13 @@ pub fn view(
                 .relative()
                 .flex_shrink_0()
                 .h(VIEW_HEADER)
-                .pl(SPACE_M)
-                .pr(SPACE_2XL)
+                .pl(leading(controls, SPACE_M))
+                .pr(if buttons.is_some() { GUTTER } else { SPACE_2XL })
                 .border_b(HAIRLINE)
                 .border_color(palette.line)
-                .child(back)
+                .child(drag.size_full())
+                .child(over_drag(back))
+                .children(buttons.map(|buttons| h_flex().flex_1().justify_end().child(buttons)))
                 .child(
                     h_flex()
                         .absolute()

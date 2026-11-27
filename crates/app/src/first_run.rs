@@ -18,6 +18,7 @@ use crate::metrics::{
 };
 use crate::palette::Palette;
 use crate::tip::{Side, Tip, TipOwner, Width, tip_layer};
+use crate::window_buttons::over_drag;
 
 pub const ADD_BY_HAND: &str = "add-by-hand";
 
@@ -66,6 +67,7 @@ pub fn first_run(page: Page, palette: &Palette) -> Div {
         )
         .child(
             div()
+                .occlude()
                 .when_some(sentence_width, |this, width| this.w(width).text_center())
                 .text_size(HEADING)
                 .line_height(HEADING_LINE)
@@ -75,6 +77,7 @@ pub fn first_run(page: Page, palette: &Palette) -> Div {
         .when(listed, |this| {
             this.child(
                 v_flex()
+                    .occlude()
                     .w(REASONS)
                     .rounded(BOX_RADIUS)
                     .bg(palette.raised)
@@ -85,6 +88,7 @@ pub fn first_run(page: Page, palette: &Palette) -> Div {
         .when_some(alone.detail, |this, detail| {
             this.child(
                 div()
+                    .occlude()
                     .max_w(UNDER_SENTENCE)
                     .text_center()
                     .text_size(TEXT)
@@ -94,7 +98,7 @@ pub fn first_run(page: Page, palette: &Palette) -> Div {
             )
         })
         .when_some(alone.remedy, |this, remedy| {
-            this.child(TextButton {
+            this.child(over_drag(TextButton {
                 id: ADD_BY_HAND.into(),
                 label: remedy.label().into(),
                 icon: Some(IconName::Plus),
@@ -104,7 +108,7 @@ pub fn first_run(page: Page, palette: &Palette) -> Div {
                 claim,
                 palette: *palette,
                 click,
-            })
+            }))
         })
 }
 

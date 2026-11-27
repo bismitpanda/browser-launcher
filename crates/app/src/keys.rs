@@ -46,6 +46,12 @@ pub const FOLDERS: Shortcut = Shortcut {
     shift: true,
 };
 
+pub const QUIT: Shortcut = Shortcut {
+    key: "q",
+    lead: Lead::Primary,
+    shift: false,
+};
+
 pub const ALWAYS: Shortcut = Shortcut {
     key: "a",
     lead: Lead::Alt,
@@ -115,6 +121,9 @@ pub fn route(press: Press<'_>, state: State) -> Routing {
     let shortcut = |shortcut: Shortcut| {
         press.lead == shortcut.lead && press.shift == shortcut.shift && press.key == shortcut.key
     };
+    if shortcut(QUIT) {
+        return Routing::Run(Command::Close);
+    }
     if shortcut(SETTINGS) {
         return Routing::Run(Command::Settings);
     }
@@ -125,7 +134,7 @@ pub fn route(press: Press<'_>, state: State) -> Routing {
     let escape = plain && press.key == "escape";
     match state.place {
         Place::Search | Place::Grid => in_grid(press, state),
-        Place::Alone if escape => Routing::Run(Command::Close),
+        Place::Alone if escape => Routing::Drop,
         Place::View if escape => Routing::Run(Command::Back),
         Place::Editing if escape => Routing::Run(Command::Cancel),
         Place::Alone | Place::View | Place::Editing => Routing::Field,
@@ -189,7 +198,7 @@ fn in_grid(press: Press<'_>, state: State) -> Routing {
             (Some(step), _) => Some(Command::Step(step)),
             (None, "enter") if state.place == Place::Grid => None,
             (None, "enter") => Some(Command::Open { private: false }),
-            (None, "escape") if state.blank => Some(Command::Close),
+            (None, "escape") if state.blank => return Routing::Drop,
             (None, "escape") => Some(Command::Clear),
             (None, digit) => quick(digit)
                 .filter(|position| *position <= state.quick)

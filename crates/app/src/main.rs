@@ -21,6 +21,7 @@ mod folders;
 mod folders_view;
 mod fonts;
 mod footer;
+mod frame;
 mod icon;
 mod images;
 mod keys;
@@ -49,6 +50,7 @@ mod tip;
 mod tip_place;
 mod toast;
 mod top_row;
+mod window_buttons;
 
 use std::collections::HashMap;
 use std::pin::Pin;
@@ -61,16 +63,18 @@ use std::{future, process};
 use browser_launcher_core::identity::{APP_ID, PRODUCT};
 use browser_launcher_core::instance::{Claim, ClaimError, Holder, Request, Requests, claim};
 use browser_launcher_core::session::{Answered, Opening, Read, Session, Ticket};
+use browser_launcher_core::window::Controls;
 use browser_launcher_platform::{
-    directories, installed_browsers, links_by_callback, privacy, starter,
+    controls, directories, installed_browsers, links_by_callback, privacy, starter,
 };
 use clap::Parser;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, AsyncApp, BackgroundExecutor, Entity, Task, TitlebarOptions,
-    WeakEntity, WindowOptions,
+    WeakEntity, WindowDecorations, WindowOptions,
 };
 
 use crate::assets::AppAssets;
+use crate::frame::Buttons;
 use crate::link::{Arguments, Arrival, Opened, arrival, handed_over};
 use crate::notice::{told, unrecorded};
 use crate::picker::{Answer, Picker, Setbacks, SystemSession, release};
@@ -280,20 +284,28 @@ fn open(
     (role, reading, asked): Reading,
     cx: &mut App,
 ) -> gpui_kit::Result<(AnyWindowHandle, Entity<Picker>)> {
-    let (window_bounds, display_id) = placement::opening(session.settings().geometry, cx);
+    let controls = controls();
+    let (window_bounds, display_id) = placement::opening(session.settings().geometry, controls, cx);
     let options = WindowOptions {
         window_bounds: Some(window_bounds),
         display_id,
-        window_min_size: Some(placement::min_size()),
+        window_min_size: Some(placement::least_size(controls, cx)),
         titlebar: Some(TitlebarOptions {
             title: Some(PRODUCT.into()),
-            ..TitlebarOptions::default()
+            appears_transparent: controls != Controls::Acted,
+            traffic_light_position: match frame::buttons(controls) {
+                Buttons::System { at } => Some(at),
+                Buttons::Own { .. } => None,
+            },
         }),
+        app_owns_titlebar_drag: controls == Controls::System,
+        window_decorations: (controls == Controls::Acted).then_some(WindowDecorations::Client),
         app_id: Some(APP_ID.to_owned()),
         icon: icon::window_icon().ok().map(Arc::new),
         ..WindowOptions::default()
     };
     gpui_kit::open_window(options, cx, |window, cx| {
+        placement::draw_frame_around(window, cx);
         cx.new(|cx| {
             Picker::new(
                 session,

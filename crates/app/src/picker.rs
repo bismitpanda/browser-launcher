@@ -19,9 +19,10 @@ use browser_launcher_core::session::{
     view,
 };
 use browser_launcher_core::settings::{SettingsEdit, Theme, WorkMark};
-use browser_launcher_core::window::{Activations, Frame, SETTLING, Settle, settle};
-use browser_launcher_platform::{SystemBrowsers, SystemDirectories, SystemStarter};
+use browser_launcher_core::window::{Activations, Controls, Frame, SETTLING, Settle, settle};
+use browser_launcher_platform::{SystemBrowsers, SystemDirectories, SystemStarter, controls};
 use gpui_kit::assets::IconName;
+use gpui_kit::base::{Transition, transition};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement;
@@ -44,7 +45,10 @@ use crate::controls::{
     IconButton, Look as ButtonLook, OnClick, OnTip, TextButton, Tone, keyed, ring,
 };
 use crate::empty::{Glyph, Remedy, alone, balanced, empty_state};
-use crate::filter_row::{Entry, entries, kept as kept_segments, surviving};
+use crate::filter_row::{
+    Entry, LinePlace, entries, filter_left, filter_lift, filter_room_at, kept as kept_segments,
+    label_line, line_label, line_place, pinned_away, room as filter_room, surviving,
+};
 use crate::first_run::{ADD_BY_HAND, Page as FirstRun, ReasonRow, first_run};
 use crate::folders::{Room, chooser_top, filed_count, profile_count};
 use crate::folders_view::{
@@ -53,8 +57,9 @@ use crate::folders_view::{
 };
 use crate::fonts::{FAMILY, FontError};
 use crate::footer::{ALWAYS, Detail, MORE, PRIVATE, footer};
+use crate::frame::{drag_band, leading};
 use crate::images::Images;
-use crate::keys::{self, MENU, Place, SETTINGS, cap};
+use crate::keys::{self, MENU, Place, QUIT, SETTINGS, cap};
 use crate::link::{BARE_START_GRACE, Opened, Pending};
 use crate::mark::{in_footer, on_tile};
 use crate::message::{Body, Card, Events, Held, Lines, Message, Slot, card_tip, stacked};
@@ -63,11 +68,11 @@ use crate::message_view::{
     text_lines,
 };
 use crate::metrics::{
-    AVATAR, BADGE, CLEAR, DOMAIN, FIELD_ICON, FILTER_LABEL, FILTER_MOST, FORM_LABEL, GUTTER,
-    HAIRLINE, HEADING, ICON, ICON_BUTTON, LINE, MINI_AVATAR, NAME_TILE_LIFT, RADIUS, REASON_ICON,
-    SEARCH_LEAST, SENTENCE_MOST, SMALL, SPACE_2XL, SPACE_2XS, SPACE_3XL, SPACE_L, SPACE_M, SPACE_S,
-    SPACE_XL, SPACE_XS, TEXT, TILE_HEIGHT, TIP_MARGIN, TIP_SKIPPED, TIP_WIDE, VIEW_COLUMN,
-    VIEW_HEADER, columns as columns_for, submenu_width,
+    AVATAR, BADGE, CLEAR, DOMAIN, FIELD_ICON, FILTER_LABEL, FORM_LABEL, GUTTER, HAIRLINE, HEADING,
+    ICON, ICON_BUTTON, LINE, MINI_AVATAR, NAME_TILE_LIFT, RADIUS, REASON_ICON, SENTENCE_MOST,
+    SMALL, SPACE_2XL, SPACE_2XS, SPACE_3XL, SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, TEXT,
+    TILE_HEIGHT, TIP_MARGIN, TIP_SKIPPED, TIP_WIDE, VIEW_COLUMN, VIEW_HEADER, WINDOW_BUTTONS_TOP,
+    columns as columns_for, submenu_width,
 };
 use crate::more_menu::{
     Folded, MoreMenu, OnMore, label_room as more_label_room, more_layer, row_owner,
@@ -77,7 +82,7 @@ use crate::notice::{
     self, explained, handed_refusal, unclaimed, unfonted, unplaced, unread, unreadable,
 };
 use crate::palette::{self, Palette};
-use crate::placement::{frame, framing};
+use crate::placement::{self, frame, framing};
 use crate::preferences::{data_folder_line, refusal_lines};
 use crate::progress::{
     Pending as Waited, Progress, SHOWN_AFTER, SLOW, chosen, dismissed, progress,
@@ -91,8 +96,10 @@ use crate::tile::{Face, Handlers, Look, Name, name_lines, tile};
 use crate::tile_menu::{MenuEvent, OnMenu, TileMenu, menu_layer, widest_row};
 use crate::tip::{Tip, TipFloor, TipOwner, Width, tip_layer};
 use crate::top_row::{
-    Filters, More, Select, Toggle, more_label, search_field, segment_width, top_row,
+    Filters, More, Select, Toggle, filter_segments, more_label, search_field, segment_width,
+    top_row,
 };
+use crate::window_buttons::{Chrome, Presses, drag_area, window_buttons};
 use crate::{act, answering, measure, sections, theme, toast};
 
 pub type SystemSession = Session<SystemDirectories, SystemBrowsers, SystemStarter>;
@@ -146,6 +153,7 @@ pub struct Picker {
     settings: SettingsForm,
     setbacks: Setbacks,
     seen: Frame,
+    maximised: bool,
     pending: Option<SettingsEdit>,
     settling: Option<Task<()>>,
     activations: Activations,
@@ -210,6 +218,10 @@ pub struct Setbacks {
 fn typeface(setbacks: &Setbacks) -> Option<&'static str> {
     setbacks.font.is_none().then_some(FAMILY)
 }
+
+const DRAG: &str = "window-drag";
+const FILTER_SLIDE: &str = "filter-slide";
+const SLIDE: Duration = Duration::from_millis(220);
 
 struct Chosen {
     id: ProfileId,
@@ -362,12 +374,13 @@ impl Picker {
             settings,
             setbacks,
             seen: frame(window),
+            maximised: window.is_maximized(),
             pending: None,
             settling: None,
             activations: Activations::opened(window.is_window_active()),
             selected: None,
             defaulted: None,
-            columns: columns_for(window.viewport_size().width),
+            columns: columns_for(placement::content(window).size.width),
             reveal: false,
             menu: None,
             tip: None,
@@ -790,7 +803,10 @@ impl Picker {
         self.session.profiles().is_empty() && !self.first_reading()
     }
 
-    fn moved(&mut self, window: &Window, cx: &Context<Self>) {
+    fn moved(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if mem::replace(&mut self.maximised, window.is_maximized()) != self.maximised {
+            cx.notify();
+        }
         let now = frame(window);
         match settle(mem::replace(&mut self.seen, now), now, framing(window)) {
             Settle::Keep => {}
@@ -931,10 +947,11 @@ struct Grid {
     lines: Vec<Line>,
     tight: bool,
     matching: bool,
+    pinned_row: bool,
 }
 
 enum Line {
-    Label(String),
+    Label { text: String, filtered: bool },
     Tiles(Vec<Spot>),
     Separator,
 }
@@ -948,7 +965,7 @@ struct Spot {
 impl Line {
     fn height(&self, tight: bool) -> Pixels {
         match self {
-            Self::Label(_) => LINE + label_gap(tight),
+            Self::Label { filtered, .. } => label_line(tight, *filtered),
             Self::Tiles(_) => TILE_HEIGHT,
             Self::Separator => between(tight) * 2.,
         }
@@ -970,7 +987,10 @@ fn lines(
         View::Zones { quick, rest } => {
             let mut lines = Vec::new();
             if !quick.is_empty() {
-                lines.push(Line::Label(QUICK_ROW_TITLE.to_owned()));
+                lines.push(Line::Label {
+                    text: QUICK_ROW_TITLE.to_owned(),
+                    filtered: false,
+                });
                 lines.push(Line::Tiles(
                     quick
                         .iter()
@@ -989,7 +1009,10 @@ fn lines(
         }
         View::Matches(found) => {
             let mut lines: Vec<Line> = (!first_reading || !found.is_empty())
-                .then(|| Line::Label(matches_label(found.len())))
+                .then(|| Line::Label {
+                    text: matches_label(found.len()),
+                    filtered: false,
+                })
                 .into_iter()
                 .collect();
             lines.extend(found.chunks(columns).map(|row| {
@@ -1062,13 +1085,49 @@ impl Render for Picker {
             claim: claim.as_deref(),
             ringed: self.ringed,
         };
+        let controls = controls();
+        let covered = self.menu.is_some()
+            || self.more.is_some()
+            || self.chooser.is_some()
+            || self.settings.icon_menu.is_some();
+        let chrome = Chrome {
+            controls,
+            drag: drag_area(DRAG, (controls, covered), window, cx),
+            buttons: window_buttons(
+                (controls, covered),
+                Self::presses(cx),
+                &palette,
+                &tip,
+                window,
+            ),
+        };
         let body: Vec<AnyElement> = match self.page {
-            Page::Grid if alone => {
-                self.first_run_page(&palette, &tip, draw.claims(ADD_BY_HAND), window, cx)
+            Page::Grid if alone => self.first_run_page(
+                &palette,
+                &tip,
+                (draw.claims(ADD_BY_HAND), chrome),
+                window,
+                cx,
+            ),
+            Page::Grid => {
+                let away = pinned_away(-self.scroll.offset().y, self.grid.pinned_row);
+                let slid = transition(
+                    FILTER_SLIDE,
+                    if away { 1. } else { 0. },
+                    Transition::new(SLIDE),
+                    window,
+                    cx,
+                );
+                if self.reveal {
+                    let picker = cx.weak_entity();
+                    window.on_next_frame(move |_, cx| {
+                        picker.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                }
+                self.grid(&palette, &tip, (chrome, slid), window, cx)
             }
-            Page::Grid => self.grid(&palette, &tip, window, cx),
-            Page::Settings => vec![self.settings_page(&draw, window, cx)],
-            Page::Folders => self.folders_page(&draw, window, cx),
+            Page::Settings => vec![self.settings_page(&draw, chrome, window, cx)],
+            Page::Folders => self.folders_page(&draw, chrome, window, cx),
         };
         if self.page != Page::Grid {
             let picker = cx.weak_entity();
@@ -1158,6 +1217,19 @@ impl Picker {
         }
     }
 
+    fn presses(cx: &Context<Self>) -> Presses {
+        Presses {
+            minimise: clicked(cx, |_, window, _| window.minimize_window()),
+            zoom: clicked(cx, |_, window, _| window.zoom_window()),
+            close: clicked(cx, |picker, window, cx| {
+                if picker.may_close(cx) {
+                    window.remove_window();
+                }
+            }),
+            close_key: cap(QUIT, cx),
+        }
+    }
+
     fn back_button(palette: &Palette, claim: bool, cx: &Context<Self>) -> TextButton {
         TextButton {
             id: BACK.into(),
@@ -1176,7 +1248,7 @@ impl Picker {
         &mut self,
         palette: &Palette,
         tip: &OnTip,
-        claim: bool,
+        (claim, chrome): (bool, Chrome),
         window: &Window,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
@@ -1196,15 +1268,20 @@ impl Picker {
             .as_ref()
             .is_some_and(|empty| empty.glyph == Glyph::Alert);
         let cards = self.cards(palette, &family, tip, !listing, window, cx);
-        let mut shown: Vec<AnyElement> = Vec::new();
+        let mut shown: Vec<AnyElement> = vec![chrome.drag.size_full().into_any_element()];
+        let below_buttons = if chrome.controls == Controls::System || chrome.buttons.is_some() {
+            WINDOW_BUTTONS_TOP + ICON_BUTTON + SPACE_XL
+        } else {
+            SPACE_XL
+        };
         if !cards.is_empty() {
             shown.push(
                 v_flex()
                     .flex_shrink_0()
                     .px(GUTTER)
-                    .pt(SPACE_XL)
+                    .pt(below_buttons)
                     .gap(SPACE_M)
-                    .children(cards)
+                    .children(cards.into_iter().map(|card| v_flex().occlude().child(card)))
                     .into_any_element(),
             );
         }
@@ -1276,6 +1353,7 @@ impl Picker {
             if gear {
                 shown.push(
                     div()
+                        .occlude()
                         .absolute()
                         .right(SPACE_XL)
                         .bottom(SPACE_M)
@@ -1290,12 +1368,20 @@ impl Picker {
                 );
             }
         }
+        shown.extend(chrome.buttons.map(|buttons| {
+            buttons
+                .absolute()
+                .top(WINDOW_BUTTONS_TOP)
+                .right(GUTTER)
+                .into_any_element()
+        }));
         shown
     }
 
     fn settings_page(
         &mut self,
         draw: &Draw<'_>,
+        chrome: Chrome,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1449,6 +1535,7 @@ impl Picker {
             column,
             &self.view_scroll,
             palette,
+            chrome,
         )
         .into_any_element()
     }
@@ -1456,6 +1543,7 @@ impl Picker {
     fn folders_page(
         &self,
         draw: &Draw<'_>,
+        chrome: Chrome,
         window: &Window,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
@@ -1505,20 +1593,20 @@ impl Picker {
                 .iter()
                 .find(|(target, _)| *target == chooser.target)
                 .map_or(list, |(_, bounds)| *bounds);
-            let viewport = window.viewport_size();
+            let room = placement::content(window);
             let top = chooser_top(Room {
                 row_top: row.top(),
                 row_bottom: row.bottom(),
                 list_bottom: list.bottom(),
                 height: chooser_height(),
-                window: viewport.height,
+                window: room.bottom(),
             });
             let placed = ChooserPlace {
                 at: point(list.left() + SPACE_2XS, top),
                 title,
                 current,
             };
-            chooser_layer(chooser, &placed, viewport, palette, cx)
+            chooser_layer(chooser, &placed, room, palette, cx)
         });
         let column = folders_view::folders_view(
             &shelves,
@@ -1536,6 +1624,7 @@ impl Picker {
                 column,
                 &self.view_scroll,
                 palette,
+                chrome,
             )
             .into_any_element(),
         ];
@@ -1547,11 +1636,12 @@ impl Picker {
         &mut self,
         palette: &Palette,
         tip: &OnTip,
+        (chrome, slid): (Chrome, f32),
         window: &Window,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let palette = *palette;
-        let columns = columns_for(window.viewport_size().width);
+        let columns = columns_for(placement::content(window).size.width);
         self.columns = columns;
         let select: Select = Rc::new(cx.listener(|picker, filter: &Filter, _, cx| {
             picker.select_filter(*filter, cx);
@@ -1639,7 +1729,68 @@ impl Picker {
         } else {
             empty_state(&shown, query, *filter, layout)
         };
-        let built = lines(&shown, columns, session, first_reading);
+        let mut built = lines(&shown, columns, session, first_reading);
+        let every = entries(layout);
+        let measure = |text: &str| measure::width(text, SMALL, FontWeight::MEDIUM, &family, window);
+        let labels: Vec<String> = every
+            .iter()
+            .map(|entry| fitted_halves(&entry.label, FILTER_LABEL, measure))
+            .collect();
+        let widths: Vec<Pixels> = labels
+            .iter()
+            .map(|label| segment_width(measure(label)))
+            .collect();
+        let line = placement::content(window).size.width - GUTTER * 2.;
+        let pinned_row = matches!(&shown, View::Zones { quick, .. } if !quick.is_empty());
+        let head_text = match built.first() {
+            Some(Line::Label { text, .. }) if empty.is_none() => Some(text.clone()),
+            _ => None,
+        };
+        let fixed = empty.is_none()
+            && line_place(head_text.is_some(), !every.is_empty()) == LinePlace::Fixed;
+        if fixed && head_text.is_some() {
+            built.remove(0);
+        }
+        let labelled = head_text.as_deref().filter(|text| !text.is_empty());
+        let whole = filter_room(line, None);
+        let room = labelled.map_or(whole, |text| {
+            filter_room_at(slid, filter_room(line, Some(measure(text))), whole)
+        });
+        let more_width = |hidden| segment_width(measure(&more_label(hidden)));
+        let shown_entries = kept_segments(&widths, SPACE_2XS, room, more_width).min(every.len());
+        let hidden = every.len() - shown_entries;
+        let filter_width = widths[..shown_entries]
+            .iter()
+            .chain((hidden > 0).then(|| more_width(hidden)).as_ref())
+            .fold(SPACE_2XS, |total, width| total + *width + SPACE_2XS);
+        *folded = every[shown_entries..].to_vec();
+        if folded.is_empty() {
+            *more = None;
+        }
+        let more_segment = (!folded.is_empty()).then(|| More {
+            count: folded.len(),
+            chosen: folded.iter().any(|entry| entry.filter == *filter),
+            open: more.is_some(),
+            toggle: Rc::clone(&toggle_more),
+            bounds: Rc::clone(more_bounds),
+        });
+        let filters = (!every.is_empty()).then(|| Filters {
+            entries: every[..shown_entries].to_vec(),
+            labels: labels[..shown_entries].to_vec(),
+            tip: Rc::clone(tip),
+            selected: *filter,
+            select: Rc::clone(&select),
+            more: more_segment,
+        });
+        let head = fixed.then(|| {
+            let left = (slid > 0.).then(|| filter_left(slid, line, filter_width));
+            zone_label(
+                line_label(head_text.as_deref(), slid),
+                tight,
+                filters.as_ref().map(|filters| (filters, left)),
+                &palette,
+            )
+        });
         let (mut first_row, mut revealed) = (None, None);
         for (index, line) in built.iter().enumerate() {
             if let Line::Tiles(spots) = line {
@@ -1670,6 +1821,7 @@ impl Picker {
             lines: built,
             tight,
             matching: matches!(shown, View::Matches(_)),
+            pinned_row,
         });
         selected_bounds.set(None);
         let remedy_keyed =
@@ -1713,39 +1865,13 @@ impl Picker {
             menu_layer(
                 menu,
                 sub_width,
-                window.viewport_size(),
+                placement::content(window),
                 &palette,
                 &on_menu,
                 cx,
             )
         });
         let muted = palette.secondary;
-        let every = entries(layout);
-        let measure = |text: &str| measure::width(text, TEXT, FontWeight::MEDIUM, &family, window);
-        let labels: Vec<String> = every
-            .iter()
-            .map(|entry| fitted_halves(&entry.label, FILTER_LABEL, measure))
-            .collect();
-        let widths: Vec<Pixels> = labels
-            .iter()
-            .map(|label| segment_width(measure(label)))
-            .collect();
-        let room = (window.viewport_size().width - GUTTER * 2. - SEARCH_LEAST - SPACE_XL)
-            .min(FILTER_MOST)
-            - SPACE_XS * 2.;
-        let more_width = |hidden| segment_width(measure(&more_label(hidden)));
-        let shown_entries = kept_segments(&widths, SPACE_XS, room, more_width).min(every.len());
-        *folded = every[shown_entries..].to_vec();
-        if folded.is_empty() {
-            *more = None;
-        }
-        let more_segment = (!folded.is_empty()).then(|| More {
-            count: folded.len(),
-            chosen: folded.iter().any(|entry| entry.filter == *filter),
-            open: more.is_some(),
-            toggle: Rc::clone(&toggle_more),
-            bounds: Rc::clone(more_bounds),
-        });
         let measure_row =
             |text: &str| measure::width(text, TEXT, FontWeight::NORMAL, &family, window);
         let folded_labels: Vec<String> = folded
@@ -1779,27 +1905,29 @@ impl Picker {
                     selected: *filter,
                 },
                 more_bounds.get(),
-                window.viewport_size(),
+                placement::content(window),
                 &palette,
                 &on_more,
                 tip,
             )
         });
+        let top_space = if tight { SPACE_XL } else { SPACE_2XL };
         let top = top_row(
             search,
             search.read(cx).value().is_empty(),
-            Filters {
-                entries: &every[..shown_entries],
-                labels: &labels[..shown_entries],
-                tip,
-                selected: *filter,
-                select: &select,
-                more: more_segment,
-            },
+            chrome.buttons,
             &palette,
         )
-        .when(tight, |this| this.pt(SPACE_XL));
-        let mut shown_children = vec![top.into_any_element()];
+        .pt(top_space)
+        .pl(leading(chrome.controls, GUTTER));
+        let mut shown_children: Vec<AnyElement> = vec![
+            chrome
+                .drag
+                .right_0()
+                .h(drag_band(top_space))
+                .into_any_element(),
+        ];
+        shown_children.push(top.into_any_element());
         if tight {
             shown_children.push(
                 v_flex()
@@ -1812,15 +1940,25 @@ impl Picker {
             );
         }
         let top = if tight { SPACE_XL } else { SPACE_3XL };
+        let headed = head.is_some();
         let list = match empty {
             Some(empty) => div()
                 .id("profiles")
+                .relative()
                 .size_full()
                 .track_scroll(scroll.base_handle())
                 .overflow_y_scroll()
                 .px(GUTTER)
                 .pt(top)
                 .pb(SPACE_2XL)
+                .children(filters.as_ref().map(|filters| {
+                    div()
+                        .absolute()
+                        .top(top)
+                        .left(GUTTER)
+                        .right(GUTTER)
+                        .child(on_the_line(filters, None, &palette))
+                }))
                 .child(
                     v_flex()
                         .pt_16()
@@ -1833,10 +1971,18 @@ impl Picker {
             None => v_virtual_list(cx.entity(), "profiles", sizes, Self::grid_lines)
                 .track_scroll(scroll)
                 .px(GUTTER)
-                .pt(top)
+                .pt(if headed { Pixels::ZERO } else { top })
                 .pb(SPACE_2XL)
                 .into_any_element(),
         };
+        shown_children.extend(head.map(|head| {
+            div()
+                .flex_shrink_0()
+                .px(GUTTER)
+                .pt(top)
+                .child(head)
+                .into_any_element()
+        }));
         shown_children.push(
             div()
                 .relative()
@@ -1891,7 +2037,9 @@ impl Picker {
             .unwrap_or_default()
             .iter()
             .map(|line| match line {
-                Line::Label(text) => zone_label(text.clone(), tight, &palette).into_any_element(),
+                Line::Label { text, .. } => {
+                    zone_label(text.clone(), tight, None, &palette).into_any_element()
+                }
                 Line::Separator => div()
                     .h(line.height(tight))
                     .pt(between(tight))
@@ -2247,20 +2395,34 @@ const fn between(tight: bool) -> Pixels {
     if tight { SPACE_M } else { SPACE_2XL }
 }
 
-const fn label_gap(tight: bool) -> Pixels {
-    if tight { SPACE_XS } else { SPACE_M }
-}
-
-fn zone_label(text: String, tight: bool, palette: &Palette) -> Div {
+fn zone_label(
+    text: String,
+    tight: bool,
+    filter: Option<(&Filters, Option<Pixels>)>,
+    palette: &Palette,
+) -> Div {
     div()
+        .relative()
         .flex_shrink_0()
-        .h(LINE + label_gap(tight))
+        .h(label_line(tight, filter.is_some()))
         .pl(SPACE_M)
         .text_size(SMALL)
         .line_height(LINE)
         .font_weight(FontWeight::MEDIUM)
         .text_color(palette.secondary)
         .child(text)
+        .children(filter.map(|(filter, left)| on_the_line(filter, left, palette)))
+}
+
+fn on_the_line(filter: &Filters, left: Option<Pixels>, palette: &Palette) -> Div {
+    div()
+        .absolute()
+        .top(-filter_lift())
+        .map(|this| match left {
+            Some(left) => this.left(left),
+            None => this.right_0(),
+        })
+        .child(filter_segments(filter, palette))
 }
 
 pub fn release(holder: Option<&Holder>) {

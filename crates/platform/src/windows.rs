@@ -10,10 +10,13 @@ use browser_launcher_core::installed::Identifier;
 use browser_launcher_core::limits::{Limits, SystemLimits};
 use browser_launcher_core::locate::{Directories, LAUNCHER_DIR, Privacy, existing_dirs};
 use browser_launcher_core::table::{BrowserEntry, WindowsBase};
+use browser_launcher_core::window::Controls;
 use known_folders::{KnownFolder, get_known_folder_path};
 
 pub use self::browsers::WindowsBrowsers;
 pub use self::starter::{WindowsOpener, WindowsStarter};
+
+pub const CONTROLS: Controls = Controls::Marked;
 
 pub const LINKS_BY_CALLBACK: bool = false;
 

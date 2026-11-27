@@ -17,7 +17,8 @@ use crate::controls::{OnTip, held, keyed, press_keeps_focus, ring, tab_stop};
 use crate::filter_row::Entry;
 use crate::metrics::{
     CONTROL, FILTER_LABEL, GUTTER, HAIRLINE, ICON, RADIUS, RADIUS_M, SEARCH_LEAST, SEARCH_TEXT,
-    SEGMENT, SPACE_2XL, SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, TEXT,
+    SEGMENT, SMALL, SMALL_ICON, SMALL_SEGMENT, SPACE_2XL, SPACE_2XS, SPACE_M, SPACE_S, SPACE_XL,
+    SPACE_XS,
 };
 use crate::palette::Palette;
 use crate::tip::{Tip, TipOwner, tip_layer};
@@ -32,6 +33,7 @@ pub fn search_field(window: &mut Window, cx: &mut Context<InputState>) -> InputS
     bounded(InputState::new(window, cx), Bound::Query)
 }
 
+#[derive(Clone)]
 pub struct More {
     pub count: usize,
     pub chosen: bool,
@@ -40,19 +42,20 @@ pub struct More {
     pub bounds: Rc<Cell<Bounds<Pixels>>>,
 }
 
-pub struct Filters<'a> {
-    pub entries: &'a [Entry],
-    pub labels: &'a [String],
-    pub tip: &'a OnTip,
+#[derive(Clone)]
+pub struct Filters {
+    pub entries: Vec<Entry>,
+    pub labels: Vec<String>,
+    pub tip: OnTip,
     pub selected: Filter,
-    pub select: &'a Select,
+    pub select: Select,
     pub more: Option<More>,
 }
 
 pub fn top_row(
     search: &Entity<InputState>,
     empty: bool,
-    filters: Filters<'_>,
+    buttons: Option<Div>,
     palette: &Palette,
 ) -> Div {
     h_flex()
@@ -62,6 +65,7 @@ pub fn top_row(
         .px(GUTTER)
         .child(
             h_flex()
+                .occlude()
                 .flex_1()
                 .min_w(SEARCH_LEAST)
                 .h(CONTROL)
@@ -104,12 +108,10 @@ pub fn top_row(
                         }),
                 ),
         )
-        .when(!filters.entries.is_empty(), |this| {
-            this.child(segments(filters, palette))
-        })
+        .children(buttons)
 }
 
-fn segments(filters: Filters<'_>, palette: &Palette) -> impl IntoElement {
+pub fn filter_segments(filters: &Filters, palette: &Palette) -> impl IntoElement + use<> {
     let Filters {
         entries,
         labels,
@@ -117,30 +119,30 @@ fn segments(filters: Filters<'_>, palette: &Palette) -> impl IntoElement {
         selected,
         select,
         more,
-    } = filters;
+    } = filters.clone();
     h_flex()
         .id("filter")
         .role(Role::RadioGroup)
         .aria_label(FILTER)
         .flex_shrink_0()
-        .h(CONTROL)
-        .p(SPACE_XS)
-        .gap(SPACE_XS)
+        .h(SEGMENT)
+        .p(SPACE_2XS)
+        .gap(SPACE_2XS)
         .rounded(RADIUS)
         .bg(palette.track)
         .children(
             entries
-                .iter()
+                .into_iter()
                 .zip(labels)
                 .enumerate()
                 .map(|(index, (entry, shown))| Segment {
                     id: format!("filter-{index}").into(),
-                    entry: entry.clone(),
-                    shown: shown.clone(),
-                    tip: Rc::clone(tip),
                     chosen: entry.filter == selected,
+                    entry,
+                    shown,
+                    tip: Rc::clone(&tip),
                     palette: *palette,
-                    select: Rc::clone(select),
+                    select: Rc::clone(&select),
                 }),
         )
         .children(more.map(|more| MoreSegment {
@@ -191,12 +193,12 @@ impl RenderOnce for Segment {
         let filter = entry.filter;
         press_keeps_focus(h_flex().id(id).track_focus(&focus))
             .relative()
-            .h(SEGMENT)
-            .pl(SPACE_M)
-            .pr(SPACE_L)
-            .gap(SPACE_S)
+            .h(SMALL_SEGMENT)
+            .pl(SPACE_S)
+            .pr(SPACE_M)
+            .gap(SPACE_XS)
             .rounded(RADIUS_M)
-            .text_size(TEXT)
+            .text_size(SMALL)
             .font_weight(FontWeight::MEDIUM)
             .role(Role::RadioButton)
             .aria_label(entry.label.clone())
@@ -232,7 +234,7 @@ impl RenderOnce for Segment {
                     tip(*hovered, shown, window, cx);
                 })
             })
-            .child(Icon::new(entry.icon).size(ICON))
+            .child(Icon::new(entry.icon).size(SMALL_ICON))
             .child(div().whitespace_nowrap().child(shown))
             .when(cut && keyed, |this| {
                 this.child(tip_layer(&whole, &palette, window, cx))
@@ -275,12 +277,12 @@ impl RenderOnce for MoreSegment {
         let label = more_label(count);
         press_keeps_focus(h_flex().id(id).track_focus(&focus))
             .relative()
-            .h(SEGMENT)
-            .pl(SPACE_M)
-            .pr(SPACE_L)
-            .gap(SPACE_S)
+            .h(SMALL_SEGMENT)
+            .pl(SPACE_S)
+            .pr(SPACE_M)
+            .gap(SPACE_XS)
             .rounded(RADIUS_M)
-            .text_size(TEXT)
+            .text_size(SMALL)
             .font_weight(FontWeight::MEDIUM)
             .whitespace_nowrap()
             .role(Role::Button)
@@ -303,12 +305,12 @@ impl RenderOnce for MoreSegment {
             })
             .on_prepaint(move |over, _, _| bounds.set(over))
             .on_click(move |_, window, cx| toggle(window, cx))
-            .child(Icon::new(IconName::ChevronDown).size(ICON))
+            .child(Icon::new(IconName::ChevronDown).size(SMALL_ICON))
             .child(label)
     }
 }
 
 #[must_use]
 pub fn segment_width(label: Pixels) -> Pixels {
-    SPACE_M + ICON + SPACE_S + label.min(FILTER_LABEL) + SPACE_L
+    SPACE_S + SMALL_ICON + SPACE_XS + label.min(FILTER_LABEL) + SPACE_M
 }

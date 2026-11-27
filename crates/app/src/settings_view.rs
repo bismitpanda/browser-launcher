@@ -32,6 +32,7 @@ use crate::metrics::{
 use crate::name::Fit;
 use crate::palette::Palette;
 use crate::picker::{Picker, clicked};
+use crate::placement;
 use crate::preferences::{Refusal, RefusalLines};
 use crate::sections::{boxed, group, quiet_line, refusal_line, row};
 use crate::text::shown;
@@ -769,7 +770,7 @@ fn icon_menu(
 ) -> AnyElement {
     let palette = draw.palette;
     let at = facts.form.icon_menu_at.get();
-    let viewport = window.viewport_size();
+    let room = placement::content(window);
     let choices = [
         (CHOOSE_ICON, IconName::FolderOpen, "Choose an icon…", true),
         (
@@ -828,17 +829,17 @@ fn icon_menu(
         .children(rows);
     let tall = MENU_ROW * 2. + SPACE_XS * 2.;
     let below = at.bottom() + SPACE_XS;
-    let top = if below + tall + SPACE_M <= viewport.height {
+    let top = if below + tall + SPACE_M <= room.bottom() {
         below
     } else {
         at.top() - SPACE_XS - tall
     };
     deferred(
-        anchored().child(
+        anchored().position(room.origin).child(
             div()
                 .id("browser-icon-menu-layer")
-                .w(viewport.width)
-                .h(viewport.height)
+                .w(room.size.width)
+                .h(room.size.height)
                 .block_mouse_except_scroll()
                 .on_mouse_down(
                     MouseButton::Left,

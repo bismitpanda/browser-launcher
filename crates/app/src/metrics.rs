@@ -46,6 +46,8 @@ pub const INITIALS_LINE: Pixels = px(20.);
 
 pub const CONTROL: Pixels = px(36.);
 pub const SEGMENT: Pixels = px(28.);
+pub const SMALL_SEGMENT: Pixels = px(24.);
+pub const SMALL_ICON: Pixels = px(14.);
 pub const ICON: Pixels = px(16.);
 pub const ICON_BUTTON: Pixels = px(28.);
 pub const CAP: Pixels = px(20.);
@@ -99,7 +101,7 @@ pub const FIELD_ICON: Pixels = px(16.);
 pub const CLEAR: Pixels = px(20.);
 pub const ICON_MENU_WIDTH: Pixels = px(232.);
 pub const SEARCH_LEAST: Pixels = px(280.);
-pub const FILTER_MOST: Pixels = px(464.);
+pub const FILTER_ON_LINE_MOST: Pixels = px(600.);
 pub const FILTER_LABEL: Pixels = px(100.);
 pub const PATH_NAME_LEAST: Pixels = px(60.);
 pub const MORE_MENU_WIDTH: Pixels = px(264.);
@@ -114,6 +116,9 @@ pub const REASON_ICON: Pixels = px(20.);
 pub const CHOOSER_WIDTH: Pixels = px(228.);
 pub const CHOOSER_CELL: Pixels = px(32.);
 pub const CHOOSER_COLUMNS: usize = 6;
+// NOTE: the kit's `SHADOW_SIZE` on Linux, kept private; the window's minimum is set before it exists.
+pub const WINDOW_SHADOW: Pixels = px(20.);
+pub const WINDOW_BUTTONS_TOP: Pixels = px(14.);
 pub const SHADOW_FAR: (Pixels, Pixels) = (px(8.), px(24.));
 pub const SHADOW_NEAR: (Pixels, Pixels) = (px(1.), px(3.));
 

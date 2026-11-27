@@ -15,6 +15,13 @@ pub enum Framing {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Controls {
+    Acted,
+    Marked,
+    System,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Frame {
     pub position: Position,
     pub width: i32,

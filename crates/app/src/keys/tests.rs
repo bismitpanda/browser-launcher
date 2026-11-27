@@ -96,7 +96,7 @@ fn each_key_does_one_thing_for_the_state_it_meets() {
         (key("2"), short, Routing::Field),
         (key("a"), blank, Routing::Field),
         (key("escape"), typed, Routing::Run(Command::Clear)),
-        (key("escape"), blank, Routing::Run(Command::Close)),
+        (key("escape"), blank, Routing::Drop),
         (primary("k"), typed, Routing::Run(Command::Menu)),
         (key("menu"), blank, Routing::Run(Command::Menu)),
         (shift("f10"), blank, Routing::Run(Command::Menu)),
@@ -130,7 +130,7 @@ fn each_key_does_one_thing_for_the_state_it_meets() {
             control,
             Routing::Run(Command::Step(Step::Down)),
         ),
-        (key("escape"), alone, Routing::Run(Command::Close)),
+        (key("escape"), alone, Routing::Drop),
         (key("enter"), alone, Routing::Field),
         (primary(","), alone, Routing::Run(Command::Settings)),
         (key("escape"), view, Routing::Run(Command::Back)),
@@ -153,4 +153,64 @@ fn each_key_does_one_thing_for_the_state_it_meets() {
     for (press, state, expected) in cases {
         assert_eq!(route(press, state), expected, "{press:?} in {state:?}");
     }
+}
+
+#[test]
+fn the_primary_key_with_q_closes_the_window_wherever_the_focus_is() {
+    let blank = State {
+        place: Place::Search,
+        blank: true,
+        menu: false,
+        quick: 7,
+        link: false,
+    };
+    for state in [
+        blank,
+        State {
+            blank: false,
+            ..blank
+        },
+        State {
+            menu: true,
+            ..blank
+        },
+        State {
+            place: Place::Grid,
+            ..blank
+        },
+        State {
+            place: Place::Alone,
+            ..blank
+        },
+        State {
+            place: Place::View,
+            ..blank
+        },
+        State {
+            place: Place::Editing,
+            ..blank
+        },
+        State {
+            place: Place::Choosing,
+            ..blank
+        },
+    ] {
+        assert_eq!(
+            route(primary("q"), state),
+            Routing::Run(Command::Close),
+            "in {state:?}"
+        );
+    }
+}
+
+#[test]
+fn q_without_the_primary_key_is_typed() {
+    let typed = State {
+        place: Place::Search,
+        blank: false,
+        menu: false,
+        quick: 0,
+        link: false,
+    };
+    assert_eq!(route(key("q"), typed), Routing::Field);
 }

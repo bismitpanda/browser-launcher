@@ -14,6 +14,7 @@ use crate::keys::{Command, Routing, State, press, route};
 use crate::link::closes_after_start;
 use crate::metrics::{MENU_WIDTH, SPACE_M, SPACE_XS};
 use crate::notice::{not_kept, not_started, unrecorded};
+use crate::placement;
 use crate::tile_menu::{MenuEvent, TileMenu};
 use crate::tip::{DELAY, Tip, TipOwner};
 
@@ -327,7 +328,7 @@ impl Picker {
             return;
         };
         let right = bounds.right() + SPACE_XS;
-        let fits_right = right + MENU_WIDTH + SPACE_M <= window.viewport_size().width;
+        let fits_right = right + MENU_WIDTH + SPACE_M <= placement::content(window).right();
         let left = if fits_right {
             right
         } else {

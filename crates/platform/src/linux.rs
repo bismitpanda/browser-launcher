@@ -12,9 +12,12 @@ use browser_launcher_core::launch::{FolderOpener, OpenFolderError, Starter};
 use browser_launcher_core::limits::{Limits, SystemLimits};
 use browser_launcher_core::locate::{Directories, LAUNCHER_DIR, existing_dirs, linux_data_dirs};
 use browser_launcher_core::table::{BrowserEntry, LinuxBase};
+use browser_launcher_core::window::Controls;
 
 pub use self::browsers::LinuxBrowsers;
 use crate::unix::UnixStarter;
+
+pub const CONTROLS: Controls = Controls::Acted;
 
 pub const LINKS_BY_CALLBACK: bool = false;
 

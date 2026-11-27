@@ -13,7 +13,6 @@ use gpui_kit::{
 
 use crate::address::{Address, fitted, fitted_middle};
 use crate::controls::{press_keeps_focus, ring};
-use crate::measure;
 use crate::message::{Lines, Message, Slot, card_lines};
 use crate::metrics::{
     CARD, CARD_GAP, CARD_INSET, CARD_INSET_BESIDE_BUTTON, CARD_RADIUS, CHECK_EDGE, CHECK_GAP,
@@ -21,6 +20,7 @@ use crate::metrics::{
     SPACE_L, SPACE_S, TEXT,
 };
 use crate::palette::Palette;
+use crate::{measure, placement};
 
 pub const ALWAYS_USE: &str = "Always use this profile";
 pub const DISMISS: &str = "Dismiss";
@@ -277,7 +277,7 @@ fn body_room(window: &Window, dismissible: bool) -> Pixels {
     } else {
         Pixels::ZERO
     };
-    window.viewport_size().width
+    placement::content(window).size.width
         - GUTTER * 2.
         - CARD_INSET
         - ICON

@@ -9,7 +9,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, AppContext, Bounds, ClickEvent, Context, Div, Entity, FontWeight,
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
-    Role, SharedString, Size, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
+    Role, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
 };
 
 use crate::action::Hint;
@@ -391,7 +391,7 @@ pub struct Placed {
 pub fn chooser_layer(
     chooser: &Chooser,
     placed: &Placed,
-    viewport: Size<Pixels>,
+    room: Bounds<Pixels>,
     palette: &Palette,
     cx: &Context<Picker>,
 ) -> AnyElement {
@@ -469,11 +469,11 @@ pub fn chooser_layer(
                 ),
         );
     deferred(
-        anchored().child(
+        anchored().position(room.origin).child(
             div()
                 .id("icon-chooser-layer")
-                .w(viewport.width)
-                .h(viewport.height)
+                .w(room.size.width)
+                .h(room.size.height)
                 .block_mouse_except_scroll()
                 .on_mouse_down(
                     MouseButton::Left,

@@ -6,9 +6,9 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, Div, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
-    Point, Role, ScrollHandle, Size, StatefulInteractiveElement, Styled, Toggled, Window, anchored,
-    deferred, div, point,
+    AnyElement, App, Bounds, Div, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    Pixels, Point, Role, ScrollHandle, StatefulInteractiveElement, Styled, Toggled, Window,
+    anchored, deferred, div, point,
 };
 
 use crate::action::{Cursor, Line, Spot, sublines};
@@ -42,22 +42,28 @@ pub struct TileMenu {
 pub fn menu_layer(
     menu: &TileMenu,
     sub_width: Pixels,
-    viewport: Size<Pixels>,
+    room: Bounds<Pixels>,
     palette: &Palette,
     on: &OnMenu,
     cx: &App,
 ) -> AnyElement {
-    let inside =
-        |at: Pixels, length: Pixels, room: Pixels| at.min(room - SPACE_M - length).max(SPACE_M);
-    let main_left = inside(menu.at.x, MENU_WIDTH, viewport.width);
-    let main_top = inside(menu.at.y, height_of(&menu.lines), viewport.height);
+    let across = |at: Pixels, length: Pixels| {
+        at.min(room.right() - SPACE_M - length)
+            .max(room.left() + SPACE_M)
+    };
+    let down = |at: Pixels, length: Pixels| {
+        at.min(room.bottom() - SPACE_M - length)
+            .max(room.top() + SPACE_M)
+    };
+    let main_left = across(menu.at.x, MENU_WIDTH);
+    let main_top = down(menu.at.y, height_of(&menu.lines));
     let opens_left =
-        menu.leftward || main_left + MENU_WIDTH + SPACE_XS + sub_width > viewport.width - SPACE_M;
+        menu.leftward || main_left + MENU_WIDTH + SPACE_XS + sub_width > room.right() - SPACE_M;
     let submenu = menu.cursor.sub.map(|highlighted| {
         let lines = sublines(&menu.lines, menu.cursor.row);
         let wanted = main_top + offset_of(&menu.lines, menu.cursor.row) - SPACE_XS;
-        let tall = height_of(lines).min(viewport.height - SPACE_M * 2.);
-        let top = inside(wanted, tall, viewport.height) - main_top;
+        let tall = height_of(lines).min(room.size.height - SPACE_M * 2.);
+        let top = down(wanted, tall) - main_top;
         let beside = if opens_left {
             main_left - SPACE_XS - sub_width
         } else {
@@ -71,7 +77,7 @@ pub fn menu_layer(
             .p_0()
             .absolute()
             .top(top)
-            .left(inside(beside, sub_width, viewport.width) - main_left)
+            .left(across(beside, sub_width) - main_left)
             .h(tall)
             .child(
                 v_flex()
@@ -111,11 +117,11 @@ pub fn menu_layer(
     let dismiss = Rc::clone(on);
     let dismiss_right = Rc::clone(on);
     deferred(
-        anchored().child(
+        anchored().position(room.origin).child(
             div()
                 .id("tile-menu-layer")
-                .w(viewport.width)
-                .h(viewport.height)
+                .w(room.size.width)
+                .h(room.size.height)
                 .block_mouse_except_scroll()
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     dismiss(&MenuEvent::Dismiss, window, cx);
