@@ -183,7 +183,8 @@ fn store_path(error: &StoreError) -> Option<&Path> {
         | StoreError::TimeOutOfRange { path, .. }
         | StoreError::UnknownTheme { path, .. }
         | StoreError::UnknownWorkMark { path, .. }
-        | StoreError::UnknownSpacing { path, .. } => Some(path.as_path()),
+        | StoreError::UnknownSpacing { path, .. }
+        | StoreError::UnknownSortBy { path, .. } => Some(path.as_path()),
         StoreError::LauncherDirUnresolved { .. } | StoreError::LauncherVersion { .. } => None,
     }
 }

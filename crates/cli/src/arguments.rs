@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use browser_launcher_core::launch::{Host, Link};
 use browser_launcher_core::layout::FolderIcon;
-use browser_launcher_core::settings::{SettingsEdit, Spacing, Theme, WorkMark};
+use browser_launcher_core::settings::{SettingsEdit, SortBy, Spacing, Theme, WorkMark};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 
@@ -258,7 +258,7 @@ pub struct SettingsArgs {
     #[doc = "The setting to print"]
     pub key: Option<Key>,
     #[arg(long, value_name = "KEY=VALUE", num_args = 1.., value_parser = choice)]
-    #[doc = "Change settings: theme=system|light|dark, spacing=compact|comfortable|spacious, close-after-open=on|off, work-mark=badge|before-name|none"]
+    #[doc = "Change settings: theme=system|light|dark, spacing=compact|comfortable|spacious, sort-by=name|recently-used, close-after-open=on|off, work-mark=badge|before-name|none"]
     pub set: Option<Vec<SettingsEdit>>,
 }
 
@@ -266,14 +266,16 @@ pub struct SettingsArgs {
 pub enum Key {
     Theme,
     Spacing,
+    SortBy,
     CloseAfterOpen,
     WorkMark,
 }
 
 impl Key {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Theme,
         Self::Spacing,
+        Self::SortBy,
         Self::CloseAfterOpen,
         Self::WorkMark,
     ];
@@ -283,6 +285,7 @@ impl Key {
         match self {
             Self::Theme => "theme",
             Self::Spacing => "spacing",
+            Self::SortBy => "sort-by",
             Self::CloseAfterOpen => "close-after-open",
             Self::WorkMark => "work-mark",
         }
@@ -294,7 +297,7 @@ pub enum ChoiceError {
     #[error("a setting is written as key=value, such as theme=dark")]
     NoValue,
     #[error(
-        "{0} is not a setting; the settings are theme, spacing, close-after-open and work-mark"
+        "{0} is not a setting; the settings are theme, spacing, sort-by, close-after-open and work-mark"
     )]
     UnknownKey(String),
     #[error("{key} is one of {choices}, not {value}")]
@@ -315,6 +318,11 @@ pub const SPACINGS: [(&str, Spacing); 3] = [
     ("compact", Spacing::Compact),
     ("comfortable", Spacing::Comfortable),
     ("spacious", Spacing::Spacious),
+];
+
+pub const ORDERS: [(&str, SortBy); 2] = [
+    ("name", SortBy::Name),
+    ("recently-used", SortBy::RecentlyUsed),
 ];
 
 pub const SWITCHES: [(&str, bool); 2] = [("on", true), ("off", false)];
@@ -343,6 +351,9 @@ pub fn choice(text: &str) -> Result<SettingsEdit, ChoiceError> {
         Key::Spacing => named(&SPACINGS, value)
             .map(SettingsEdit::ChooseSpacing)
             .ok_or_else(|| unknown("compact, comfortable or spacious")),
+        Key::SortBy => named(&ORDERS, value)
+            .map(SettingsEdit::ChooseSortBy)
+            .ok_or_else(|| unknown("name or recently-used")),
         Key::CloseAfterOpen => named(&SWITCHES, value)
             .map(SettingsEdit::SetCloseAfterLaunch)
             .ok_or_else(|| unknown("on or off")),

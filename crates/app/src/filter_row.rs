@@ -127,8 +127,8 @@ pub fn label_line(tight: bool, filtered: bool) -> Pixels {
 }
 
 #[must_use]
-pub fn pinned_away(scrolled: Pixels, pinned_row: Option<Pixels>) -> bool {
-    pinned_row.is_some_and(|height| scrolled >= height)
+pub fn pinned_away(scrolled: Pixels, pin_rows: usize, row: Pixels) -> bool {
+    pin_rows > 0 && scrolled >= row * f32::from(u16::try_from(pin_rows).unwrap_or(u16::MAX))
 }
 
 #[must_use]

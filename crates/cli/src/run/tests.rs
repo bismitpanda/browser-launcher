@@ -607,6 +607,7 @@ fn settings_change_together_and_read_back_all_or_one() {
         "--set",
         "theme=dark",
         "spacing=spacious",
+        "sort-by=recently-used",
         "close-after-open=off",
         "work-mark=none",
     ]);
@@ -614,17 +615,18 @@ fn settings_change_together_and_read_back_all_or_one() {
     assert_eq!(
         (
             desk.out(&["settings", "--get"]),
-            desk.out(&["settings", "--get", "spacing"]),
-            desk.json(&["settings", "--get", "work-mark"]),
+            desk.out(&["settings", "--get", "sort-by"]),
+            desk.json(&["settings", "--get", "sort-by"]),
         ),
         (
             "theme             dark\n\
              spacing           spacious\n\
+             sort-by           recently-used\n\
              close-after-open  off\n\
              work-mark         none\n"
                 .to_owned(),
-            "spacious\n".to_owned(),
-            json!({ "work-mark": "none" }),
+            "recently-used\n".to_owned(),
+            json!({ "sort-by": "recently-used" }),
         )
     );
 }
@@ -638,6 +640,7 @@ fn the_settings_are_read_as_json_by_their_keys() {
         json!({
             "theme": "system",
             "spacing": "compact",
+            "sort-by": "name",
             "close-after-open": "on",
             "work-mark": "before-name",
         })

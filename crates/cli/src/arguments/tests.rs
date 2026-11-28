@@ -1,5 +1,5 @@
 use browser_launcher_core::layout::FolderIcon;
-use browser_launcher_core::settings::{SettingsEdit, Spacing, Theme, WorkMark};
+use browser_launcher_core::settings::{SettingsEdit, SortBy, Spacing, Theme, WorkMark};
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 
@@ -24,6 +24,7 @@ fn each_setting_is_read_from_its_key_and_value() {
         [
             "theme=light",
             "spacing=comfortable",
+            "sort-by=recently-used",
             "close-after-open=off",
             "work-mark=badge"
         ]
@@ -31,6 +32,7 @@ fn each_setting_is_read_from_its_key_and_value() {
         [
             SettingsEdit::ChooseTheme(Theme::Light),
             SettingsEdit::ChooseSpacing(Spacing::Comfortable),
+            SettingsEdit::ChooseSortBy(SortBy::RecentlyUsed),
             SettingsEdit::SetCloseAfterLaunch(false),
             SettingsEdit::ChooseWorkMark(WorkMark::Badge),
         ]
@@ -40,7 +42,8 @@ fn each_setting_is_read_from_its_key_and_value() {
 #[test]
 fn a_setting_with_no_value_an_unknown_key_or_an_unknown_value_is_refused() {
     assert_eq!(
-        ["theme", "colour=dark", "work-mark=badges"].map(|text| choice(text).unwrap_err()),
+        ["theme", "colour=dark", "work-mark=badges", "sort-by=recent"]
+            .map(|text| choice(text).unwrap_err()),
         [
             ChoiceError::NoValue,
             ChoiceError::UnknownKey("colour".to_owned()),
@@ -48,6 +51,11 @@ fn a_setting_with_no_value_an_unknown_key_or_an_unknown_value_is_refused() {
                 key: "work-mark",
                 choices: "badge, before-name or none",
                 value: "badges".to_owned(),
+            },
+            ChoiceError::UnknownValue {
+                key: "sort-by",
+                choices: "name or recently-used",
+                value: "recent".to_owned(),
             },
         ]
     );

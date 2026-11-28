@@ -158,6 +158,11 @@ pub enum StoreError {
         path.display()
     )]
     UnknownSpacing { path: PathBuf, code: u8 },
+    #[error(
+        "{} holds an order of the list, numbered {code}, that this version does not know",
+        path.display()
+    )]
+    UnknownSortBy { path: PathBuf, code: u8 },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -953,6 +958,10 @@ fn settings_in(tables: &impl Tables, path: &Path) -> Result<Settings, Unread> {
                 code,
             },
             UnknownSetting::Spacing(code) => StoreError::UnknownSpacing {
+                path: path.to_path_buf(),
+                code,
+            },
+            UnknownSetting::SortBy(code) => StoreError::UnknownSortBy {
                 path: path.to_path_buf(),
                 code,
             },

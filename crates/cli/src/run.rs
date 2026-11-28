@@ -18,7 +18,7 @@ use browser_launcher_core::store::StoreError;
 
 use crate::arguments::{
     Arguments, BrowserAdd, BrowserEdit, BrowserVerb, FolderAdd, FolderEdit, FolderVerb, Key, MARKS,
-    Noun, ProfileEdit, ProfileList, ProfileOpen, ProfileVerb, RuleSet, RuleVerb, SPACINGS,
+    Noun, ORDERS, ProfileEdit, ProfileList, ProfileOpen, ProfileVerb, RuleSet, RuleVerb, SPACINGS,
     SWITCHES, SettingsArgs, THEMES, name_of,
 };
 use crate::show::{Shown, browser_rows, folder_rows, profile_rows, rule_rows, settings_shown};
@@ -363,6 +363,7 @@ where
     let value = |key: Key| match key {
         Key::Theme => name_of(&THEMES, &held.theme),
         Key::Spacing => name_of(&SPACINGS, &held.spacing),
+        Key::SortBy => name_of(&ORDERS, &held.sort_by),
         Key::CloseAfterOpen => name_of(&SWITCHES, &held.close_after_launch),
         Key::WorkMark => name_of(&MARKS, &held.work_mark),
     };

@@ -41,6 +41,7 @@ pub struct Look {
     pub face: Face,
     pub badge: Option<Arc<RenderImage>>,
     pub digit: Option<usize>,
+    pub key: Option<String>,
     pub selected: bool,
     pub pinned: bool,
     pub mark: Mark,
@@ -80,6 +81,7 @@ where
         face,
         badge,
         digit,
+        key,
         selected,
         pinned,
         mark,
@@ -97,7 +99,11 @@ where
         .role(Role::Button)
         .aria_label(label)
         .aria_selected(selected)
-        .when(pinned, |this| this.aria_description(PINNED))
+        .when(pinned, |this| {
+            this.aria_description(
+                key.map_or_else(|| PINNED.to_owned(), |key| format!("{PINNED}, {key}")),
+            )
+        })
         .relative()
         .flex_shrink_0()
         .w(cell.width)

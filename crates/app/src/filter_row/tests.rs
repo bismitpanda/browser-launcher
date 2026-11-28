@@ -120,20 +120,21 @@ fn in_the_compact_spacing_a_label_line_with_the_filter_grows_to_hold_it() {
 }
 
 #[test]
-fn the_pinned_and_recent_row_is_away_once_it_has_scrolled_wholly_under_the_line() {
-    assert!(!pinned_away(px(95.), Some(px(96.))));
-    assert!(pinned_away(px(96.), Some(px(96.))));
+fn one_row_of_pins_is_away_once_it_has_scrolled_wholly_under_the_line() {
+    assert!(!pinned_away(px(95.), 1, px(96.)));
+    assert!(pinned_away(px(96.), 1, px(96.)));
 }
 
 #[test]
-fn a_taller_pinned_and_recent_row_is_away_only_once_its_own_height_has_scrolled() {
-    assert!(!pinned_away(px(133.), Some(px(134.))));
-    assert!(pinned_away(px(134.), Some(px(134.))));
+fn a_pinned_section_of_three_rows_is_away_only_once_all_three_have_scrolled() {
+    assert!(!pinned_away(px(134.), 3, px(134.)));
+    assert!(!pinned_away(px(401.), 3, px(134.)));
+    assert!(pinned_away(px(402.), 3, px(134.)));
 }
 
 #[test]
-fn without_a_pinned_and_recent_row_nothing_is_away() {
-    assert!(!pinned_away(px(400.), None));
+fn without_a_pin_nothing_is_away() {
+    assert!(!pinned_away(px(400.), 0, px(96.)));
 }
 
 #[test]
@@ -159,7 +160,7 @@ fn the_label_shows_only_while_the_filter_rests_at_the_right_end() {
 
 #[test]
 fn no_label_shows_on_the_line_while_the_filter_is_away_from_its_right_end() {
-    for text in ["Pinned and recent", "14 profiles match"] {
+    for text in ["Pinned", "14 profiles match"] {
         assert_eq!(line_label(Some(text), 0.4), "", "{text}");
         assert_eq!(line_label(Some(text), 1.), "", "{text}");
         assert_eq!(line_label(Some(text), 0.), text);

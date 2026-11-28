@@ -14,10 +14,10 @@ fn pool(count: usize) -> Vec<Profile> {
         .collect()
 }
 
-fn zones(pool: &[Profile], quick: usize, rest: usize) -> View<'_> {
+fn zones(pool: &[Profile], pinned: usize, rest: usize) -> View<'_> {
     View::Zones {
-        quick: pool[..quick].iter().collect(),
-        rest: pool[quick..quick + rest].iter().collect(),
+        pinned: pool[..pinned].iter().collect(),
+        rest: pool[pinned..pinned + rest].iter().collect(),
     }
 }
 
@@ -59,7 +59,7 @@ fn step(view: &View<'_>, columns: usize, from: &str, step: Step) -> String {
 }
 
 #[test]
-fn the_default_is_the_first_of_the_quick_row() {
+fn the_default_is_the_first_pin() {
     let pool = pool(6);
 
     assert_eq!(
@@ -73,10 +73,10 @@ fn the_default_is_the_first_of_the_quick_row() {
 }
 
 #[test]
-fn with_no_quick_row_the_default_is_the_first_of_the_rest() {
+fn with_no_pin_the_default_is_the_first_of_the_list() {
     let pool = pool(6);
     let shown = View::Zones {
-        quick: Vec::new(),
+        pinned: Vec::new(),
         rest: pool[3..].iter().collect(),
     };
 
@@ -121,7 +121,7 @@ fn with_a_link_the_default_is_the_profile_last_used_for_its_host() {
 }
 
 #[test]
-fn a_link_whose_last_profile_is_not_shown_leaves_the_default_on_the_quick_row() {
+fn a_link_whose_last_profile_is_not_shown_leaves_the_default_on_the_first_pin() {
     let pool = pool(6);
 
     assert_eq!(
@@ -231,7 +231,14 @@ fn left_moves_along_a_row() {
 }
 
 #[test]
-fn the_quick_row_stays_one_row_wider_than_the_columns() {
+fn the_pinned_section_wraps_onto_rows_of_the_columns() {
+    let pool = pool(13);
+
+    assert_eq!(step(&zones(&pool, 5, 8), 3, "p01", Step::Down), "p04");
+}
+
+#[test]
+fn right_at_the_end_of_a_pin_row_goes_to_the_start_of_the_next_pin_row() {
     let pool = pool(13);
 
     assert_eq!(step(&zones(&pool, 5, 8), 3, "p02", Step::Right), "p03");
@@ -252,21 +259,27 @@ fn down_onto_a_shorter_row_lands_on_its_last_item() {
 }
 
 #[test]
-fn down_from_the_quick_row_beyond_the_columns_lands_on_the_end_of_the_first_row_of_the_rest() {
+fn down_from_the_last_pin_row_goes_to_the_first_row_of_the_list_at_the_same_column() {
     let pool = pool(13);
 
-    assert_eq!(step(&zones(&pool, 5, 8), 3, "p04", Step::Down), "p07");
+    assert_eq!(step(&zones(&pool, 5, 8), 3, "p04", Step::Down), "p06");
 }
 
 #[test]
-fn up_from_the_first_row_of_the_rest_goes_to_the_quick_row_at_the_same_column() {
+fn up_from_the_first_row_of_the_list_goes_to_the_last_pin_row() {
     let pool = pool(13);
 
-    assert_eq!(step(&zones(&pool, 5, 8), 3, "p06", Step::Up), "p01");
+    assert_eq!(
+        [
+            step(&zones(&pool, 5, 8), 3, "p05", Step::Up),
+            step(&zones(&pool, 5, 8), 3, "p07", Step::Up),
+        ],
+        ["p03", "p04"]
+    );
 }
 
 #[test]
-fn up_onto_a_shorter_quick_row_lands_on_its_last_item() {
+fn up_onto_a_shorter_pin_row_lands_on_its_last_item() {
     let pool = pool(8);
 
     assert_eq!(step(&zones(&pool, 2, 6), 3, "p04", Step::Up), "p01");
@@ -280,7 +293,7 @@ fn up_keeps_the_column_between_rows_of_the_rest() {
 }
 
 #[test]
-fn with_no_quick_row_up_from_the_first_row_stays() {
+fn with_no_pin_up_from_the_first_row_stays() {
     let pool = pool(6);
 
     assert_eq!(step(&zones(&pool, 0, 6), 3, "p01", Step::Up), "p01");
@@ -295,10 +308,10 @@ fn a_move_off_an_edge_leaves_the_selection_where_it_is() {
         [
             step(&shown, 3, "p00", Step::Left),
             step(&shown, 3, "p12", Step::Right),
-            step(&shown, 3, "p03", Step::Up),
+            step(&shown, 3, "p02", Step::Up),
             step(&shown, 3, "p11", Step::Down),
         ],
-        ["p00", "p12", "p03", "p11"]
+        ["p00", "p12", "p02", "p11"]
     );
 }
 
@@ -331,11 +344,11 @@ fn selectors(profiles: &[&Profile]) -> Vec<String> {
 }
 
 #[test]
-fn the_numbers_run_across_rows_in_reading_order_and_stop_at_nine() {
+fn the_first_nine_pins_are_numbered_in_pin_order_across_their_rows() {
     let pool = pool(20);
 
     assert_eq!(
-        selectors(&numbered(&zones(&pool, 5, 15), 5, 0..4)),
+        selectors(&numbered(&zones(&pool, 15, 5))),
         [
             "p00", "p01", "p02", "p03", "p04", "p05", "p06", "p07", "p08"
         ]
@@ -343,34 +356,32 @@ fn the_numbers_run_across_rows_in_reading_order_and_stop_at_nine() {
 }
 
 #[test]
-fn the_numbers_start_at_the_first_row_in_view() {
+fn with_fewer_than_nine_pins_only_the_pins_are_numbered() {
     let pool = pool(20);
 
     assert_eq!(
-        selectors(&numbered(&zones(&pool, 4, 16), 6, 1..4)),
-        [
-            "p04", "p05", "p06", "p07", "p08", "p09", "p10", "p11", "p12"
-        ]
-    );
-}
-
-#[test]
-fn a_row_out_of_view_takes_no_number() {
-    let pool = pool(20);
-
-    assert_eq!(
-        selectors(&numbered(&zones(&pool, 3, 17), 7, 0..1)),
+        selectors(&numbered(&zones(&pool, 3, 17))),
         ["p00", "p01", "p02"]
     );
 }
 
 #[test]
-fn the_matches_of_a_query_are_numbered_by_the_same_rule() {
+fn with_no_pin_nothing_in_the_list_is_numbered() {
+    let pool = pool(20);
+
+    assert_eq!(
+        selectors(&numbered(&zones(&pool, 0, 20))),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn nothing_is_numbered_among_the_matches_of_a_query() {
     let pool = pool(12);
 
     assert_eq!(
-        selectors(&numbered(&found(&pool, 12), 4, 1..3)),
-        ["p04", "p05", "p06", "p07", "p08", "p09", "p10", "p11"]
+        selectors(&numbered(&found(&pool, 12))),
+        Vec::<String>::new()
     );
 }
 
@@ -404,20 +415,20 @@ fn an_arriving_link_starts_its_sites_rule_only_while_the_rules_profile_is_in_the
 
 #[derive(Debug, Clone, Copy)]
 enum Shape {
-    Zones { quick: usize, rest: usize },
+    Zones { pinned: usize, rest: usize },
     Matches(usize),
 }
 
 fn any_shape() -> impl Strategy<Value = Shape> {
     prop_oneof![
-        (0_usize..=7, 0_usize..=20).prop_map(|(quick, rest)| Shape::Zones { quick, rest }),
+        (0_usize..=14, 0_usize..=13).prop_map(|(pinned, rest)| Shape::Zones { pinned, rest }),
         (0_usize..=27).prop_map(Shape::Matches),
     ]
 }
 
 fn shaped(pool: &[Profile], shape: Shape) -> View<'_> {
     match shape {
-        Shape::Zones { quick, rest } => zones(pool, quick, rest),
+        Shape::Zones { pinned, rest } => zones(pool, pinned, rest),
         Shape::Matches(count) => found(pool, count),
     }
 }
@@ -428,10 +439,10 @@ fn any_step() -> impl Strategy<Value = Step> {
 
 fn position(shape: Shape, columns: usize, index: usize) -> (usize, usize) {
     match shape {
-        Shape::Zones { quick, .. } if index < quick => (0, index),
-        Shape::Zones { quick, .. } => (
-            usize::from(quick > 0) + (index - quick) / columns,
-            (index - quick) % columns,
+        Shape::Zones { pinned, .. } if index < pinned => (index / columns, index % columns),
+        Shape::Zones { pinned, .. } => (
+            pinned.div_ceil(columns) + (index - pinned) / columns,
+            (index - pinned) % columns,
         ),
         Shape::Matches(_) => (index / columns, index % columns),
     }
@@ -447,24 +458,19 @@ fn index_of(shown: &View<'_>, id: &ProfileId) -> usize {
 
 proptest! {
     #[test]
-    fn the_numbered_profiles_are_at_most_nine_shown_in_a_row_of_the_view(
+    fn the_numbered_profiles_are_the_first_pins_up_to_nine_and_nothing_else(
         shape in any_shape(),
-        columns in 1_usize..9,
-        first in 0_usize..6,
-        rows in 0_usize..6,
     ) {
         let pool = pool(28);
         let shown = shaped(&pool, shape);
-        let numbered = numbered(&shown, columns, first..first + rows);
+        let numbered = numbered(&shown);
 
-        prop_assert!(numbered.len() <= 9);
-        let every = shown.profiles();
-        let at = numbered.first().map_or(0, |profile| index_of(&shown, &profile.id));
-        prop_assert_eq!(&every[at..at + numbered.len()], numbered.as_slice());
-        for profile in &numbered {
-            let (row, _) = position(shape, columns, index_of(&shown, &profile.id));
-            prop_assert!((first..first + rows).contains(&row));
-        }
+        let pins = match shape {
+            Shape::Zones { pinned, .. } => pinned,
+            Shape::Matches(_) => 0,
+        };
+        prop_assert_eq!(numbered.len(), pins.min(9));
+        prop_assert_eq!(numbered.as_slice(), &shown.profiles()[..numbered.len()]);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Session and view
 
-The session, the one owner of what a running launcher shows, changes and records; the view that turns its profiles into the quick row and the rest, or the matches of a query; and the selection and keys over that view. Paths are relative to the repository root.
+The session, the one owner of what a running launcher shows, changes and records; the view that turns its profiles into the pinned section and the list, or the matches of a query; and the selection and keys over that view. Paths are relative to the repository root.
 The catalog it reads is in [catalog.md](catalog.md), the store it edits in [store.md](store.md), the window that holds it in [window.md](window.md); see also [AGENTS.md](../AGENTS.md).
 
 ## Code map
@@ -72,16 +72,17 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
   - The session remembers, in memory, the order of each kind as it stood before every removal, and each removal record carries it, so Undos taken in any order restore the original order ([store.md](store.md)).
 - **`browsers()` lists every installation found and every browser added by hand, without repeats**, the latter with no family when its folder cannot be read, so the window tells "no browser found" from "no profile".
   - A repeat is a name and family listed before, and the first one's icon is kept.
-- **The view is a pure function of the profiles, the layout, the query, the filter and the row's length** (`view`), so the same inputs give the same view; the folder filter restricts the profiles before anything else.
-  - With a blank query it is two zones (`View::Zones`): the quick row, the pinned profiles in pin order and then the profiles the launcher opened most recently (`Layout::uses`, newest first, ties in name order), one row of the window's columns in all; and the rest, every other profile in the order of the names shown ([catalog.md](catalog.md)).
-  - No profile is in both zones; with no pin and no use there is no quick row, and a pin past the row's length is in the rest.
+- **The view is a pure function of the profiles, the layout, the query, the filter and the list's order** (`view`, `SortBy`), so the same inputs give the same view; the folder filter restricts the profiles before anything else.
+  - With a blank query it is two zones (`View::Zones`): the pinned section, every pinned profile in pin order and nothing else; and the list, every profile not pinned, in the order the settings choose ([store.md](store.md)).
+  - `SortBy::Name` orders the list by the names shown ([catalog.md](catalog.md)); `SortBy::RecentlyUsed` puts the profiles the launcher opened first, newest first by `Layout::uses`, ties and the profiles never opened after them in name order.
+  - No profile is in both zones; with no pin there is no pinned section, and the section takes as many rows as its pins need.
   - With a query it is the matches alone, best first, each with the ranges of its name to emphasise (`View::Matches`, [catalog.md](catalog.md)).
 - **The selection is a profile, never a position**, so a refresh, a pin or a new query that still shows it leaves it in place.
-  - The default (`default_selection`): with a pending link, the profile last used for its host ([store.md](store.md)) when it is shown; else the first of the quick row, else the first of the rest; with a query, the first match, link or not.
+  - The default (`default_selection`): with a pending link, the profile last used for its host ([store.md](store.md)) when it is shown; else the first pin, else the first of the list; with a query, the first match, link or not.
   - After what is shown changes, the selection stays on its profile while that is shown and otherwise goes to the default (`kept`).
-- **Arrow keys move the selection over rows** (`moved`): the quick row is one row however wide, and the rest and the matches fill rows of the window's column count.
+- **Arrow keys move the selection over rows** (`moved`): the pinned section, the list and the matches each fill rows of the window's column count, the list starting on a row of its own.
   - Right at the end of a row goes to the start of the next, and left at the start to the end of the previous; up and down keep the column, or land on the last item of a shorter row; a move off an edge leaves the selection where it is.
-- **The numbers 1 to `NUMBERED` name the first profiles of the rows in view, in reading order across rows** (`numbered`), in the zones and in the matches alike; the window says which rows are in view ([window.md](window.md)).
+- **The numbers 1 to `NUMBERED` name the first pins, in pin order, wherever they are drawn** (`numbered`): nothing in the list and nothing among the matches is numbered, so a query numbers nothing ([window.md](window.md)).
 - **Enter opens the selected profile.**
 
 ## How it works

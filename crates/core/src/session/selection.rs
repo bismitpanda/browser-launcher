@@ -1,9 +1,6 @@
 #[cfg(test)]
 mod tests;
 
-use std::iter;
-use std::ops::Range;
-
 use crate::catalog::{Profile, ProfileId};
 use crate::launch::Link;
 use crate::layout::{Layout, Site};
@@ -106,22 +103,20 @@ pub fn moved<'a>(
 }
 
 #[must_use]
-pub fn numbered<'a>(view: &View<'a>, columns: usize, in_view: Range<usize>) -> Vec<&'a Profile> {
-    rows(view, columns)
-        .into_iter()
-        .enumerate()
-        .filter(|(row, _)| in_view.contains(row))
-        .flat_map(|(_, row)| row)
-        .take(NUMBERED)
-        .collect()
+pub fn numbered<'a>(view: &View<'a>) -> Vec<&'a Profile> {
+    match view {
+        View::Zones { pinned, .. } => pinned.iter().take(NUMBERED).copied().collect(),
+        View::Matches(_) => Vec::new(),
+    }
 }
 
 fn rows<'a>(view: &View<'a>, columns: usize) -> Vec<Vec<&'a Profile>> {
     let columns = columns.max(1);
     match view {
-        View::Zones { quick, rest } => iter::once(quick.clone())
-            .filter(|quick| !quick.is_empty())
-            .chain(rest.chunks(columns).map(<[&Profile]>::to_vec))
+        View::Zones { pinned, rest } => pinned
+            .chunks(columns)
+            .chain(rest.chunks(columns))
+            .map(<[&Profile]>::to_vec)
             .collect(),
         View::Matches(_) => view
             .profiles()

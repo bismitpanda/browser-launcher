@@ -32,7 +32,7 @@ impl Picker {
         let state = State {
             place,
             blank: matches!(
-                shown(&self.session, &self.query, &mut filter, self.columns),
+                shown(&self.session, &self.query, &mut filter),
                 View::Zones { .. }
             ),
             menu: self.menu.is_some() || self.more.is_some(),
@@ -171,7 +171,7 @@ impl Picker {
 
     fn current(&self) -> Option<ProfileId> {
         let mut filter = self.filter;
-        let shown = shown(&self.session, &self.query, &mut filter, self.columns);
+        let shown = shown(&self.session, &self.query, &mut filter);
         kept(
             self.selected.as_ref(),
             &shown,
@@ -185,7 +185,7 @@ impl Picker {
         let Some(from) = self.current() else {
             return;
         };
-        let shown = shown(&self.session, &self.query, &mut self.filter, self.columns);
+        let shown = shown(&self.session, &self.query, &mut self.filter);
         if let Some(to) = moved(&shown, self.columns, &from, step) {
             self.selected = Some(to.id.clone());
             self.reveal = true;

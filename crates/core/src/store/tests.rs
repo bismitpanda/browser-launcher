@@ -24,11 +24,11 @@ use crate::locate::Directories;
 use crate::order::Order;
 use crate::settings::{
     AddedBrowser, BrowserId, Geometry, Position, Settings, SettingsEdit, SettingsError, Size,
-    Spacing, Theme, WorkMark,
+    SortBy, Spacing, Theme, WorkMark,
 };
 use crate::store::layout_tables::{FOLDERS, USES};
 use crate::store::migration::{Line, MIGRATIONS, Migration};
-use crate::store::settings_tables::{SPACING, THEME, WINDOW, WORK_MARK};
+use crate::store::settings_tables::{SORT_BY, SPACING, THEME, WINDOW, WORK_MARK};
 use crate::store::{
     COPY_ATTEMPTS, DATABASE_FILE, EditError, Store, StoreError, VERSION, scratch_in,
 };
@@ -1169,6 +1169,7 @@ fn every_setting_and_every_added_browser_survive_a_reopen() {
             record(-1280, 64, 1366, 742),
             SettingsEdit::ChooseWorkMark(WorkMark::Badge),
             SettingsEdit::ChooseSpacing(Spacing::Spacious),
+            SettingsEdit::ChooseSortBy(SortBy::RecentlyUsed),
             add(&machine.ospreyton, &machine.kiln),
             add(&machine.heronwick, &machine.saltmarsh),
             add(&machine.heronwick, &machine.tidewater),
@@ -1209,6 +1210,7 @@ fn every_setting_and_every_added_browser_survive_a_reopen() {
             ],
             work_mark: WorkMark::Badge,
             spacing: Spacing::Spacious,
+            sort_by: SortBy::RecentlyUsed,
         }
     );
 }
@@ -1444,6 +1446,72 @@ fn a_database_written_with_no_spacing_reads_as_compact() {
     assert_eq!(
         open(launcher_dir.path()).settings().spacing,
         Spacing::Compact
+    );
+}
+
+#[test]
+fn a_sort_order_this_version_does_not_know_is_reported_and_the_database_left_as_it_was() {
+    let launcher_dir = launcher_dir_with_row(SORT_BY, 7);
+
+    let failure = failure_leaving_the_file_as_it_was(launcher_dir.path());
+
+    assert!(
+        matches!(
+            &*failure,
+            StoreError::UnknownSortBy { path, code: 7 } if *path == database_path(launcher_dir.path())
+        ),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn each_stored_sort_order_reads_back_as_the_order_written() {
+    for (code, order) in [(0, SortBy::Name), (1, SortBy::RecentlyUsed)] {
+        let launcher_dir = launcher_dir_with_row(SORT_BY, code);
+
+        assert_eq!(
+            open(launcher_dir.path()).settings().sort_by,
+            order,
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn a_database_written_with_no_sort_order_reads_as_by_name() {
+    let launcher_dir = launcher_dir_with_row(SPACING, 2);
+
+    assert_eq!(open(launcher_dir.path()).settings().sort_by, SortBy::Name);
+}
+
+#[test]
+fn a_settings_edit_leaves_a_table_this_version_does_not_name_as_it_was() {
+    let later: TableDefinition<(), u8> = TableDefinition::new("a_later_setting");
+    let launcher_dir = launcher_dir_with_row(later, 3);
+
+    with_settings(
+        &mut open(launcher_dir.path()),
+        &[SettingsEdit::ChooseSortBy(SortBy::RecentlyUsed)],
+    );
+
+    let database = Database::open(database_path(launcher_dir.path())).unwrap();
+    let read = database.begin_read().unwrap();
+    assert_eq!(
+        (
+            read.open_table(later)
+                .unwrap()
+                .get(())
+                .unwrap()
+                .unwrap()
+                .value(),
+            read.open_table(SORT_BY)
+                .unwrap()
+                .get(())
+                .unwrap()
+                .unwrap()
+                .value(),
+        ),
+        (3, 1)
     );
 }
 

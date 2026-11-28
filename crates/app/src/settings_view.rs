@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use browser_launcher_core::catalog::ProfileId;
 use browser_launcher_core::launch::Host;
-use browser_launcher_core::settings::{BrowserId, Spacing, Theme, WorkMark};
+use browser_launcher_core::settings::{BrowserId, SortBy, Spacing, Theme, WorkMark};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::switch::Switch;
@@ -26,9 +26,9 @@ use crate::mark::Mark;
 use crate::metrics::{
     BOX_RADIUS, CLEAR, DOMAIN, FIELD_ICON, FOCUS_RING, FORM_LABEL, FORM_ROW, HAIRLINE, ICON,
     ICON_BUTTON, ICON_MENU_WIDTH, ICON_SEGMENTS, LINE, LOCAL_NAME, MENU_ROW, MINI_AVATAR,
-    MINI_BADGE, POPOVER_RADIUS, RADIO, RADIO_DOT, RADIUS, RADIUS_M, SAMPLE_HEIGHT, SAMPLE_WIDTH,
-    SEGMENT, SMALL, SMALL_SEGMENT, SPACE_2XL, SPACE_2XS, SPACE_L, SPACE_M, SPACE_S, SPACE_XL,
-    SPACE_XS, SWITCH_RADIUS, TEXT, TILE_RADIUS, TILE_WIDTH, tiles,
+    MINI_BADGE, POPOVER_RADIUS, RADIO, RADIO_DOT, RADIUS, SAMPLE_HEIGHT, SAMPLE_WIDTH, SMALL,
+    SPACE_2XL, SPACE_2XS, SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, SWITCH_RADIUS, TEXT,
+    TILE_RADIUS, TILE_WIDTH, tiles,
 };
 use crate::name::Fit;
 use crate::palette::Palette;
@@ -54,11 +54,35 @@ pub const OPEN_DATA_FOLDER: &str = "open-data-folder";
 const ICON_MENU_LAYER: usize = 2;
 pub const CHOOSE_ICON: &str = "choose-browser-icon";
 const SPACING: &str = "Spacing";
-const SPACING_NOTE: &str = "Fewer, larger profiles per row as it grows";
-const SPACING_CHOICES: [(Spacing, &str, &str); 3] = [
-    (Spacing::Compact, "spacing-compact", "Compact"),
-    (Spacing::Comfortable, "spacing-comfortable", "Comfortable"),
-    (Spacing::Spacious, "spacing-spacious", "Spacious"),
+const SORT_BY: &str = "Sort by";
+pub const SPACING_CHOICES: [(Spacing, &str, IconName, &str); 3] = [
+    (
+        Spacing::Compact,
+        "spacing-compact",
+        IconName::Grid3x3,
+        "Compact",
+    ),
+    (
+        Spacing::Comfortable,
+        "spacing-comfortable",
+        IconName::Grid3x2,
+        "Comfortable",
+    ),
+    (
+        Spacing::Spacious,
+        "spacing-spacious",
+        IconName::Grid2x2,
+        "Spacious",
+    ),
+];
+pub const SORT_CHOICES: [(SortBy, &str, IconName, &str); 2] = [
+    (SortBy::Name, "sort-by-name", IconName::ArrowDownAZ, "Name"),
+    (
+        SortBy::RecentlyUsed,
+        "sort-by-recently-used",
+        IconName::ClockArrowDown,
+        "Recently used",
+    ),
 ];
 const MARK_CHOICES: [(WorkMark, &str, &str); 3] = [
     (WorkMark::Badge, "mark-badge", "Badge"),
@@ -180,6 +204,7 @@ pub struct Facts<'a> {
     pub close: bool,
     pub mark: WorkMark,
     pub spacing: Spacing,
+    pub sort_by: SortBy,
     pub sample: Sample,
     pub added: Vec<Added>,
     pub rules: Vec<Rule>,
@@ -234,7 +259,7 @@ pub fn settings_view(
 ) -> Vec<AnyElement> {
     vec![
         general(facts, draw, window, cx),
-        grid(facts, draw, window, cx),
+        grid(facts, draw, cx),
         marks(facts, draw, window, cx),
         browsers(facts, draw, window, cx),
         sites(facts, draw, cx),
@@ -447,88 +472,61 @@ fn general(
     )
 }
 
-fn grid(
-    facts: &Facts<'_>,
-    draw: &Draw<'_>,
-    window: &mut Window,
-    cx: &mut Context<Picker>,
-) -> AnyElement {
-    let palette = *draw.palette;
-    let segments = SPACING_CHOICES.map(|(spacing, id, caption)| {
-        let id = SharedString::from(id);
-        let focus = tab_stop(&id, window, cx);
-        let keyed = keyed(&focus, window);
-        let chosen = spacing == facts.spacing;
-        h_flex()
-            .id(id)
-            .track_focus(&focus)
-            .relative()
-            .h(SMALL_SEGMENT)
-            .pl(SPACE_M)
-            .pr(SPACE_L)
-            .rounded(RADIUS_M)
-            .text_size(SMALL)
-            .line_height(LINE)
-            .font_weight(FontWeight::MEDIUM)
-            .whitespace_nowrap()
-            .role(Role::RadioButton)
-            .aria_label(caption)
-            .aria_toggled(if chosen {
-                Toggled::True
-            } else {
-                Toggled::False
-            })
-            .map(|this| {
-                if chosen {
-                    this.bg(palette.thumb)
-                        .text_color(palette.text)
-                        .shadow(vec![palette.outline()])
-                } else {
-                    let text = palette.text;
-                    this.text_color(palette.secondary)
-                        .hover(move |style| style.text_color(text))
-                }
-            })
-            .when(keyed, |this| {
-                let gap = if chosen { HAIRLINE } else { Pixels::ZERO };
-                this.child(ring(RADIUS_M, gap, &palette))
-            })
-            .on_prepaint(shown_when(keyed))
-            .on_click(cx.listener(move |picker, _: &ClickEvent, _, cx| {
-                picker.choose_spacing(spacing, cx);
-            }))
-            .child(caption)
+fn segments(label: &str, segments: impl IntoIterator<Item = IconButton>, palette: &Palette) -> Div {
+    let id = SharedString::from(label.to_lowercase().replace(' ', "-"));
+    row(false)
+        .child(div().flex_1().child(label.to_owned()))
+        .child(
+            h_flex()
+                .id(id)
+                .role(Role::RadioGroup)
+                .aria_label(label.to_owned())
+                .h(ICON_SEGMENTS)
+                .p(SPACE_2XS)
+                .gap(SPACE_2XS)
+                .rounded(RADIUS)
+                .bg(palette.track)
+                .children(segments),
+        )
+}
+
+fn grid(facts: &Facts<'_>, draw: &Draw<'_>, cx: &Context<Picker>) -> AnyElement {
+    let palette = draw.palette;
+    let spacings = SPACING_CHOICES.map(|(spacing, id, icon, word)| IconButton {
+        look: Look::Segment {
+            chosen: spacing == facts.spacing,
+        },
+        ..icon_button(
+            id,
+            icon,
+            word,
+            false,
+            draw,
+            clicked(cx, move |picker, _, cx| picker.choose_spacing(spacing, cx)),
+        )
+    });
+    let orders = SORT_CHOICES.map(|(order, id, icon, word)| IconButton {
+        look: Look::Segment {
+            chosen: order == facts.sort_by,
+        },
+        ..icon_button(
+            id,
+            icon,
+            word,
+            false,
+            draw,
+            clicked(cx, move |picker, _, cx| picker.choose_sort_by(order, cx)),
+        )
     });
     let rows = vec![
-        row(false)
-            .child(
-                v_flex().flex_1().min_w_0().child(SPACING).child(
-                    div()
-                        .text_size(SMALL)
-                        .text_color(palette.secondary)
-                        .child(SPACING_NOTE),
-                ),
-            )
-            .child(
-                h_flex()
-                    .id("spacing")
-                    .role(Role::RadioGroup)
-                    .aria_label(SPACING)
-                    .flex_shrink_0()
-                    .h(SEGMENT)
-                    .p(SPACE_2XS)
-                    .gap(SPACE_2XS)
-                    .rounded(RADIUS)
-                    .bg(palette.track)
-                    .children(segments),
-            )
-            .into_any_element(),
+        segments(SPACING, spacings, palette).into_any_element(),
+        segments(SORT_BY, orders, palette).into_any_element(),
     ];
     group(
         "Grid",
         None,
-        with_refusal(boxed(rows, &palette), Group::Grid, facts, draw),
-        &palette,
+        with_refusal(boxed(rows, palette), Group::Grid, facts, draw),
+        palette,
     )
 }
 

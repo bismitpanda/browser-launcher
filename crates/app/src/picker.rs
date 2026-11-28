@@ -87,7 +87,7 @@ use crate::notice::{
     self, explained, handed_refusal, own_name_tip, unclaimed, unfonted, unplaced, unread,
     unreadable,
 };
-use crate::numbers::{Primary, SHOWN_AFTER as NUMBERS_AFTER, rows_in_view};
+use crate::numbers::{Primary, SHOWN_AFTER as NUMBERS_AFTER};
 use crate::palette::{self, Palette};
 use crate::placement::{self, frame, framing};
 use crate::preferences::{data_folder_line, refusal_lines};
@@ -113,7 +113,7 @@ use crate::{act, answering, measure, sections, theme, toast};
 pub type SystemSession = Session<SystemDirectories, SystemBrowsers, SystemStarter>;
 
 const KEY_CONTEXT: &str = "Picker";
-const QUICK_ROW_TITLE: &str = "Pinned and recent";
+const PINNED_TITLE: &str = "Pinned";
 const BACK: &str = "back";
 const SAMPLE_NAME: &str = "Work";
 const SAMPLE_SWATCH: usize = 5;
@@ -1091,9 +1091,15 @@ fn asked(
     }
 }
 
-fn shown<'a>(session: &'a SystemSession, query: &str, filter: &mut Filter, row: usize) -> View<'a> {
+fn shown<'a>(session: &'a SystemSession, query: &str, filter: &mut Filter) -> View<'a> {
     *filter = surviving(*filter, session.layout());
-    view(session.profiles(), session.layout(), query, *filter, row)
+    view(
+        session.profiles(),
+        session.layout(),
+        query,
+        *filter,
+        session.settings().sort_by,
+    )
 }
 
 fn scroll_to_top_on_change(drawn: &mut Option<Criteria>, scroll: &ScrollHandle, now: Criteria) {
@@ -1123,7 +1129,7 @@ struct Grid {
     lines: Vec<Line>,
     tight: bool,
     matching: bool,
-    pinned_row: Option<Pixels>,
+    pin_rows: usize,
     cell: TileSize,
     numbered: Vec<ProfileId>,
     numbers_shown: bool,
@@ -1135,7 +1141,7 @@ impl Default for Grid {
             lines: Vec::new(),
             tight: false,
             matching: false,
-            pinned_row: None,
+            pin_rows: 0,
             cell: TileSize {
                 width: TILE_WIDTH,
                 tiles: tiles(Spacing::Compact),
@@ -1178,24 +1184,22 @@ fn lines(
         emphasis: emphasis.to_vec(),
     };
     match shown {
-        View::Zones { quick, rest } => {
+        View::Zones { pinned, rest } => {
+            let row = |row: &[&Profile]| {
+                Line::Tiles(row.iter().map(|profile| spot(profile, &[])).collect())
+            };
             let mut lines = Vec::new();
-            if !quick.is_empty() {
+            if !pinned.is_empty() {
                 lines.push(Line::Label {
-                    text: QUICK_ROW_TITLE.to_owned(),
+                    text: PINNED_TITLE.to_owned(),
                     filtered: false,
                 });
-                lines.push(Line::Tiles(
-                    quick.iter().map(|profile| spot(profile, &[])).collect(),
-                ));
+                lines.extend(pinned.chunks(columns.max(1)).map(row));
                 if !rest.is_empty() {
                     lines.push(Line::Separator);
                 }
             }
-            lines
-                .extend(rest.chunks(columns).map(|row| {
-                    Line::Tiles(row.iter().map(|profile| spot(profile, &[])).collect())
-                }));
+            lines.extend(rest.chunks(columns.max(1)).map(row));
             lines
         }
         View::Matches(found) => {
@@ -1308,7 +1312,11 @@ impl Render for Picker {
                 cx,
             ),
             Page::Grid => {
-                let away = pinned_away(-self.scroll.offset().y, self.grid.pinned_row);
+                let away = pinned_away(
+                    -self.scroll.offset().y,
+                    self.grid.pin_rows,
+                    self.grid.cell.tiles.height,
+                );
                 let slid = transition(
                     FILTER_SLIDE,
                     if away { 1. } else { 0. },
@@ -1740,6 +1748,7 @@ impl Picker {
             close: session.settings().close_after_launch,
             mark: session.settings().work_mark,
             spacing: session.settings().spacing,
+            sort_by: session.settings().sort_by,
             sample,
             added,
             rules,
@@ -1940,7 +1949,7 @@ impl Picker {
             ..
         } = self;
         let layout = session.layout();
-        let shown = shown(session, query, filter, columns);
+        let shown = shown(session, query, filter);
         scroll_to_top_on_change(
             drawn,
             scroll.base_handle(),
@@ -1988,8 +1997,10 @@ impl Picker {
             .map(|label| segment_width(measure(label)))
             .collect();
         let line = placement::content(window).size.width - GUTTER * 2.;
-        let pinned_row = matches!(&shown, View::Zones { quick, .. } if !quick.is_empty())
-            .then_some(tiles.height);
+        let pin_rows = match &shown {
+            View::Zones { pinned, .. } => pinned.len().div_ceil(columns.max(1)),
+            View::Matches(_) => 0,
+        };
         let head_text = match built.first() {
             Some(Line::Label { text, .. }) if empty.is_none() => Some(text.clone()),
             _ => None,
@@ -2065,22 +2076,10 @@ impl Picker {
                 None => scroll.scroll_to_item(index, ScrollStrategy::Top),
             }
         }
-        let in_view = rows_in_view(
-            built
-                .iter()
-                .map(|line| (line.height(tight, tiles), matches!(line, Line::Tiles(_)))),
-            list_top,
-            -scroll.offset().y,
-            scroll.base_handle().bounds().size.height,
-        );
-        *numbered_ids = if empty.is_some() {
-            Vec::new()
-        } else {
-            numbered(&shown, columns, in_view)
-                .iter()
-                .map(|profile| profile.id.clone())
-                .collect()
-        };
+        *numbered_ids = numbered(&shown)
+            .iter()
+            .map(|profile| profile.id.clone())
+            .collect();
         let numbers_shown =
             primary.shown() && menu.is_none() && more.is_none() && !numbered_ids.is_empty();
         let sizes: Rc<Vec<Size<Pixels>>> = Rc::new(
@@ -2093,7 +2092,7 @@ impl Picker {
             lines: built,
             tight,
             matching: matches!(shown, View::Matches(_)),
-            pinned_row,
+            pin_rows,
             cell,
             numbered: numbered_ids.clone(),
             numbers_shown,
@@ -2488,6 +2487,7 @@ fn tile_element(
         face,
         badge: drawing.images.icon(profile, cell.tiles.badge, window, cx),
         digit: number.filter(|_| drawing.numbers_shown),
+        key: key.clone(),
         selected,
         pinned: drawing.layout.is_pinned(&profile.id),
         mark,

@@ -5,6 +5,7 @@ use std::cmp::Reverse;
 
 use crate::catalog::{Found, Profile, search, sort_by_name};
 use crate::layout::{FolderId, Layout};
+use crate::settings::SortBy;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Filter {
@@ -15,7 +16,7 @@ pub enum Filter {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum View<'a> {
     Zones {
-        quick: Vec<&'a Profile>,
+        pinned: Vec<&'a Profile>,
         rest: Vec<&'a Profile>,
     },
     Matches(Vec<Found<'a>>),
@@ -25,7 +26,7 @@ impl<'a> View<'a> {
     #[must_use]
     pub fn profiles(&self) -> Vec<&'a Profile> {
         match self {
-            Self::Zones { quick, rest } => quick.iter().chain(rest).copied().collect(),
+            Self::Zones { pinned, rest } => pinned.iter().chain(rest).copied().collect(),
             Self::Matches(found) => found.iter().map(|found| found.profile).collect(),
         }
     }
@@ -33,7 +34,7 @@ impl<'a> View<'a> {
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         match self {
-            Self::Zones { quick, rest } => quick.is_empty() && rest.is_empty(),
+            Self::Zones { pinned, rest } => pinned.is_empty() && rest.is_empty(),
             Self::Matches(found) => found.is_empty(),
         }
     }
@@ -45,7 +46,7 @@ pub fn view<'a>(
     layout: &Layout,
     query: &str,
     filter: Filter,
-    row: usize,
+    order: SortBy,
 ) -> View<'a> {
     let within: Vec<&Profile> = profiles
         .iter()
@@ -57,25 +58,19 @@ pub fn view<'a>(
     if query.split_whitespace().next().is_some() {
         return View::Matches(search(query, within));
     }
-    let mut quick: Vec<&Profile> = layout
+    let pinned: Vec<&Profile> = layout
         .pinned
         .iter()
         .filter_map(|pinned| within.iter().find(|profile| profile.id == *pinned))
         .copied()
         .collect();
-    let mut recent: Vec<&Profile> = within
-        .iter()
-        .filter(|profile| !layout.is_pinned(&profile.id) && layout.uses.contains_key(&profile.id))
-        .copied()
-        .collect();
-    sort_by_name(&mut recent);
-    recent.sort_by_key(|profile| Reverse(layout.uses.get(&profile.id).map(|used| used.last)));
-    quick.extend(recent);
-    quick.truncate(row);
     let mut rest: Vec<&Profile> = within
         .into_iter()
-        .filter(|profile| !quick.iter().any(|quick| quick.id == profile.id))
+        .filter(|profile| !layout.is_pinned(&profile.id))
         .collect();
     sort_by_name(&mut rest);
-    View::Zones { quick, rest }
+    if order == SortBy::RecentlyUsed {
+        rest.sort_by_key(|profile| Reverse(layout.uses.get(&profile.id).map(|used| used.last)));
+    }
+    View::Zones { pinned, rest }
 }

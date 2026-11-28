@@ -27,6 +27,13 @@ pub enum Spacing {
     Spacious,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SortBy {
+    #[default]
+    Name,
+    RecentlyUsed,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Position {
     pub x: i32,
@@ -122,6 +129,7 @@ pub struct Settings {
     pub added: Vec<AddedBrowser>,
     pub work_mark: WorkMark,
     pub spacing: Spacing,
+    pub sort_by: SortBy,
 }
 
 impl Default for Settings {
@@ -133,6 +141,7 @@ impl Default for Settings {
             added: Vec::new(),
             work_mark: WorkMark::default(),
             spacing: Spacing::default(),
+            sort_by: SortBy::default(),
         }
     }
 }

@@ -9,7 +9,7 @@ use browser_launcher_core::layout::{
 use browser_launcher_core::limits::first_characters;
 use browser_launcher_core::session::{Adding, Checked, SessionError, Step};
 use browser_launcher_core::settings::{
-    BrowserId, RemovedBrowser, SettingsEdit, SettingsError, Spacing, Theme, WorkMark,
+    BrowserId, RemovedBrowser, SettingsEdit, SettingsError, SortBy, Spacing, Theme, WorkMark,
 };
 use browser_launcher_core::store::EditError;
 use browser_launcher_platform::opener;
@@ -472,6 +472,10 @@ impl Picker {
 
     pub fn choose_spacing(&mut self, spacing: Spacing, cx: &mut Context<Self>) {
         self.edit_settings(&SettingsEdit::ChooseSpacing(spacing), Group::Grid, cx);
+    }
+
+    pub fn choose_sort_by(&mut self, order: SortBy, cx: &mut Context<Self>) {
+        self.edit_settings(&SettingsEdit::ChooseSortBy(order), Group::Grid, cx);
     }
 
     pub fn choose_work_mark(&mut self, mark: WorkMark, cx: &mut Context<Self>) {

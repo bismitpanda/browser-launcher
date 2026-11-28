@@ -65,7 +65,7 @@ The database it shares with the window is in [store.md](store.md), the session i
   - `folder list`: `name`, `icon` (the icon's name) and `profiles`, the references of the catalog's profiles filed in it.
   - `rule list`: `site`, as its letters read, `profile` (a reference, or `null` when the catalog lacks the profile), and the kept `data_dir` and `key`.
   - `browser list`: `reference`, `name`, `family` (`chromium`, `firefox`, or `null` for a browser added by hand whose folder cannot be read), `data_dir`, `program`, `added` and `icon`, the path of a hand-added browser's picture.
-  - `settings --get`: an object from each setting's key (`theme`, `spacing`, `close-after-open`, `work-mark`) to its value as the command line takes it.
+  - `settings --get`: an object from each setting's key (`theme`, `spacing`, `sort-by`, `close-after-open`, `work-mark`) to its value as the command line takes it.
 - **The exit status is 0 for done, 1 for a refusal, with the message the error carries, and 2 for a command line `clap` rejects**, which covers an unknown setting or value, a link that is not a web address, a site that is not a host, an unknown folder icon and an edit naming no change.
 - **On Windows `blauncher.exe` is a console program**: `crates/cli/src/main.rs` carries no `windows_subsystem` attribute.
 

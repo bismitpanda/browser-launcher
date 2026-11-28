@@ -10,18 +10,18 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
 | Opening and saving | `crates/core/src/store.rs` → `Store`, `StoreError`, `EditError`, `open_database`, `checked_copy`, `header`, `check`, `migrate`, `upgrade`, `compatible`, `uncopyable`, `open_failure`, `load`, `judged_in`, `edit_in`, `written`, `Part`, `Tables`, `change_layout`, `named_in`, `Store::read_again`, `Store::take_unseen`, `Store::stopped`, `VERSION`, `DATABASE_FILE`, `COPY_ATTEMPTS` |
 | Migrations         | `crates/core/src/store/migration.rs` → `MIGRATIONS`, `Migration`, `Line`, `steps`                                                                                                                                                     |
 | Layout tables      | `crates/core/src/store/layout_tables.rs` → `FOLDERS`, `FILED`, `PINNED`, `USES`, `RULES`, `LAST_OPENED`, `NAMES`, `encode`, `write_folders`, `key`                                                                                             |
-| Settings tables    | `crates/core/src/store/settings_tables.rs` → `THEME`, `CLOSE_AFTER_LAUNCH`, `WINDOW`, `ADDED`, `ADDED_ICONS`, `WORK_MARK`, `SPACING`, `encode`                                                                                        |
+| Settings tables    | `crates/core/src/store/settings_tables.rs` → `THEME`, `CLOSE_AFTER_LAUNCH`, `WINDOW`, `ADDED`, `ADDED_ICONS`, `WORK_MARK`, `SPACING`, `SORT_BY`, `encode`                                                                                        |
 | Layout             | `crates/core/src/layout/model.rs` → `Layout`, `Folder`, `FolderId`, `Use`, `Site`, `LocalName`, `HOSTS_REMEMBERED`, `LONGEST_LOCAL_NAME`; `crates/core/src/layout/edit.rs` → `Edit`, `DeletedFolder`, `RemovedRule`, `DroppedName`, `Naming`, `LayoutError`, `apply`, `deleting`, `removing_rule`, `naming` |
 | Folder icons       | `crates/core/src/layout/folder_icon.rs` → `FolderIcon`                                                                                                                                                                                |
 | Reconcile          | `crates/core/src/layout/reconcile.rs` → `reconcile`, `without_browsers_names`                                                                                                                                                         |
-| Settings           | `crates/core/src/settings/model.rs` → `Settings`, `Theme`, `WorkMark`, `Geometry`, `Size`, `AddedBrowser`, `RemovedBrowser`; `crates/core/src/settings/edit.rs` → `SettingsEdit`, `SettingsError`, `removing`                         |
+| Settings           | `crates/core/src/settings/model.rs` → `Settings`, `Theme`, `WorkMark`, `Spacing`, `SortBy`, `Geometry`, `Size`, `AddedBrowser`, `RemovedBrowser`; `crates/core/src/settings/edit.rs` → `SettingsEdit`, `SettingsError`, `removing`                         |
 | Tests              | `crates/core/src/store/tests.rs`, `crates/core/src/layout/tests.rs`, `crates/core/src/settings/tests.rs`                                                                                                                              |
 
 ## Rules
 
 - **Everything the launcher keeps of its own is in one `redb` database, `launcher.redb`, in the launcher's folder.**
   - The arrangement: the folders and their icons, filings, pins, each profile's use, the site rules, the profile last used for each site and the names the person gave profiles.
-  - The settings: the theme, closing after a start, the mark on managed profiles, the window's geometry and the browsers added by hand with the path of each one's icon.
+  - The settings: the theme, closing after a start, the mark on managed profiles, the grid's spacing, the list's order, the window's geometry and the browsers added by hand with the path of each one's icon.
   - No TOML or JSON file holds launcher state, and no configuration file is read; the only other file kept in that folder is the single-instance claim ([instance.md](instance.md)).
 - **The database is shared: every open of the real file is in redb's `ConcurrencyMode::MultiWriter`**, so the window and another program have it open at once.
   - redb lets one write transaction be open at a time across every process, which is what makes an edit exact; every commit in this mode is two-phase, two flushes where the default makes one.
@@ -98,6 +98,9 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
 - **Closing after a start is on by default**; a stored choice is kept as it was.
 - **The mark on profiles an organisation manages is `WorkMark::BeforeName` by default**, kept as its code in `WORK_MARK`; a code this version does not know fails the open (`UnknownWorkMark`).
 - **The grid's spacing is `Spacing::Compact` by default**, kept as its code in `SPACING`; a database with no such table reads as compact, and a code this version does not know fails the open (`UnknownSpacing`).
+- **The list's order is `SortBy::Name` by default**, kept as its code in `SORT_BY`; a database with no such table reads as by name, and a code this version does not know fails the open (`UnknownSortBy`).
+- **A setting is added as a table of its own, read as its default when the table is missing**, so a database written before the setting existed opens unchanged and no migration or new version line is needed.
+  - A launcher on the same line from before the setting opens the database too: a write rewrites only the tables it owns, and a table it does not name stays as it was.
 - **A recorded window size is positive in both directions** (`Size::new`); a non-positive one is refused, and one read back from the file is dropped.
 - **Reconciling keeps every key whose data folder was not read whole in this refresh** (the invariant is in [AGENTS.md](../AGENTS.md)), and drops a filed entry whose folder is gone (`reconcile`).
   - It covers every record that names a profile: pins, filings, uses, rules, the profile last used for each host and names of their own.

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use redb::{ReadableTable, TableDefinition, WriteTransaction};
 
 use crate::settings::{
-    AddedBrowser, BrowserId, Geometry, Position, Settings, Size, Spacing, Theme, WorkMark,
+    AddedBrowser, BrowserId, Geometry, Position, Settings, Size, SortBy, Spacing, Theme, WorkMark,
 };
 use crate::store::Tables;
 
@@ -22,10 +22,13 @@ pub const WORK_MARK: TableDefinition<(), u8> = TableDefinition::new("work_mark")
 
 pub const SPACING: TableDefinition<(), u8> = TableDefinition::new("spacing");
 
+pub const SORT_BY: TableDefinition<(), u8> = TableDefinition::new("sort_by");
+
 pub enum UnknownSetting {
     Theme(u8),
     WorkMark(u8),
     Spacing(u8),
+    SortBy(u8),
 }
 
 pub struct Encoded<'a> {
@@ -36,6 +39,7 @@ pub struct Encoded<'a> {
     icons: Vec<(u64, &'a str)>,
     work_mark: u8,
     spacing: u8,
+    sort_by: u8,
 }
 
 pub fn encode(settings: &Settings) -> Result<Encoded<'_>, &Path> {
@@ -72,6 +76,7 @@ pub fn encode(settings: &Settings) -> Result<Encoded<'_>, &Path> {
             .collect::<Result<_, _>>()?,
         work_mark: work_mark_code(settings.work_mark),
         spacing: spacing_code(settings.spacing),
+        sort_by: sort_by_code(settings.sort_by),
     })
 }
 
@@ -99,6 +104,9 @@ pub fn write(transaction: &WriteTransaction, encoded: &Encoded) -> Result<(), re
     transaction
         .open_table(SPACING)?
         .insert((), encoded.spacing)?;
+    transaction
+        .open_table(SORT_BY)?
+        .insert((), encoded.sort_by)?;
     Ok(())
 }
 
@@ -131,6 +139,14 @@ pub fn read(tables: &impl Tables) -> Result<Result<Settings, UnknownSetting>, re
         match spacing(code.value()) {
             Some(spacing) => settings.spacing = spacing,
             None => return Ok(Err(UnknownSetting::Spacing(code.value()))),
+        }
+    }
+    if let Some(table) = tables.existing(SORT_BY)?
+        && let Some(code) = table.get(())?
+    {
+        match sort_by(code.value()) {
+            Some(order) => settings.sort_by = order,
+            None => return Ok(Err(UnknownSetting::SortBy(code.value()))),
         }
     }
     if let Some(table) = tables.existing(WINDOW)?
@@ -216,6 +232,21 @@ const fn spacing(code: u8) -> Option<Spacing> {
         0 => Some(Spacing::Compact),
         1 => Some(Spacing::Comfortable),
         2 => Some(Spacing::Spacious),
+        _ => None,
+    }
+}
+
+const fn sort_by_code(order: SortBy) -> u8 {
+    match order {
+        SortBy::Name => 0,
+        SortBy::RecentlyUsed => 1,
+    }
+}
+
+const fn sort_by(code: u8) -> Option<SortBy> {
+    match code {
+        0 => Some(SortBy::Name),
+        1 => Some(SortBy::RecentlyUsed),
         _ => None,
     }
 }

@@ -1,5 +1,6 @@
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use proptest::prelude::*;
 
@@ -7,8 +8,7 @@ use crate::catalog::{Found, Profile, ProfileId};
 use crate::fixture::{listed, profile};
 use crate::layout::{Folder, FolderIcon, FolderId, Layout, Use};
 use crate::session::{Filter, View, view};
-
-const ROW: usize = 7;
+use crate::settings::SortBy;
 
 const NAMES: [&str; 12] = [
     "Work",
@@ -75,7 +75,7 @@ fn names(profiles: &[&Profile]) -> Vec<String> {
 
 fn zones(shown: &View<'_>) -> (Vec<String>, Vec<String>) {
     match shown {
-        View::Zones { quick, rest } => (names(quick), names(rest)),
+        View::Zones { pinned, rest } => (names(pinned), names(rest)),
         View::Matches(found) => panic!("a blank query showed matches: {found:?}"),
     }
 }
@@ -95,11 +95,12 @@ fn strings(names: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn with_no_pin_and_no_use_there_is_no_quick_row_and_every_profile_is_in_the_rest_by_name() {
+fn with_no_pin_there_is_no_pinned_section_and_every_profile_is_in_the_list_by_name() {
     let profiles = profiles();
+    let layout = arranged(&[], &[("p01", 200), ("p06", 900)]);
 
     assert_eq!(
-        zones(&view(&profiles, &Layout::default(), "", Filter::Every, ROW)),
+        zones(&view(&profiles, &layout, "", Filter::Every, SortBy::Name)),
         (
             vec![],
             strings(&[
@@ -121,7 +122,7 @@ fn with_no_pin_and_no_use_there_is_no_quick_row_and_every_profile_is_in_the_rest
 }
 
 #[test]
-fn the_rest_orders_profiles_by_the_name_shown_and_a_query_finds_either_name() {
+fn the_list_orders_profiles_by_the_name_shown_and_a_query_finds_either_name() {
     let mut profiles = [
         listed("p1", "Work"),
         listed("p2", "Banking"),
@@ -129,7 +130,16 @@ fn the_rest_orders_profiles_by_the_name_shown_and_a_query_finds_either_name() {
     ];
     profiles[0].local_name = Some("Day job".to_owned());
     profiles[2].local_name = Some("Okafors".to_owned());
-    let shown = |query| view(&profiles, &Layout::default(), query, Filter::Every, ROW).profiles();
+    let shown = |query| {
+        view(
+            &profiles,
+            &Layout::default(),
+            query,
+            Filter::Every,
+            SortBy::Name,
+        )
+        .profiles()
+    };
     let order = |found: Vec<&Profile>| {
         found
             .iter()
@@ -148,7 +158,7 @@ fn the_rest_orders_profiles_by_the_name_shown_and_a_query_finds_either_name() {
 }
 
 #[test]
-fn the_rest_orders_names_ignoring_case_and_accents_and_breaks_ties_by_id() {
+fn the_list_orders_names_ignoring_case_and_accents_and_breaks_ties_by_id() {
     let profiles = [
         listed("p3", "zed"),
         listed("p2", "travel"),
@@ -156,8 +166,13 @@ fn the_rest_orders_names_ignoring_case_and_accents_and_breaks_ties_by_id() {
         listed("p1", "Travel"),
     ];
 
-    let View::Zones { rest, .. } = view(&profiles, &Layout::default(), "", Filter::Every, ROW)
-    else {
+    let View::Zones { rest, .. } = view(
+        &profiles,
+        &Layout::default(),
+        "",
+        Filter::Every,
+        SortBy::Name,
+    ) else {
         panic!("a blank query showed matches");
     };
     let ids: Vec<&ProfileId> = rest.iter().map(|profile| &profile.id).collect();
@@ -173,161 +188,147 @@ fn the_rest_orders_names_ignoring_case_and_accents_and_breaks_ties_by_id() {
 }
 
 #[test]
-fn the_quick_row_holds_the_pinned_profiles_in_the_order_they_were_pinned() {
+fn the_pinned_section_holds_the_pinned_profiles_in_the_order_they_were_pinned() {
     let profiles = profiles();
     let layout = arranged(&["p08", "p03", "p05"], &[]);
 
     assert_eq!(
-        zones(&view(&profiles, &layout, "", Filter::Every, ROW)).0,
+        zones(&view(&profiles, &layout, "", Filter::Every, SortBy::Name)).0,
         strings(&["Zed", "Research", "Banking"])
     );
 }
 
 #[test]
-fn the_quick_row_follows_the_pins_with_the_most_recently_opened_profiles_newest_first() {
+fn a_recently_used_profile_that_is_not_pinned_stays_in_the_list() {
     let profiles = profiles();
     let layout = arranged(&["p08"], &[("p01", 200), ("p06", 900), ("p10", 500)]);
 
     assert_eq!(
-        zones(&view(&profiles, &layout, "", Filter::Every, ROW)).0,
-        strings(&["Zed", "Family", "Travel", "Personal"])
-    );
-}
-
-#[test]
-fn a_pinned_profile_that_was_also_opened_is_in_the_quick_row_once() {
-    let profiles = profiles();
-    let layout = arranged(&["p08"], &[("p08", 900), ("p01", 200)]);
-
-    assert_eq!(
-        zones(&view(&profiles, &layout, "", Filter::Every, ROW)).0,
-        strings(&["Zed", "Personal"])
-    );
-}
-
-#[test]
-fn profiles_last_opened_at_the_same_moment_are_in_name_order() {
-    let profiles = profiles();
-    let layout = arranged(&[], &[("p00", 400), ("p05", 400), ("p11", 400)]);
-
-    assert_eq!(
-        zones(&view(&profiles, &layout, "", Filter::Every, ROW)).0,
-        strings(&["Banking", "Design", "Work"])
-    );
-}
-
-#[test]
-fn the_quick_row_holds_one_row_and_the_profiles_beyond_it_join_the_rest() {
-    let profiles = profiles();
-    let layout = arranged(
-        &["p00", "p01", "p02", "p03", "p04"],
-        &[("p05", 100), ("p06", 400), ("p07", 300), ("p08", 200)],
-    );
-
-    assert_eq!(
-        zones(&view(&profiles, &layout, "", Filter::Every, ROW)),
+        zones(&view(&profiles, &layout, "", Filter::Every, SortBy::Name)),
         (
-            strings(&[
-                "Work",
-                "Personal",
-                "Client: Tessel",
-                "Research",
-                "Side project",
-                "Family",
-                "Admin console",
-            ]),
-            strings(&["Banking", "Design", "Travel", "Überprüfung", "Zed"])
-        )
-    );
-}
-
-#[test]
-fn a_pin_past_the_row_goes_to_the_rest() {
-    let profiles = profiles();
-    let layout = arranged(
-        &["p07", "p06", "p05", "p04", "p03", "p02", "p01", "p00"],
-        &[],
-    );
-
-    assert_eq!(
-        zones(&view(&profiles, &layout, "", Filter::Every, ROW)),
-        (
-            strings(&[
-                "Admin console",
-                "Family",
-                "Banking",
-                "Side project",
-                "Research",
-                "Client: Tessel",
-                "Personal",
-            ]),
-            strings(&["Design", "Travel", "Überprüfung", "Work", "Zed"])
-        )
-    );
-}
-
-#[test]
-fn a_shorter_row_holds_fewer_in_the_quick_row_and_sends_the_others_to_the_rest() {
-    let profiles = profiles();
-    let layout = arranged(
-        &["p00", "p01", "p02", "p03"],
-        &[("p05", 100), ("p06", 400), ("p07", 300)],
-    );
-
-    assert_eq!(
-        zones(&view(&profiles, &layout, "", Filter::Every, 5)),
-        (
-            strings(&["Work", "Personal", "Client: Tessel", "Research", "Family",]),
+            strings(&["Zed"]),
             strings(&[
                 "Admin console",
                 "Banking",
+                "Client: Tessel",
                 "Design",
+                "Family",
+                "Personal",
+                "Research",
                 "Side project",
                 "Travel",
                 "Überprüfung",
-                "Zed",
+                "Work",
             ])
         )
     );
 }
 
 #[test]
-fn a_longer_row_holds_more_than_seven_in_the_quick_row() {
+fn the_pinned_section_holds_every_pin_however_many_there_are() {
     let profiles = profiles();
     let layout = arranged(
-        &["p07", "p06", "p05", "p04", "p03", "p02", "p01", "p00"],
-        &[("p11", 100)],
+        &[
+            "p07", "p06", "p05", "p04", "p03", "p02", "p01", "p00", "p11", "p10",
+        ],
+        &[("p09", 100)],
     );
 
     assert_eq!(
-        zones(&view(&profiles, &layout, "", Filter::Every, 10)).0,
-        strings(&[
-            "Admin console",
-            "Family",
-            "Banking",
-            "Side project",
-            "Research",
-            "Client: Tessel",
-            "Personal",
-            "Work",
-            "Design",
-        ])
+        zones(&view(&profiles, &layout, "", Filter::Every, SortBy::Name)),
+        (
+            strings(&[
+                "Admin console",
+                "Family",
+                "Banking",
+                "Side project",
+                "Research",
+                "Client: Tessel",
+                "Personal",
+                "Work",
+                "Design",
+                "Travel",
+            ]),
+            strings(&["Überprüfung", "Zed"])
+        )
+    );
+}
+
+#[test]
+fn by_recently_used_the_list_is_newest_first_and_the_profiles_never_used_follow_by_name() {
+    let profiles = profiles();
+    let layout = arranged(
+        &["p08"],
+        &[("p01", 200), ("p06", 900), ("p10", 500), ("p08", 950)],
+    );
+
+    assert_eq!(
+        zones(&view(
+            &profiles,
+            &layout,
+            "",
+            Filter::Every,
+            SortBy::RecentlyUsed
+        )),
+        (
+            strings(&["Zed"]),
+            strings(&[
+                "Family",
+                "Travel",
+                "Personal",
+                "Admin console",
+                "Banking",
+                "Client: Tessel",
+                "Design",
+                "Research",
+                "Side project",
+                "Überprüfung",
+                "Work",
+            ])
+        )
+    );
+}
+
+#[test]
+fn by_recently_used_profiles_last_used_at_the_same_moment_are_in_name_order() {
+    let profiles = profiles();
+    let layout = arranged(
+        &[],
+        &[("p00", 400), ("p05", 400), ("p11", 400), ("p09", 700)],
+    );
+
+    assert_eq!(
+        zones(&view(
+            &profiles,
+            &layout,
+            "",
+            Filter::Every,
+            SortBy::RecentlyUsed
+        ))
+        .1[..4],
+        strings(&["Überprüfung", "Banking", "Design", "Work"])
     );
 }
 
 #[test]
 fn a_pin_or_a_use_of_a_profile_outside_the_catalog_shows_nothing() {
-    let profiles = profiles();
-    let layout = arranged(&["gone"], &[("lost", 900), ("p01", 100)]);
+    let profiles = profiles()[..3].to_vec();
+    let layout = arranged(&["gone", "p02"], &[("lost", 900), ("p01", 100)]);
 
     assert_eq!(
-        zones(&view(&profiles, &layout, "", Filter::Every, ROW)).0,
-        strings(&["Personal"])
+        zones(&view(
+            &profiles,
+            &layout,
+            "",
+            Filter::Every,
+            SortBy::RecentlyUsed
+        )),
+        (strings(&["Client: Tessel"]), strings(&["Personal", "Work"]))
     );
 }
 
 #[test]
-fn a_folder_filter_restricts_both_zones_to_its_profiles() {
+fn a_folder_filter_restricts_the_pinned_section_and_the_list_to_its_profiles() {
     let profiles = profiles();
     let layout = filed(
         arranged(&["p00", "p02"], &[("p01", 300), ("p07", 200)]),
@@ -340,11 +341,11 @@ fn a_folder_filter_restricts_both_zones_to_its_profiles() {
             &layout,
             "",
             Filter::Folder(FolderId(4)),
-            ROW
+            SortBy::RecentlyUsed
         )),
         (
-            strings(&["Client: Tessel", "Admin console"]),
-            strings(&["Design", "Zed"])
+            strings(&["Client: Tessel"]),
+            strings(&["Admin console", "Design", "Zed"])
         )
     );
 }
@@ -355,7 +356,13 @@ fn a_query_shows_the_matches_in_place_of_the_zones() {
     let layout = arranged(&["p00"], &[("p01", 300)]);
 
     assert_eq!(
-        matches(&view(&profiles, &layout, "sid", Filter::Every, ROW)),
+        matches(&view(
+            &profiles,
+            &layout,
+            "sid",
+            Filter::Every,
+            SortBy::Name
+        )),
         strings(&["Side project"])
     );
 }
@@ -371,7 +378,7 @@ fn a_query_searches_only_the_profiles_in_the_folder() {
             &layout,
             "es",
             Filter::Folder(FolderId(4)),
-            ROW
+            SortBy::Name
         )),
         strings(&["Design", "Research"])
     );
@@ -383,20 +390,27 @@ fn a_query_of_white_space_shows_the_zones() {
     let layout = arranged(&["p08"], &[]);
 
     assert_eq!(
-        zones(&view(&profiles, &layout, " \t ", Filter::Every, ROW)).0,
+        zones(&view(
+            &profiles,
+            &layout,
+            " \t ",
+            Filter::Every,
+            SortBy::Name
+        ))
+        .0,
         strings(&["Zed"])
     );
 }
 
 #[test]
-fn the_profiles_of_the_zones_are_the_quick_row_then_the_rest() {
+fn the_profiles_of_the_zones_are_the_pinned_section_then_the_list() {
     let (work, zed, banking) = (
         listed("a", "Work"),
         listed("b", "Zed"),
         listed("c", "Banking"),
     );
     let shown = View::Zones {
-        quick: vec![&zed],
+        pinned: vec![&zed],
         rest: vec![&banking, &work],
     };
 
@@ -426,7 +440,8 @@ fn the_profiles_of_the_matches_are_in_their_order() {
 #[test]
 fn zones_are_empty_only_when_neither_holds_a_profile() {
     let zed = listed("b", "Zed");
-    let empty = |quick: Vec<&Profile>, rest: Vec<&Profile>| View::Zones { quick, rest }.is_empty();
+    let empty =
+        |pinned: Vec<&Profile>, rest: Vec<&Profile>| View::Zones { pinned, rest }.is_empty();
 
     assert_eq!(
         [
@@ -511,83 +526,90 @@ fn within(profiles: &[Profile], layout: &Layout, filter: Filter) -> BTreeSet<Pro
         .collect()
 }
 
+fn any_order() -> impl Strategy<Value = SortBy> {
+    prop_oneof![Just(SortBy::Name), Just(SortBy::RecentlyUsed)]
+}
+
 fn split(shown: View<'_>) -> (Vec<&Profile>, Vec<&Profile>) {
     match shown {
-        View::Zones { quick, rest } => (quick, rest),
+        View::Zones { pinned, rest } => (pinned, rest),
         View::Matches(_) => (Vec::new(), Vec::new()),
     }
 }
 
+type RecencyKey = (bool, Option<Reverse<SystemTime>>, (String, ProfileId));
+
+fn name_key(profile: &Profile) -> (String, ProfileId) {
+    (
+        profile.name.to_lowercase().replace('ü', "u"),
+        profile.id.clone(),
+    )
+}
+
 proptest! {
     #[test]
-    fn the_two_zones_share_no_profile_and_together_are_the_profiles_within_the_filter(
+    fn the_pinned_section_and_the_list_share_no_profile_and_together_are_the_profiles_within_the_filter(
         profiles in any_profiles(),
         layout in any_layout(),
         filter in any_filter(),
+        order in any_order(),
     ) {
-        let (quick, rest) = split(view(&profiles, &layout, "", filter, ROW));
+        let (pinned, rest) = split(view(&profiles, &layout, "", filter, order));
 
-        prop_assert!(ids(&quick).is_disjoint(&ids(&rest)));
-        prop_assert_eq!(quick.len() + rest.len(), within(&profiles, &layout, filter).len());
-        let mut shown = ids(&quick);
+        prop_assert!(ids(&pinned).is_disjoint(&ids(&rest)));
+        prop_assert_eq!(pinned.len() + rest.len(), within(&profiles, &layout, filter).len());
+        let mut shown = ids(&pinned);
         shown.extend(ids(&rest));
         prop_assert_eq!(shown, within(&profiles, &layout, filter));
     }
 
     #[test]
-    fn the_quick_row_holds_at_most_one_row_of_profiles_each_pinned_or_opened(
+    fn the_pinned_section_is_every_pin_within_the_filter_in_pin_order(
         profiles in any_profiles(),
         layout in any_layout(),
         filter in any_filter(),
-        row in 1_usize..12,
+        order in any_order(),
     ) {
-        let (quick, _) = split(view(&profiles, &layout, "", filter, row));
+        let (pinned, rest) = split(view(&profiles, &layout, "", filter, order));
 
-        prop_assert!(quick.len() <= row);
-        prop_assert!(quick
+        let shown: Vec<ProfileId> = pinned.iter().map(|profile| profile.id.clone()).collect();
+        let present = within(&profiles, &layout, filter);
+        let expected: Vec<ProfileId> = layout
+            .pinned
             .iter()
-            .all(|profile| layout.is_pinned(&profile.id) || layout.uses.contains_key(&profile.id)));
+            .filter(|id| present.contains(id))
+            .cloned()
+            .collect();
+        prop_assert_eq!(shown, expected);
+        prop_assert!(rest.iter().all(|profile| !layout.is_pinned(&profile.id)));
     }
 
     #[test]
-    fn no_unpinned_profile_comes_before_a_pinned_one_in_the_quick_row(
+    fn by_name_the_list_is_in_name_order(
         profiles in any_profiles(),
         layout in any_layout(),
         filter in any_filter(),
     ) {
-        let (quick, _) = split(view(&profiles, &layout, "", filter, ROW));
+        let (_, rest) = split(view(&profiles, &layout, "", filter, SortBy::Name));
 
-        let pinned: Vec<bool> = quick.iter().map(|profile| layout.is_pinned(&profile.id)).collect();
-        prop_assert!(pinned.windows(2).all(|pair| pair[0] || !pair[1]), "{:?}", pinned);
+        let keys: Vec<(String, ProfileId)> = rest.iter().map(|profile| name_key(profile)).collect();
+        prop_assert!(keys.windows(2).all(|pair| pair[0] <= pair[1]), "{:?}", keys);
     }
 
     #[test]
-    fn a_short_quick_row_leaves_no_pinned_or_opened_profile_in_the_rest(
-        profiles in any_profiles(),
-        layout in any_layout(),
-        filter in any_filter(),
-        row in 1_usize..12,
-    ) {
-        let (quick, rest) = split(view(&profiles, &layout, "", filter, row));
-
-        if quick.len() < row {
-            prop_assert!(rest
-                .iter()
-                .all(|profile| !layout.is_pinned(&profile.id) && !layout.uses.contains_key(&profile.id)));
-        }
-    }
-
-    #[test]
-    fn the_rest_is_in_name_order(
+    fn by_recently_used_the_list_is_newest_first_then_the_never_used_by_name(
         profiles in any_profiles(),
         layout in any_layout(),
         filter in any_filter(),
     ) {
-        let (_, rest) = split(view(&profiles, &layout, "", filter, ROW));
+        let (_, rest) = split(view(&profiles, &layout, "", filter, SortBy::RecentlyUsed));
 
-        let keys: Vec<(String, ProfileId)> = rest
+        let keys: Vec<RecencyKey> = rest
             .iter()
-            .map(|profile| (profile.name.to_lowercase().replace('ü', "u"), profile.id.clone()))
+            .map(|profile| {
+                let last = layout.uses.get(&profile.id).map(|used| used.last);
+                (last.is_none(), last.map(Reverse), name_key(profile))
+            })
             .collect();
         prop_assert!(keys.windows(2).all(|pair| pair[0] <= pair[1]), "{:?}", keys);
     }
@@ -600,11 +622,12 @@ proptest! {
         }),
         layout in any_layout(),
         filter in any_filter(),
+        order in any_order(),
         query in prop::sample::select(["", "a", "cli", "zed r", "über"].as_slice()),
     ) {
         prop_assert_eq!(
-            view(&profiles, &layout, query, filter, ROW),
-            view(&shuffled, &layout, query, filter, ROW)
+            view(&profiles, &layout, query, filter, order),
+            view(&shuffled, &layout, query, filter, order)
         );
     }
 }

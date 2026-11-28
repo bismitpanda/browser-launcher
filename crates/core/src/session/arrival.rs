@@ -8,9 +8,6 @@ use crate::locate::Directories;
 use crate::session::{Arriving, Filter, Launched, Session, SessionError, default_selection, view};
 use crate::store::EditError;
 
-// NOTE: no window draws this view, and the default selection is the same for any row length.
-const UNDRAWN_ROW: usize = 1;
-
 #[derive(Debug)]
 pub enum Unruled {
     Gone,
@@ -119,7 +116,7 @@ where
                     self.layout(),
                     "",
                     Filter::Every,
-                    UNDRAWN_ROW,
+                    self.settings().sort_by,
                 );
                 default_selection(&shown, self.layout(), Some(link))?
                     .id
