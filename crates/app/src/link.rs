@@ -10,7 +10,7 @@ use browser_launcher_core::session::{Asking, Opening};
 use clap::Parser;
 
 use crate::message::Message;
-use crate::notice::{handed_refusal, refused_link, unrecorded};
+use crate::notice::{handed_refusal, refused_link};
 
 #[derive(Debug, Parser)]
 #[command(name = PROGRAM, version)]
@@ -29,6 +29,12 @@ pub enum Arrival {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reached {
+    Request(Request),
+    Link(Link),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pending {
     pub link: Link,
     pub always: bool,
@@ -40,9 +46,7 @@ pub const BARE_START_GRACE: Duration = Duration::from_secs(2);
 pub struct Opened {
     pub asking: Option<Asking>,
     pub refused: Option<Message>,
-    pub unrecorded: Option<Message>,
     pub bare: bool,
-    pub for_link: bool,
 }
 
 impl Opened {
@@ -52,12 +56,8 @@ impl Opened {
             Arrival::Refused(message, _) => Some(message.clone()),
             Arrival::Nothing | Arrival::Pending(_) => opening.refused.map(handed_refusal),
         };
-        let held = opening.asking.as_ref().is_some_and(|asking| asking.held);
-        let linked = awaits_callback || !matches!(arrival, Arrival::Nothing);
         Self {
             bare: awaits_callback && opening.asking.is_none() && refused.is_none(),
-            for_link: held && linked && refused.is_none(),
-            unrecorded: opening.unrecorded.first().map(unrecorded),
             asking: opening.asking,
             refused,
         }
@@ -82,11 +82,21 @@ pub fn arrival(arguments: &[String]) -> Arrival {
 }
 
 #[must_use]
-pub fn handed_over(arrival: &Arrival) -> Request {
-    match arrival {
-        Arrival::Pending(link) => Request::Open(link.clone()),
-        Arrival::Nothing => Request::Show,
-        Arrival::Refused(_, refusal) => Request::Refused(*refusal),
+pub fn handed_over(arrival: &Arrival, asking: Option<&Asking>) -> Request {
+    match (arrival, asking) {
+        (_, Some(asking)) => asking.request(),
+        (Arrival::Pending(link), None) => Request::Open(link.clone()),
+        (Arrival::Nothing, None) => Request::Show,
+        (Arrival::Refused(_, refusal), None) => Request::Refused(*refusal),
+    }
+}
+
+#[must_use]
+pub fn reached(url: &str) -> Option<Reached> {
+    match url.parse() {
+        Ok(link) => Some(Reached::Link(link)),
+        Err(LinkError::TooLong) => Some(Reached::Request(Request::Refused(Refusal::TooLong))),
+        Err(_) => None,
     }
 }
 

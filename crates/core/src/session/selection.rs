@@ -36,10 +36,8 @@ pub fn default_selection<'a>(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Arriving {
     ByRule(ProfileId),
-    Awaited,
     Ask,
-    RuleUnread,
-    RuleGone,
+    Unusable,
 }
 
 #[must_use]
@@ -54,8 +52,8 @@ pub fn arriving(
         Some(ruled) if profiles.iter().any(|profile| profile.id == *ruled) => {
             Arriving::ByRule(ruled.clone())
         }
-        Some(_) => Arriving::RuleUnread,
-        None if dropped_rules.iter().any(|rule| rule.host == host) => Arriving::RuleGone,
+        Some(_) => Arriving::Unusable,
+        None if dropped_rules.iter().any(|rule| rule.host == host) => Arriving::Unusable,
         None => Arriving::Ask,
     }
 }

@@ -8,16 +8,16 @@ use std::ops::Range;
 use std::path::{Path, PathBuf, is_separator};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
-use std::{iter, mem};
+use std::time::{Duration, Instant};
+use std::{io, mem};
 
 use browser_launcher_core::catalog::{Profile, ProfileId};
-use browser_launcher_core::instance::{ClaimError, Holder, Request, Requests};
+use browser_launcher_core::instance::{ClaimError, Holder, Request, Requests, close};
 use browser_launcher_core::launch::Link;
 use browser_launcher_core::layout::{FolderIcon, FolderId, Layout};
 use browser_launcher_core::session::{
-    Answered, Asking, Delivered, Filter, Session, Shown, Ticket, View, default_selection, kept,
-    numbered, view,
+    Answered, Asking, Delivered, Filter, Session, SessionError, Shown, Ticket, View,
+    default_selection, kept, numbered, view,
 };
 use browser_launcher_core::settings::{BrowserId, SettingsEdit, Spacing, Theme, WorkMark};
 use browser_launcher_core::window::{Activations, Controls, Frame, SETTLING, Settle, settle};
@@ -64,7 +64,7 @@ use crate::footer::{ALWAYS, Detail, Hints, MORE, PRIVATE, footer};
 use crate::frame::leading;
 use crate::images::Images;
 use crate::keys::{self, MENU, Place, QUIT, SETTINGS, cap, numbering, primary_cap};
-use crate::link::{BARE_START_GRACE, Opened, Pending};
+use crate::link::{BARE_START_GRACE, Opened, Pending, Reached};
 use crate::mark::{in_footer, on_tile};
 use crate::message::{Body, Card, Events, Held, Lines, Message, Slot, card_tip, stacked};
 use crate::message_view::{
@@ -84,8 +84,7 @@ use crate::more_menu::{
 };
 use crate::name::{Fit, NameLines};
 use crate::notice::{
-    self, explained, handed_refusal, own_name_tip, unclaimed, unfonted, unplaced, unread,
-    unreadable,
+    self, handed_refusal, own_name_tip, unclaimed, unfonted, unplaced, unread, unreadable,
 };
 use crate::numbers::{Primary, SHOWN_AFTER as NUMBERS_AFTER};
 use crate::palette::{self, Palette};
@@ -151,7 +150,7 @@ pub struct Picker {
     link: Option<Pending>,
     bare: Option<Instant>,
     holder: Rc<Option<Holder>>,
-    requests: Arc<Requests>,
+    requests: Arc<Requests<Reached>>,
     search: Entity<InputState>,
     query: String,
     filter: Filter,
@@ -190,7 +189,6 @@ pub struct Picker {
     asked: HashMap<Ticket, Instant>,
     hidden: Vec<Ticket>,
     holding: Vec<(Link, Instant)>,
-    held: Option<HeldIn>,
     following: bool,
     _subscriptions: [Subscription; 16],
 }
@@ -252,34 +250,21 @@ impl Picker {
         session: SystemSession,
         setbacks: Setbacks,
         opened: Opened,
-        (holder, requests): (Rc<Option<Holder>>, Arc<Requests>),
+        (holder, requests): (Rc<Option<Holder>>, Arc<Requests<Reached>>),
         (reading, asked_at): (Vec<Task<Answered>>, HashMap<Ticket, Instant>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let closing = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
-            closing.update(cx, Self::may_close).unwrap_or(true)
+            closing.update(cx, |picker, _| picker.close()).ok();
+            true
         });
         let mut events = Events {
             refused: opened.refused,
-            change: opened.unrecorded,
             ..Events::default()
         };
-        let held = opened
-            .asking
-            .as_ref()
-            .filter(|asking| asking.held)
-            .map(|_| {
-                if opened.for_link {
-                    HeldIn::ItsOwnWindow
-                } else {
-                    HeldIn::AWindowInUse
-                }
-            });
-        let link = opened
-            .asking
-            .map(|asking| asked(&mut events, asking, session.profiles()));
+        let link = opened.asking.map(|asking| asked(&mut events, asking));
         let bare = opened.bare.then(Instant::now);
         theme::apply(session.settings().theme, typeface(&setbacks), window, cx);
         let appearance = cx.observe_window_appearance(window, |picker, window, cx| {
@@ -377,7 +362,7 @@ impl Picker {
             picker.record_pending();
         });
         let quitting = cx.on_app_quit(|picker, _| {
-            picker.quit();
+            picker.close();
             async {}
         });
         let lost = cx.on_focus_lost(window, |picker, window, cx| picker.refocus(window, cx));
@@ -448,7 +433,6 @@ impl Picker {
             asked: asked_at,
             hidden: Vec::new(),
             holding: Vec::new(),
-            held,
             following: true,
             _subscriptions: [
                 appearance,
@@ -471,16 +455,35 @@ impl Picker {
         }
     }
 
-    pub fn answer(&mut self, request: Request, cx: &mut Context<Self>) -> Answer {
-        let answer = match request {
-            Request::Show => Answer::Forward,
-            Request::Open(link) => {
+    pub fn answer(&mut self, reached: Reached, cx: &mut Context<Self>) -> Answer {
+        let request = match reached {
+            Reached::Link(link) => {
                 self.read(cx);
                 if self.session.awaits(&link) {
                     self.holding.push((link, Instant::now()));
                     return Answer::Held;
                 }
-                self.deliver(link, cx)
+                return self.deliver(link, cx);
+            }
+            Reached::Request(request) => request,
+        };
+        let answer = match request {
+            Request::Show => Answer::Forward,
+            Request::Open(link) => {
+                self.read(cx);
+                self.show_link(Asking::new(link), cx)
+            }
+            Request::Unruled(link) => {
+                self.read(cx);
+                self.store_changed(cx);
+                let always = true;
+                self.show_link(
+                    Asking {
+                        always,
+                        ..Asking::new(link)
+                    },
+                    cx,
+                )
             }
             Request::Refused(refusal) => {
                 self.events.refused = Some(handed_refusal(refusal));
@@ -499,11 +502,8 @@ impl Picker {
     }
 
     fn deliver(&mut self, link: Link, cx: &mut Context<Self>) -> Answer {
-        let answer = match self.session.deliver(link, SystemTime::now()) {
-            Delivered::Started(launched) => {
-                if let Some(error) = launched.unrecorded {
-                    self.events.change = Some(notice::unrecorded(&error));
-                }
+        let answer = match self.session.deliver(link) {
+            Delivered::Opened => {
                 if self
                     .bare
                     .take()
@@ -514,20 +514,19 @@ impl Picker {
                     Answer::Quiet
                 }
             }
-            Delivered::Asking(asking) => {
-                self.held = asking.held.then_some(HeldIn::AWindowInUse);
-                self.link = Some(asked(&mut self.events, asking, self.session.profiles()));
-                self.selected = None;
-                self.menu = None;
-                self.page_back(cx);
-                Answer::Forward
-            }
+            Delivered::Asking(asking) => self.show_link(asking, cx),
         };
-        if answer == Answer::Forward {
-            self.bare = None;
-        }
         cx.notify();
         answer
+    }
+
+    fn show_link(&mut self, asking: Asking, cx: &mut Context<Self>) -> Answer {
+        self.link = Some(asked(&mut self.events, asking));
+        self.selected = None;
+        self.menu = None;
+        self.bare = None;
+        self.page_back(cx);
+        Answer::Forward
     }
 
     pub fn take(&mut self, answered: Answered, cx: &mut Context<Self>) -> Vec<Answer> {
@@ -543,15 +542,16 @@ impl Picker {
         self.ask(cx);
         self.forget_answered();
         cx.notify();
-        let mut answers: Vec<Answer> = self.settle_held(cx).into_iter().collect();
         let session = &self.session;
         let ready: Vec<Link> = self
             .holding
             .extract_if(.., |(link, _)| !session.awaits(link))
             .map(|(link, _)| link)
             .collect();
-        answers.extend(ready.into_iter().map(|link| self.deliver(link, cx)));
-        answers
+        ready
+            .into_iter()
+            .map(|link| self.deliver(link, cx))
+            .collect()
     }
 
     pub fn overdue(&mut self, cx: &mut Context<Self>) -> Vec<Answer> {
@@ -563,96 +563,13 @@ impl Picker {
         due.into_iter().map(|link| self.deliver(link, cx)).collect()
     }
 
-    pub fn settle_held(&mut self, cx: &mut Context<Self>) -> Option<Answer> {
-        let held = self.held?;
-        let pending = self.link.as_ref()?;
-        if self.session.awaits(&pending.link) {
-            return None;
-        }
-        self.held = None;
-        let link = pending.link.clone();
-        cx.notify();
-        match self.session.deliver(link, SystemTime::now()) {
-            Delivered::Started(launched) => {
-                self.link = None;
-                if let Some(error) = launched.unrecorded {
-                    self.events.change = Some(notice::unrecorded(&error));
-                }
-                Some(match held {
-                    HeldIn::ItsOwnWindow => Answer::Close,
-                    HeldIn::AWindowInUse => Answer::Quiet,
-                })
-            }
-            Delivered::Asking(asking) => {
-                self.held = asking.held.then_some(held);
-                self.link = Some(asked(&mut self.events, asking, self.session.profiles()));
-                None
-            }
-        }
-    }
-
-    pub fn touched(&mut self) {
+    pub const fn touched(&mut self) {
         self.bare = None;
-        if self.held == Some(HeldIn::ItsOwnWindow) {
-            self.held = Some(HeldIn::AWindowInUse);
-        }
     }
 
-    pub fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
-        let holder = Rc::clone(&self.holder);
-        let holder = holder.as_ref().as_ref();
-        if let Some(holder) = holder {
-            holder.stop_answering();
-        }
-        let mut stays = false;
-        while let Some(request) = self.requests.take() {
-            stays |= self.answer(request, cx) == Answer::Forward;
-        }
-        for (link, _) in mem::take(&mut self.holding) {
-            stays |= self.deliver(link, cx) == Answer::Forward;
-        }
-        if stays {
-            if let Some(holder) = holder {
-                holder.answer_again();
-            }
-            false
-        } else {
-            release(holder);
-            true
-        }
-    }
-
-    fn quit(&mut self) {
-        let holder = Rc::clone(&self.holder);
-        let holder = holder.as_ref().as_ref();
-        if let Some(holder) = holder {
-            holder.stop_answering();
-        }
-        let waiting = iter::from_fn(|| self.requests.take()).filter_map(|request| match request {
-            Request::Open(link) => Some(link),
-            Request::Show | Request::Refused(_) | Request::Changed => None,
-        });
-        let links: Vec<Link> = mem::take(&mut self.holding)
-            .into_iter()
-            .map(|(link, _)| link)
-            .chain(waiting)
-            .collect();
-        for link in links {
-            match self.session.start_unasked(&link, SystemTime::now()) {
-                Some(Ok(_)) => {}
-                Some(Err(error)) => eprintln!(
-                    "{} arrived as the launcher quit and did not open. {}",
-                    link.as_str(),
-                    explained(&error)
-                ),
-                None => eprintln!(
-                    "{} arrived as the launcher quit and did not open, because no profile is \
-                     found.",
-                    link.as_str()
-                ),
-            }
-        }
-        release(holder);
+    pub fn close(&mut self) {
+        self.holding.clear();
+        unreleased(close(self.holder.as_ref().as_ref(), &self.requests));
     }
 
     fn dismiss(&mut self, slot: Slot, window: &mut Window, cx: &mut Context<Self>) {
@@ -1064,12 +981,6 @@ impl Picker {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HeldIn {
-    ItsOwnWindow,
-    AWindowInUse,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
     Quiet,
     Held,
@@ -1077,18 +988,16 @@ pub enum Answer {
     Close,
 }
 
-fn asked(
-    events: &mut Events,
-    Asking { link, unruled, .. }: Asking,
-    profiles: &[Profile],
-) -> Pending {
-    if let Some(why) = unruled {
-        events.start = Some(notice::unruled(&link, &why, profiles));
-    }
-    Pending {
+fn asked(events: &mut Events, asking: Asking) -> Pending {
+    let Asking {
         link,
-        always: false,
+        always,
+        unkept,
+    } = asking;
+    if let Some(error) = unkept {
+        events.change = Some(notice::not_kept(&SessionError::Edit(error)));
     }
+    Pending { link, always }
 }
 
 fn shown<'a>(session: &'a SystemSession, query: &str, filter: &mut Filter) -> View<'a> {
@@ -1435,10 +1344,9 @@ impl Picker {
         Presses {
             minimise: clicked(cx, |_, window, _| window.minimize_window()),
             zoom: clicked(cx, |_, window, _| window.zoom_window()),
-            close: clicked(cx, |picker, window, cx| {
-                if picker.may_close(cx) {
-                    window.remove_window();
-                }
+            close: clicked(cx, |picker, window, _| {
+                picker.close();
+                window.remove_window();
             }),
             close_key: cap(QUIT, cx),
         }
@@ -2850,7 +2758,11 @@ fn on_the_line(filter: &Filters, left: Option<Pixels>, palette: &Palette) -> Div
 }
 
 pub fn release(holder: Option<&Holder>) {
-    if let Some(Err(error)) = holder.map(Holder::release) {
+    unreleased(holder.map_or(Ok(()), Holder::release));
+}
+
+fn unreleased(released: io::Result<()>) {
+    if let Err(error) = released {
         eprintln!("The note telling a second start where to reach this one stays behind: {error}");
     }
 }

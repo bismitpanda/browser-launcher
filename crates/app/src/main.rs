@@ -56,14 +56,18 @@ mod window_buttons;
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::task::{Context, Poll};
-use std::time::{Instant, SystemTime};
-use std::{future, process};
+use std::time::Instant;
+use std::{future, process, thread};
 
 use browser_launcher_core::identity::{APP_ID, PRODUCT};
-use browser_launcher_core::instance::{Claim, ClaimError, Holder, Request, Requests, claim};
-use browser_launcher_core::session::{Answered, Opening, Read, Session, Ticket};
+use browser_launcher_core::instance::{
+    Claim, ClaimError, Holder, Requests, claim, keep_launcher_dir_private,
+};
+use browser_launcher_core::session::{
+    Answered, Asking, Delivered, Opening, Read, Session, SessionError, Ticket,
+};
 use browser_launcher_core::window::Controls;
 use browser_launcher_platform::{
     controls, directories, installed_browsers, links_by_callback, privacy, starter,
@@ -76,66 +80,94 @@ use gpui_kit::{
 
 use crate::assets::AppAssets;
 use crate::frame::Buttons;
-use crate::link::{Arguments, Arrival, Opened, arrival, handed_over};
-use crate::notice::{told, unrecorded};
+use crate::link::{Arguments, Arrival, Opened, Reached, arrival, handed_over, reached};
+use crate::notice::{not_kept, told};
 use crate::picker::{Answer, Picker, Setbacks, SystemSession, release};
 use crate::progress::SHOWN_AFTER;
 
 fn main() {
     let arrival = arrival(&Arguments::parse().links);
-    let directories = directories();
-    let requests = Arc::new(Requests::default());
+    let places = directories();
+    let received = match &arrival {
+        Arrival::Pending(link) => {
+            keep_launcher_dir_private(&places, &privacy()).ok();
+            let mut session = Session::open_reading(directories(), installed_browsers(), starter());
+            match session.receive(link.clone(), answered_within(Instant::now() + SHOWN_AFTER)) {
+                Delivered::Opened => return,
+                Delivered::Asking(asking) => Some((session, asking)),
+            }
+        }
+        Arrival::Nothing | Arrival::Refused(..) => None,
+    };
+    let requests: Arc<Requests<Reached>> = Arc::new(Requests::default());
     let pushing = Arc::clone(&requests);
-    let handing = handed_over(&arrival);
-    let (holder, unclaimed) = match claim(&directories, &privacy(), &handing, move |request| {
-        pushing.push(request);
+    let handing = handed_over(&arrival, received.as_ref().map(|(_, asking)| asking));
+    let (holder, unclaimed) = match claim(&places, &privacy(), &handing, move |request| {
+        pushing.push(Reached::Request(request));
     }) {
-        Claim::Answered => return,
+        Claim::Answered => {
+            if let Some((_, asking)) = received {
+                told_aside(asking);
+            }
+            return;
+        }
         Claim::Holding(holder) => (Some(holder), None),
         Claim::Unclaimed(reason) => (None, Some(reason)),
     };
-    let session = Session::open(directories, installed_browsers(), starter());
     let plain = matches!(arrival, Arrival::Nothing);
+    let mut opening = Opening::default();
+    opening.window = !plain;
+    let session = match received {
+        Some((mut session, asking)) => {
+            session.abandon_reads();
+            opening.asking = Some(asking);
+            session
+        }
+        None => Session::open(places, installed_browsers(), starter()),
+    };
     let awaits_callback = plain && links_by_callback();
     let holder = Rc::new(holder);
     let application = gpui_kit::application().with_assets(AppAssets);
     let delivering = Arc::clone(&requests);
     application.on_open_urls(move |urls| {
         urls.iter()
-            .filter_map(|url| Request::for_link(url))
-            .for_each(|request| delivering.push(request));
+            .filter_map(|url| reached(url))
+            .for_each(|reached| delivering.push(reached));
     });
     application.run(move |cx| {
         let mut starting = Starting {
             session,
             reading: Vec::new(),
             asked: HashMap::new(),
-            opening: Opening::default(),
+            opening,
             requests,
         };
         starting.session.reread();
         starting.ask(cx.background_executor());
         cx.spawn(async move |cx| {
             let executor = cx.background_executor().clone();
-            let mut given = (!plain).then_some(handing);
             let mut plainly = plain.then_some(awaits_callback);
             let mut stopped = false;
             let window = loop {
-                while let Some(request) = given.take().or_else(|| starting.requests.take()) {
-                    if let Request::Open(link) = &request {
-                        let mut waited = executor.timer(SHOWN_AFTER);
-                        while starting.session.awaits(link) {
-                            let Some(answered) =
-                                answer_within(&mut starting.reading, &mut waited).await
-                            else {
-                                break;
-                            };
-                            starting.take(answered, &executor);
+                while let Some(reached) = starting.requests.take() {
+                    match reached {
+                        Reached::Link(link) => {
+                            let mut waited = executor.timer(SHOWN_AFTER);
+                            while starting.session.awaits(&link) {
+                                let Some(answered) =
+                                    answer_within(&mut starting.reading, &mut waited).await
+                                else {
+                                    break;
+                                };
+                                starting.take(answered, &executor);
+                            }
+                            let delivered = starting.session.deliver(link);
+                            starting.opening.delivered(delivered);
+                        }
+                        Reached::Request(request) => {
+                            starting.session.arrive(&mut starting.opening, request);
                         }
                     }
-                    starting
-                        .session
-                        .arrive(&mut starting.opening, request, SystemTime::now());
                 }
                 if let Some(callback) = plainly.take() {
                     starting.opening.started_plainly(callback);
@@ -163,12 +195,36 @@ fn main() {
     });
 }
 
+fn answered_within(deadline: Instant) -> impl FnMut(Vec<Read>) -> Option<Answered> {
+    let (sender, receiver) = mpsc::channel();
+    move |reads| {
+        for read in reads {
+            let sender = sender.clone();
+            thread::Builder::new()
+                .name("read".to_owned())
+                .spawn(move || {
+                    sender.send(read.answer()).ok();
+                })
+                .ok();
+        }
+        receiver
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .ok()
+    }
+}
+
+fn told_aside(asking: Asking) {
+    if let Some(error) = asking.unkept {
+        eprintln!("{}", told(&not_kept(&SessionError::Edit(error))));
+    }
+}
+
 struct Starting {
     session: SystemSession,
     reading: Vec<Task<Answered>>,
     asked: HashMap<Ticket, Instant>,
     opening: Opening,
-    requests: Arc<Requests>,
+    requests: Arc<Requests<Reached>>,
 }
 
 fn answering(read: Read, executor: &BackgroundExecutor) -> Task<Answered> {
@@ -198,9 +254,6 @@ impl Starting {
             return Some(true);
         }
         if stopped {
-            for error in &self.opening.unrecorded {
-                eprintln!("{}", told(&unrecorded(error)));
-            }
             return Some(false);
         }
         if let Some(holder) = holder {
@@ -238,10 +291,7 @@ impl Starting {
         let opened = Opened::new(opening, arrival, awaits_callback);
         let role = (Rc::clone(holder), Arc::clone(&requests));
         match open(session, setbacks, opened, (role, reading, asked), cx) {
-            Ok((window, picker)) => {
-                answer(window, &picker, requests, cx);
-                settle_held(window, &picker, cx);
-            }
+            Ok((window, picker)) => answer(window, &picker, requests, cx),
             Err(error) => {
                 release(holder.as_ref().as_ref());
                 eprintln!("The window cannot be opened: {error:#}");
@@ -274,7 +324,7 @@ fn first_ready(reading: &mut Vec<Task<Answered>>, context: &mut Context<'_>) -> 
     Some(answered)
 }
 
-type Role = (Rc<Option<Holder>>, Arc<Requests>);
+type Role = (Rc<Option<Holder>>, Arc<Requests<Reached>>);
 
 type Reading = (Role, Vec<Task<Answered>>, HashMap<Ticket, Instant>);
 
@@ -321,7 +371,12 @@ fn open(
     })
 }
 
-fn answer(window: AnyWindowHandle, picker: &Entity<Picker>, requests: Arc<Requests>, cx: &App) {
+fn answer(
+    window: AnyWindowHandle,
+    picker: &Entity<Picker>,
+    requests: Arc<Requests<Reached>>,
+    cx: &App,
+) {
     let picker = picker.downgrade();
     cx.spawn(async move |cx| {
         loop {
@@ -330,16 +385,6 @@ fn answer(window: AnyWindowHandle, picker: &Entity<Picker>, requests: Arc<Reques
                 .update(cx, |picker, cx| picker.answer(request, cx))
                 .unwrap_or(Answer::Quiet);
             act(window, &picker, answered, cx);
-        }
-    })
-    .detach();
-}
-
-fn settle_held(window: AnyWindowHandle, picker: &Entity<Picker>, cx: &App) {
-    let picker = picker.downgrade();
-    cx.spawn(async move |cx| {
-        if let Ok(Some(answer)) = picker.update(cx, Picker::settle_held) {
-            act(window, &picker, answer, cx);
         }
     })
     .detach();
@@ -368,12 +413,10 @@ fn act(window: AnyWindowHandle, picker: &WeakEntity<Picker>, answer: Answer, cx:
                 .ok();
         }
         Answer::Close => {
-            let closes = picker.update(cx, Picker::may_close).unwrap_or(false);
-            if closes {
-                window
-                    .update(cx, |_, window, _| window.remove_window())
-                    .ok();
-            }
+            picker.update(cx, |picker, _| picker.close()).ok();
+            window
+                .update(cx, |_, window, _| window.remove_window())
+                .ok();
         }
     }
 }

@@ -4,11 +4,10 @@ mod tests;
 use std::error::Error;
 use std::iter;
 
-use browser_launcher_core::catalog::Profile;
 use browser_launcher_core::instance::{ClaimError, Refusal};
-use browser_launcher_core::launch::{Link, LinkError, OpenFolderError, printable, shortened};
+use browser_launcher_core::launch::{LinkError, OpenFolderError, printable, shortened};
 use browser_launcher_core::layout::LayoutError;
-use browser_launcher_core::session::{SessionError, Unruled};
+use browser_launcher_core::session::SessionError;
 use browser_launcher_core::settings::SettingsError;
 use browser_launcher_core::store::{EditError, StoreError};
 
@@ -95,44 +94,6 @@ pub fn not_started(name: &str, browser: &str, error: &SessionError) -> Message {
         format!("{name} in {browser}."),
         Some(explained(error)),
     )
-}
-
-#[must_use]
-pub fn unruled(link: &Link, why: &Unruled, profiles: &[Profile]) -> Message {
-    let host = link.host();
-    let host = host.as_str();
-    match why {
-        Unruled::Gone => said(
-            "Not found:",
-            format!(
-                "the profile {host} always opens in is no longer found, so choose one for this link."
-            ),
-            None,
-        ),
-        Unruled::Unread => said(
-            "Not read:",
-            format!(
-                "the profiles of {host}’s browser could not be read this time, so choose one for this link."
-            ),
-            None,
-        ),
-        Unruled::NotStarted { profile, error } => {
-            let named = profiles
-                .iter()
-                .find(|listed| listed.id == *profile)
-                .map_or_else(
-                    || format!("the profile {host} always opens in"),
-                    |listed| {
-                        format!(
-                            "{} in {}, where {host} always opens",
-                            listed.shown_name(),
-                            listed.browser
-                        )
-                    },
-                );
-            said("Not started:", format!("{named}."), Some(explained(error)))
-        }
-    }
 }
 
 #[must_use]

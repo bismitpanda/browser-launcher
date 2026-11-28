@@ -12,7 +12,7 @@ use proptest::prelude::*;
 
 use super::{
     CLAIM_FILE, Claim, ClaimError, Holder, LONGEST_LINE, LONGEST_REQUEST, REPLY_WAIT, Refusal,
-    Request, Requests, claim, keep_launcher_dir_private, tell_changed,
+    Request, Requests, claim, close, keep_launcher_dir_private, tell_changed,
 };
 use crate::fixture::{Unguarded, launcher_at};
 use crate::installed::Identifier;
@@ -198,11 +198,11 @@ fn a_link_longer_than_the_reply_reaches_the_holder_whole() {
     assert_eq!(received.recv_timeout(REPLY_WAIT * 5), Ok(request));
 }
 
-fn link_of_line_length(length: usize) -> Link {
+fn link_of_line_length(length: usize, word: &str) -> Link {
     let start = "https://larchmere.example/";
     link(&format!(
         "{start}{}",
-        "w".repeat(length - "open ".len() - start.len())
+        "w".repeat(length - word.len() - start.len())
     ))
 }
 
@@ -210,7 +210,7 @@ fn link_of_line_length(length: usize) -> Link {
 fn a_link_whose_line_is_the_longest_handed_over_reaches_the_holder_whole() {
     let launcher_dir = tempfile::tempdir().unwrap();
     let (_holder, received) = holding(launcher_dir.path());
-    let request = Request::Open(link_of_line_length(LONGEST_REQUEST));
+    let request = Request::Unruled(link_of_line_length(LONGEST_REQUEST, "unruled "));
 
     assert!(matches!(
         claimed_with(launcher_dir.path(), &request),
@@ -318,27 +318,35 @@ fn the_request_for_a_link_written_with_a_space_and_a_line_break_is_one_line_with
 }
 
 #[test]
-fn a_web_link_delivered_by_the_system_is_a_request_to_open_it() {
+fn the_request_for_a_link_whose_rule_was_removed_is_the_word_unruled_then_the_link() {
     assert_eq!(
-        Request::for_link("https://larchmere.example/tide"),
-        Some(Request::Open(link("https://larchmere.example/tide")))
+        Request::Unruled(link("https://tessel.example/ledger?week=7")).line(),
+        "unruled https://tessel.example/ledger?week=7"
     );
 }
 
 #[test]
-fn a_link_too_long_delivered_by_the_system_is_refused_as_too_long() {
-    let start = "https://larchmere.example/";
-    let text = format!("{start}{}", "w".repeat(LONGEST_LINK + 1 - start.len()));
+fn a_line_of_the_word_unruled_and_a_web_link_is_read_as_that_link_with_its_rule_removed() {
+    assert_eq!(
+        Request::read("unruled https://tessel.example/ledger"),
+        Some(Request::Unruled(link("https://tessel.example/ledger")))
+    );
+}
+
+#[test]
+fn a_line_of_the_word_unruled_and_a_file_link_is_no_request() {
+    assert_eq!(Request::read("unruled file:///srv/wren/ledger.txt"), None);
+}
+
+#[test]
+fn a_line_of_the_word_open_and_a_link_too_long_is_read_as_that_refusal() {
+    let start = "open https://larchmere.example/";
+    let line = format!("{start}{}", "w".repeat(LONGEST_LINK + 6 - start.len()));
 
     assert_eq!(
-        Request::for_link(&text),
+        Request::read(&line),
         Some(Request::Refused(Refusal::TooLong))
     );
-}
-
-#[test]
-fn a_file_link_delivered_by_the_system_is_no_request() {
-    assert_eq!(Request::for_link("file:///srv/wren/ledger.txt"), None);
 }
 
 #[test]
@@ -380,6 +388,19 @@ proptest! {
         rest in "[ -~\t\n\u{a0}-\u{2fff}]{0,60}",
     ) {
         let request = Request::Open(link(&format!("{scheme}://{host}/{rest}")));
+
+        prop_assert_eq!(Request::read(&request.line()), Some(request));
+    }
+
+    #[test]
+    fn an_unruled_link_request_is_read_back_from_its_line_as_the_same_link(
+        host in "[a-z][a-z0-9-]{0,12}(\\.[a-z]{2,6}){1,2}"
+            .prop_filter("a label beginning xn-- is punycode the parser decodes", |host| {
+                !host.starts_with("xn--")
+            }),
+        rest in "[ -~\t\n\u{a0}-\u{2fff}]{0,60}",
+    ) {
+        let request = Request::Unruled(link(&format!("https://{host}/{rest}")));
 
         prop_assert_eq!(Request::read(&request.line()), Some(request));
     }
@@ -764,7 +785,7 @@ fn a_line_of_the_word_changed_and_more_is_no_request() {
     assert_eq!(Request::read("changed theme"), None);
 }
 
-fn holding_into(launcher_dir: &Path) -> (Holder, Arc<Requests>) {
+fn holding_into(launcher_dir: &Path) -> (Holder, Arc<Requests<Request>>) {
     let requests = Arc::new(Requests::default());
     let pushing = Arc::clone(&requests);
     match claim(
@@ -778,7 +799,7 @@ fn holding_into(launcher_dir: &Path) -> (Holder, Arc<Requests>) {
     }
 }
 
-fn queued_within(requests: &Requests, wait: Duration) -> Option<Request> {
+fn queued_within(requests: &Requests<Request>, wait: Duration) -> Option<Request> {
     let deadline = Instant::now() + wait;
     loop {
         if let Some(request) = requests.take() {
@@ -893,4 +914,40 @@ fn a_launchers_folder_that_cannot_be_kept_private_is_its_own_refusal() {
         ),
         "{refused:?}"
     );
+}
+
+#[test]
+fn closing_drops_every_request_waiting_and_releases_the_claim() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (holder, requests) = holding_into(launcher_dir.path());
+    for request in [
+        Request::Show,
+        Request::Open(link("https://harbor.example/dock")),
+        Request::Unruled(link("https://tessel.example/ledger")),
+        Request::Refused(Refusal::NotALink),
+        Request::Changed,
+    ] {
+        requests.push(request);
+    }
+
+    close(Some(&holder), &requests).unwrap();
+
+    assert_eq!(
+        (
+            requests.take(),
+            launcher_dir.path().join(CLAIM_FILE).exists()
+        ),
+        (None, false)
+    );
+}
+
+#[test]
+fn a_second_start_after_the_launcher_closed_takes_the_claim_over() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (holder, requests) = holding_into(launcher_dir.path());
+
+    close(Some(&holder), &requests).unwrap();
+
+    assert!(is_holding(&claimed(launcher_dir.path())));
+    assert_eq!(requests.take(), None);
 }

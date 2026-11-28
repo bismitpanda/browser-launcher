@@ -399,8 +399,8 @@ fn an_arriving_link_starts_its_sites_rule_only_while_the_rules_profile_is_in_the
     let dropped = [site("tessel.example", profile("p09"))];
     let cases = [
         (ruling("p02"), &[][..], Arriving::ByRule(profile("p02"))),
-        (ruling("p09"), &[][..], Arriving::RuleUnread),
-        (remembering("p03"), &dropped[..], Arriving::RuleGone),
+        (ruling("p09"), &[][..], Arriving::Unusable),
+        (remembering("p03"), &dropped[..], Arriving::Unusable),
         (remembering("p03"), &dropped[..0], Arriving::Ask),
     ];
 

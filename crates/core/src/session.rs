@@ -14,7 +14,7 @@ use std::time::SystemTime;
 use std::{iter, mem, slice};
 
 pub use self::adding::{Adding, Check, Checked};
-pub use self::arrival::{Asking, Delivered, Opening, Unruled};
+pub use self::arrival::{Asking, Delivered, Opening};
 use self::reading::{Answer, Got, Listed, Shelf, Wanted};
 pub use self::reading::{Answered, Finding, Read, Ticket, Waiting};
 pub use self::selection::{
@@ -122,6 +122,15 @@ enum Asked {
 impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
     pub fn open(directories: D, installed: I, starter: S) -> Self {
         let store = Store::open(&directories);
+        Self::over(store, directories, installed, starter)
+    }
+
+    pub fn open_reading(directories: D, installed: I, starter: S) -> Self {
+        let store = Store::open_reading(&directories);
+        Self::over(store, directories, installed, starter)
+    }
+
+    fn over(store: Store, directories: D, installed: I, starter: S) -> Self {
         Self {
             directories: Arc::new(directories),
             installed: Arc::new(installed),
@@ -218,7 +227,7 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
     #[must_use]
     pub fn arriving(&self, link: &Link) -> Arriving {
         if self.awaits(link) {
-            return Arriving::Awaited;
+            return Arriving::Unusable;
         }
         arriving(link, self.layout(), &self.profiles, &self.dropped_rules)
     }
@@ -266,6 +275,14 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
                         && (held.holds(&ruled.data_dir) || (unread && held.answer.is_none()))
                 })
         })
+    }
+
+    pub fn abandon_reads(&mut self) {
+        self.queued.clear();
+        self.listing = None;
+        for held in &mut self.shelves {
+            held.asked = None;
+        }
     }
 
     fn found_now(&mut self, listed: Listed) {
@@ -446,14 +463,7 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
         at: SystemTime,
         always: bool,
     ) -> Result<Launched, SessionError> {
-        let listed = self
-            .profiles
-            .iter()
-            .find(|listed| listed.id == *profile)
-            .ok_or_else(|| SessionError::NoSuchProfile {
-                profile: profile.clone(),
-            })?;
-        launch(listed, request, &self.starter)?;
+        self.start_profile(profile, request)?;
         let record = Edit::RecordLaunch {
             profile: profile.clone(),
             at,
@@ -468,6 +478,30 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
             .filter(|error| !matches!(error, EditError::Unavailable(_)));
         self.unsettle_unseen();
         Ok(Launched { unrecorded })
+    }
+
+    fn start_profile(
+        &self,
+        profile: &ProfileId,
+        request: &LaunchRequest,
+    ) -> Result<(), SessionError> {
+        let listed = self
+            .profiles
+            .iter()
+            .find(|listed| listed.id == *profile)
+            .ok_or_else(|| SessionError::NoSuchProfile {
+                profile: profile.clone(),
+            })?;
+        Ok(launch(listed, request, &self.starter)?)
+    }
+
+    fn forget_rule(&mut self, host: &Host) -> Result<(), EditError> {
+        let catalog = self.catalog();
+        let forgotten = self.store.forget_rule(host, &catalog, &self.read_whole);
+        self.unsettle_unseen();
+        forgotten?;
+        self.dropped_rules.retain(|rule| rule.host != *host);
+        Ok(())
     }
 
     fn show_names(&mut self) {

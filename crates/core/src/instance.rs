@@ -23,6 +23,8 @@ const SHOW: &str = "show";
 
 const OPEN: &str = "open ";
 
+const UNRULED: &str = "unruled ";
+
 const REFUSED: &str = "refused ";
 
 const CHANGED: &str = "changed";
@@ -33,7 +35,7 @@ const REPLY_WAIT: Duration = Duration::from_secs(1);
 
 const LONGEST_REPLY: usize = 256;
 
-const LONGEST_REQUEST: usize = OPEN.len() + LONGEST_LINK;
+const LONGEST_REQUEST: usize = UNRULED.len() + LONGEST_LINK;
 
 const TOKEN_LENGTH: usize = 32;
 
@@ -43,6 +45,7 @@ const LONGEST_LINE: usize = TOKEN_LENGTH + 1 + LONGEST_REQUEST;
 pub enum Request {
     Show,
     Open(Link),
+    Unruled(Link),
     Refused(Refusal),
     Changed,
 }
@@ -116,25 +119,25 @@ pub struct Holder {
 #[derive(Clone, PartialEq, Eq)]
 struct Token(String);
 
-#[derive(Debug, Default)]
-pub struct Requests {
-    waiting: Mutex<(VecDeque<Request>, Option<Waker>)>,
+#[derive(Debug)]
+pub struct Requests<T> {
+    waiting: Mutex<(VecDeque<T>, Option<Waker>)>,
+}
+
+impl<T> Default for Requests<T> {
+    fn default() -> Self {
+        Self {
+            waiting: Mutex::new((VecDeque::new(), None)),
+        }
+    }
 }
 
 impl Request {
-    #[must_use]
-    pub fn for_link(text: &str) -> Option<Self> {
-        match text.parse() {
-            Ok(link) => Some(Self::Open(link)),
-            Err(LinkError::TooLong) => Some(Self::Refused(Refusal::TooLong)),
-            Err(_) => None,
-        }
-    }
-
     fn line(&self) -> String {
         match self {
             Self::Show => SHOW.to_owned(),
             Self::Open(link) => format!("{OPEN}{}", link.as_str()),
+            Self::Unruled(link) => format!("{UNRULED}{}", link.as_str()),
             Self::Refused(refusal) => format!("{REFUSED}{}", refusal.word()),
             Self::Changed => CHANGED.to_owned(),
         }
@@ -153,7 +156,14 @@ impl Request {
                 .find(|refusal| refusal.word() == word)
                 .map(Self::Refused);
         }
-        line.strip_prefix(OPEN).and_then(Self::for_link)
+        if let Some(text) = line.strip_prefix(UNRULED) {
+            return Some(Self::Unruled(text.parse().ok()?));
+        }
+        match line.strip_prefix(OPEN)?.parse() {
+            Ok(opened) => Some(Self::Open(opened)),
+            Err(LinkError::TooLong) => Some(Self::Refused(Refusal::TooLong)),
+            Err(_) => None,
+        }
     }
 }
 
@@ -169,8 +179,8 @@ impl Refusal {
     }
 }
 
-impl Requests {
-    pub fn push(&self, request: Request) {
+impl<T> Requests<T> {
+    pub fn push(&self, request: T) {
         let waker = {
             let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
             waiting.0.push_back(request);
@@ -188,7 +198,7 @@ impl Requests {
             .is_empty()
     }
 
-    pub fn take(&self) -> Option<Request> {
+    pub fn take(&self) -> Option<T> {
         self.waiting
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -196,7 +206,7 @@ impl Requests {
             .pop_front()
     }
 
-    pub fn poll_next(&self, cx: &Context<'_>) -> Poll<Request> {
+    pub fn poll_next(&self, cx: &Context<'_>) -> Poll<T> {
         let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
         waiting.0.pop_front().map_or_else(
             || {
@@ -286,6 +296,19 @@ fn kept_private(launcher_dir: &Path, privacy: &impl Privacy) -> Result<(), Claim
             path: launcher_dir.to_path_buf(),
             source,
         })
+}
+
+pub fn close<T>(holder: Option<&Holder>, requests: &Requests<T>) -> io::Result<()> {
+    if let Some(holder) = holder {
+        holder.stop_answering();
+    }
+    requests
+        .waiting
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .0
+        .clear();
+    holder.map_or(Ok(()), Holder::release)
 }
 
 pub fn tell_changed(directories: &impl Directories) -> bool {

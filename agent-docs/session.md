@@ -12,7 +12,7 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 | Adding by hand    | `crates/core/src/session/adding.rs` → `Session::check_added`, `Check`, `Checked`, `Session::add_checked`, `Adding`; `crates/core/src/settings/edit.rs` → `checked_browser`, `CheckedBrowser`, `Settings::with_checked` |
 | View              | `crates/core/src/session/view.rs` → `view`, `View`, `Filter`                                                                               |
 | Selection         | `crates/core/src/session/selection.rs` → `default_selection`, `kept`, `moved`, `Step`, `numbered`, `NUMBERED`, `arriving`, `Arriving`       |
-| Arriving links    | `crates/core/src/session/arrival.rs` → `Session::deliver`, `Session::arrive`, `Session::start_unasked`, `Opening` ([instance.md](instance.md)) |
+| Arriving links    | `crates/core/src/session/arrival.rs` → `Session::receive`, `Session::deliver`, `Session::arrive`, `Opening` ([instance.md](instance.md)) |
 | Capability traits | `crates/core/src/locate.rs` → `Directories`; `crates/core/src/installed.rs` → `InstalledBrowsers`; `crates/core/src/launch.rs` → `Starter`, with `crates/core/src/limits.rs` → `SystemLimits` |
 | System wiring     | `crates/platform/src/lib.rs` → `directories`, `installed_browsers`, `starter`; `crates/app/src/picker.rs` → `SystemSession`                |
 | Tests             | `crates/core/src/session/tests.rs`, `crates/core/src/session/view/tests.rs`, `crates/core/src/session/selection/tests.rs`                  |
@@ -21,7 +21,7 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 
 - **The session owns the store, the catalog's profiles, the browsers found, the failures of the last refresh and the folders read whole**, over the three capability traits `core` names and `platform` implements.
   - It is synchronous and generic over the traits, so its tests run on handwritten fakes and temporary folders.
-- **Opening the session opens the store and reads nothing** (`Session::open`); starting it also refreshes, every folder read in place (`Session::start`, `Session::refresh`), which the tests and the quit path use.
+- **Opening the session opens the store and reads nothing** (`Session::open`, or `Session::open_reading` for a store opened read-only until its first edit, [store.md](store.md)); starting it also refreshes, every folder read in place (`Session::start`, `Session::refresh`), which the tests and `blauncher` use.
 - **The window's session reads each browser as a task of its own on the UI library's background executor, so a browser whose folder is slow or not connected holds back no frame** (`Session::reread`, `Session::reads`, `answering` in `app`).
   - `core` holds no thread, queue or waker for reading: a `Read` is plain work, and the window runs it and hands its answer back through `Session::take`.
   - Finding the browsers touches no browser's folder: it takes the system's registrations (`InstalledBrowsers::registrations`) and sorts them into browsers (`installed::found`), without the family of an unlisted one or whether a data folder is there.
@@ -61,11 +61,12 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
   - `Session::name_profile` takes the typed text for a profile the catalog holds and hands the browser's name to `Layout::naming` ([store.md](store.md)).
 - **A launch names a profile by id**, and an id the catalog does not hold is refused (`SessionError::NoSuchProfile`); the profile's own command and arguments do the rest ([launch.md](launch.md)).
 - **A start that succeeded is recorded; one that failed records nothing** (`Session::launch`): the caller passes the time and whether "always use this profile" was chosen, and nothing in `core` reads a clock.
+  - A link opened by its site's rule is started without a record (`Session::deliver`, [instance.md](instance.md)), so the uses, the order by last use and the profile last used for a site count only what the person opened from the window or `blauncher`.
   - The record is one layout edit, `Edit::RecordLaunch`, under the store's rules ([store.md](store.md)).
   - A record that is refused or fails does not undo the start: the launch succeeds and carries the reason (`Launched::unrecorded`), which the window shows as a card ([window.md](window.md)).
   - With a database that failed to open, a launch starts the browser and records nothing, and that is no failure of the launch.
 - **What is recorded is read from the layout**: the uses (`Layout::uses`), the rules (`Layout::rules`, `rule_for`) and the profile last used for a host (`last_opened_for`); with a database that failed to open they are empty.
-- **The session keeps the rules each refresh's reconciling dropped**, in memory, so an arriving link for such a site is told its profile is gone rather than asked as if it had no rule (`Session::arriving`, [instance.md](instance.md)).
+- **The session keeps the rules each refresh's reconciling dropped**, in memory, so an arriving link for such a site finds its rule unusable rather than being asked about as if it had no rule (`Session::arriving`, [instance.md](instance.md)); removing the rule for that link forgets it (`forget_rule`).
 - **Each delete through the session gives back the value that restores it, and keeping or dropping it is the caller's choice**.
   - A folder (`Session::delete_folder`, restored by `Edit::RestoreFolder`), a site rule (`Session::remove_rule`, `Edit::RestoreRule`), a browser added by hand (`Session::remove_browser`, `SettingsEdit::RestoreBrowser`) and a name of its own (`Session::name_profile`, `Edit::RestoreName`).
   - Removing or restoring a browser added by hand changes the shelves at once, so its profiles leave at once and come back when its folder answers.
@@ -88,5 +89,6 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 ## How it works
 
 - **The window's reads start before the window opens, again on each activation after the first, when a link arrives at the open window, and when a browser is added or removed by hand** ([window.md](window.md), [instance.md](instance.md)).
-  - `awaits` says a link's rule waits for a read: the browsers are being found, the browser whose earlier answer holds the rule's folder is being read, or the rule's profile is not shown and a browser never answered is being read; `arriving` then gives `Arriving::Awaited`, and `deliver` asks for the link held (`Asking::held`).
+  - `awaits` says a link's rule waits for a read: the browsers are being found, the browser whose earlier answer holds the rule's folder is being read, or the rule's profile is not shown and a browser never answered is being read; `arriving` then gives `Arriving::Unusable`, since `deliver` is called once the wait is over.
+  - `receive` is the wait for a start with a link: it asks for every read only when the link's site has a rule, hands the reads to the caller's function and takes each answer until the rule no longer waits or the function says the time is up, then delivers.
   - `main` takes every answer already in before the window opens, so a quick read draws in the first frame.

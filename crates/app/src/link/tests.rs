@@ -1,9 +1,9 @@
 use browser_launcher_core::instance::{Refusal, Request};
-use browser_launcher_core::launch::{LaunchRequest, Link};
-use browser_launcher_core::session::{Asking, Opening};
+use browser_launcher_core::launch::{LONGEST_LINK, LaunchRequest, Link};
+use browser_launcher_core::session::Asking;
 use clap::Parser;
 
-use super::{Arguments, Arrival, Opened, arrival, closes_after_start, handed_over};
+use super::{Arguments, Arrival, Reached, arrival, closes_after_start, handed_over, reached};
 
 fn link(text: &str) -> Link {
     text.parse().unwrap()
@@ -84,7 +84,7 @@ fn several_arguments_tell_the_running_launcher_several_links_came() {
     ]);
 
     assert_eq!(
-        handed_over(&several),
+        handed_over(&several, None),
         Request::Refused(Refusal::SeveralLinks)
     );
 }
@@ -97,23 +97,44 @@ fn a_web_link_argument_becomes_the_pending_link() {
     );
 }
 
+fn asking(always: bool) -> Asking {
+    Asking {
+        always,
+        ..Asking::new(link("https://larchmere.example/tide"))
+    }
+}
+
 #[test]
-fn a_second_start_with_a_link_hands_the_running_launcher_that_link() {
+fn a_second_start_with_a_link_its_site_has_no_rule_for_hands_the_running_launcher_that_link() {
     assert_eq!(
-        handed_over(&Arrival::Pending(link("https://larchmere.example/tide"))),
+        handed_over(
+            &Arrival::Pending(link("https://larchmere.example/tide")),
+            Some(&asking(false))
+        ),
         Request::Open(link("https://larchmere.example/tide"))
     );
 }
 
 #[test]
+fn a_second_start_with_a_link_whose_rule_it_removed_hands_the_link_over_as_unruled() {
+    assert_eq!(
+        handed_over(
+            &Arrival::Pending(link("https://larchmere.example/tide")),
+            Some(&asking(true))
+        ),
+        Request::Unruled(link("https://larchmere.example/tide"))
+    );
+}
+
+#[test]
 fn a_second_start_without_a_link_asks_the_running_launcher_to_show() {
-    assert_eq!(handed_over(&Arrival::Nothing), Request::Show);
+    assert_eq!(handed_over(&Arrival::Nothing, None), Request::Show);
 }
 
 #[test]
 fn a_second_start_with_a_refused_link_tells_the_running_launcher_it_was_no_link() {
     assert_eq!(
-        handed_over(&arrival(&one("file:///srv/wren/ledger.txt"))),
+        handed_over(&arrival(&one("file:///srv/wren/ledger.txt")), None),
         Request::Refused(Refusal::NotALink)
     );
 }
@@ -136,33 +157,26 @@ fn a_start_without_a_link_keeps_the_window_when_the_setting_does_not_ask() {
     assert!(!closes_after_start(&LaunchRequest::default(), false));
 }
 
-fn held_for(link: &str) -> Opening {
-    let mut opening = Opening::default();
-    opening.window = true;
-    opening.asking = Some(Asking {
-        link: link.parse().unwrap(),
-        unruled: None,
-        held: true,
-    });
-    opening
-}
-
 #[test]
-fn a_window_opened_for_a_held_link_given_at_start_is_that_links_own() {
-    let given = Arrival::Pending("https://tessel.example/ledger".parse().unwrap());
-
-    let opened = Opened::new(held_for("https://tessel.example/ledger"), &given, false);
-
-    assert!(opened.for_link);
-}
-
-#[test]
-fn a_window_started_plainly_is_not_a_held_links_own() {
-    let opened = Opened::new(
-        held_for("https://tessel.example/ledger"),
-        &Arrival::Nothing,
-        false,
+fn a_web_link_delivered_by_the_system_is_that_link() {
+    assert_eq!(
+        reached("https://larchmere.example/tide"),
+        Some(Reached::Link(link("https://larchmere.example/tide")))
     );
+}
 
-    assert!(!opened.for_link);
+#[test]
+fn a_link_too_long_delivered_by_the_system_is_refused_as_too_long() {
+    let start = "https://larchmere.example/";
+    let text = format!("{start}{}", "w".repeat(LONGEST_LINK + 1 - start.len()));
+
+    assert_eq!(
+        reached(&text),
+        Some(Reached::Request(Request::Refused(Refusal::TooLong)))
+    );
+}
+
+#[test]
+fn a_file_link_delivered_by_the_system_is_nothing() {
+    assert_eq!(reached("file:///srv/wren/ledger.txt"), None);
 }

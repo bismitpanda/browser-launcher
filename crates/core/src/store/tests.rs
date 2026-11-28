@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{fs, io, thread};
 
 use proptest::prelude::*;
@@ -30,7 +30,7 @@ use crate::store::layout_tables::{FOLDERS, USES};
 use crate::store::migration::{Line, MIGRATIONS, Migration};
 use crate::store::settings_tables::{SORT_BY, SPACING, THEME, WINDOW, WORK_MARK};
 use crate::store::{
-    COPY_ATTEMPTS, DATABASE_FILE, EditError, Store, StoreError, VERSION, scratch_in,
+    Access, COPY_ATTEMPTS, DATABASE_FILE, EditError, Store, StoreError, VERSION, scratch_in,
 };
 use crate::table::BrowserEntry;
 
@@ -2310,6 +2310,7 @@ fn opened_copying(
         env!("CARGO_PKG_VERSION"),
         MIGRATIONS,
         copying,
+        Access::Writing,
     )
 }
 
@@ -2696,5 +2697,113 @@ fn settings_given_together_are_kept_together_after_a_reopen() {
     assert_eq!(
         (reopened.theme, reopened.spacing, reopened.work_mark),
         (Theme::Dark, Spacing::Spacious, WorkMark::Badge)
+    );
+}
+
+fn open_reading_as(launcher_dir: &Path, running: &str) -> Store {
+    Store::open_with(
+        &launcher_at(launcher_dir),
+        running,
+        MIGRATIONS,
+        &mut |from, to| fs::copy(from, to),
+        Access::Reading,
+    )
+}
+
+fn file_as_it_stands(launcher_dir: &Path) -> (Vec<u8>, SystemTime) {
+    let path = database_path(launcher_dir);
+    (
+        fs::read(&path).unwrap(),
+        fs::metadata(&path).unwrap().modified().unwrap(),
+    )
+}
+
+#[test]
+fn a_store_opened_for_reading_leaves_the_file_as_it_was_from_its_open_to_its_close() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    edited(&mut open(launcher_dir.path()), &[Edit::Pin(profile("p2"))]);
+    let before = file_as_it_stands(launcher_dir.path());
+
+    let store = Store::open_reading(&launcher_at(launcher_dir.path()));
+    let pinned = store.layout().pinned.clone();
+    drop(store);
+
+    assert_eq!(pinned, [profile("p2")]);
+    assert!(
+        file_as_it_stands(launcher_dir.path()) == before,
+        "the database file changed"
+    );
+}
+
+#[test]
+fn a_store_opened_for_reading_beside_a_store_that_writes_leaves_the_file_as_it_was() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut writer = open(launcher_dir.path());
+    edited(&mut writer, &[Edit::Pin(profile("p2"))]);
+    let before = file_as_it_stands(launcher_dir.path());
+
+    let store = Store::open_reading(&launcher_at(launcher_dir.path()));
+    let pinned = store.layout().pinned.clone();
+    drop(store);
+
+    assert_eq!(pinned, [profile("p2")]);
+    assert!(
+        file_as_it_stands(launcher_dir.path()) == before,
+        "the database file changed"
+    );
+    drop(writer);
+}
+
+#[test]
+fn a_store_opened_for_reading_follows_what_a_store_that_writes_commits() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut writer = open(launcher_dir.path());
+    edited(&mut writer, &[Edit::Pin(profile("p2"))]);
+    let mut store = Store::open_reading(&launcher_at(launcher_dir.path()));
+
+    edited(&mut writer, &[Edit::Pin(profile("p3"))]);
+    store.read_again();
+
+    assert_eq!(store.layout().pinned, [profile("p2"), profile("p3")]);
+}
+
+#[test]
+fn an_edit_through_a_store_opened_for_reading_is_written() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    edited(&mut open(launcher_dir.path()), &[Edit::Pin(profile("p2"))]);
+    let mut store = Store::open_reading(&launcher_at(launcher_dir.path()));
+
+    edited(&mut store, &[Edit::Pin(profile("p3"))]);
+    drop(store);
+
+    assert_eq!(
+        open(launcher_dir.path()).layout().pinned,
+        [profile("p2"), profile("p3")]
+    );
+}
+
+#[test]
+fn a_database_left_unclean_opened_for_reading_opens_with_its_layout() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let layout = edited(&mut open(launcher_dir.path()), &[Edit::Pin(profile("p2"))]);
+    left_unclean(launcher_dir.path());
+
+    let store = Store::open_reading(&launcher_at(launcher_dir.path()));
+
+    assert!(store.failure().is_none(), "{:?}", store.failure());
+    assert_eq!(store.layout(), &layout);
+}
+
+#[test]
+fn a_database_a_newer_launcher_wrote_opened_for_reading_is_refused_and_left_as_it_was() {
+    let launcher_dir = written_at("0.9.0");
+
+    let failure = refusal_leaving_the_file_as_it_was(launcher_dir.path(), |launcher_dir| {
+        open_reading_as(launcher_dir, "0.5.1")
+    });
+
+    assert!(
+        matches!(&*failure, StoreError::NewerVersion { .. }),
+        "{failure:?}"
     );
 }

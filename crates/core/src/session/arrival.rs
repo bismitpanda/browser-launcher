@@ -1,33 +1,40 @@
-use std::time::SystemTime;
-
-use crate::catalog::ProfileId;
 use crate::installed::InstalledBrowsers;
 use crate::instance::{Refusal, Request};
 use crate::launch::{LaunchRequest, Link, Starter};
 use crate::locate::Directories;
-use crate::session::{Arriving, Filter, Launched, Session, SessionError, default_selection, view};
+use crate::session::{Answered, Arriving, Read, Session};
 use crate::store::EditError;
-
-#[derive(Debug)]
-pub enum Unruled {
-    Gone,
-    Unread,
-    NotStarted {
-        profile: ProfileId,
-        error: SessionError,
-    },
-}
 
 #[derive(Debug)]
 pub struct Asking {
     pub link: Link,
-    pub unruled: Option<Unruled>,
-    pub held: bool,
+    pub always: bool,
+    pub unkept: Option<EditError>,
+}
+
+impl Asking {
+    #[must_use]
+    pub const fn new(link: Link) -> Self {
+        Self {
+            link,
+            always: false,
+            unkept: None,
+        }
+    }
+
+    #[must_use]
+    pub fn request(&self) -> Request {
+        if self.always {
+            Request::Unruled(self.link.clone())
+        } else {
+            Request::Open(self.link.clone())
+        }
+    }
 }
 
 #[derive(Debug)]
 pub enum Delivered {
-    Started(Launched),
+    Opened,
     Asking(Asking),
 }
 
@@ -36,7 +43,6 @@ pub struct Opening {
     pub window: bool,
     pub asking: Option<Asking>,
     pub refused: Option<Refusal>,
-    pub unrecorded: Vec<EditError>,
     arrived: bool,
 }
 
@@ -46,30 +52,35 @@ impl Opening {
             self.window = true;
         }
     }
+
+    pub fn delivered(&mut self, delivered: Delivered) {
+        if let Delivered::Asking(asking) = delivered {
+            self.window = true;
+            self.asking = Some(asking);
+        }
+        self.arrived = true;
+    }
 }
 
 impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
-    pub fn deliver(&mut self, link: Link, at: SystemTime) -> Delivered {
-        let unruled = match self.arriving(&link) {
-            Arriving::Awaited => {
-                return Delivered::Asking(Asking {
-                    link,
-                    unruled: None,
-                    held: true,
-                });
+    pub fn deliver(&mut self, link: Link) -> Delivered {
+        match self.arriving(&link) {
+            Arriving::Ask => return Delivered::Asking(Asking::new(link)),
+            Arriving::ByRule(profile) => {
+                if self.start_profile(&profile, &opening(&link)).is_ok() {
+                    return Delivered::Opened;
+                }
             }
-            Arriving::Ask => None,
-            Arriving::RuleGone => Some(Unruled::Gone),
-            Arriving::RuleUnread => Some(Unruled::Unread),
-            Arriving::ByRule(profile) => match self.launch(&profile, &opening(&link), at, false) {
-                Ok(launched) => return Delivered::Started(launched),
-                Err(error) => Some(Unruled::NotStarted { profile, error }),
-            },
-        };
+            Arriving::Unusable => {}
+        }
+        let unkept = self
+            .forget_rule(&link.host())
+            .err()
+            .filter(|error| !matches!(error, EditError::Unavailable(_)));
         Delivered::Asking(Asking {
             link,
-            unruled,
-            held: false,
+            always: true,
+            unkept,
         })
     }
 }
@@ -80,7 +91,7 @@ where
     I: InstalledBrowsers,
     S: Starter,
 {
-    pub fn arrive(&mut self, opening: &mut Opening, request: Request, at: SystemTime) {
+    pub fn arrive(&mut self, opening: &mut Opening, request: Request) {
         match request {
             Request::Changed => {
                 self.read_store_again();
@@ -91,39 +102,44 @@ where
                 opening.window = true;
                 opening.refused = Some(refusal);
             }
-            Request::Open(link) => match self.deliver(link, at) {
-                Delivered::Started(launched) => opening.unrecorded.extend(launched.unrecorded),
-                Delivered::Asking(asking) => {
-                    opening.window = true;
-                    opening.asking = Some(asking);
-                }
-            },
+            Request::Open(link) => {
+                opening.window = true;
+                opening.asking = Some(Asking::new(link));
+            }
+            Request::Unruled(link) => {
+                self.read_store_again();
+                opening.window = true;
+                opening.asking = Some(Asking {
+                    always: true,
+                    ..Asking::new(link)
+                });
+            }
         }
         opening.arrived = true;
     }
+}
 
-    pub fn start_unasked(
+impl<D, I, S> Session<D, I, S>
+where
+    D: Directories + Send + Sync + 'static,
+    I: InstalledBrowsers + Send + Sync + 'static,
+    S: Starter,
+{
+    pub fn receive(
         &mut self,
-        link: &Link,
-        at: SystemTime,
-    ) -> Option<Result<Launched, SessionError>> {
-        self.refresh();
-        let profile = match self.arriving(link) {
-            Arriving::ByRule(profile) => profile,
-            Arriving::Ask | Arriving::Awaited | Arriving::RuleUnread | Arriving::RuleGone => {
-                let shown = view(
-                    self.profiles(),
-                    self.layout(),
-                    "",
-                    Filter::Every,
-                    self.settings().sort_by,
-                );
-                default_selection(&shown, self.layout(), Some(link))?
-                    .id
-                    .clone()
+        link: Link,
+        mut answered: impl FnMut(Vec<Read>) -> Option<Answered>,
+    ) -> Delivered {
+        if self.layout().rule_for(&link.host()).is_some() {
+            self.reread();
+            while self.awaits(&link) {
+                let Some(answer) = answered(self.reads()) else {
+                    break;
+                };
+                self.take(answer);
             }
-        };
-        Some(self.launch(&profile, &opening(link), at, false))
+        }
+        self.deliver(link)
     }
 }
 

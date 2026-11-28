@@ -101,9 +101,8 @@ impl Picker {
             }
             Command::Clear => self.clear_query(window, cx),
             Command::Close => {
-                if self.may_close(cx) {
-                    window.remove_window();
-                }
+                self.close();
+                window.remove_window();
             }
             Command::Settings => {
                 self.menu = None;
@@ -255,9 +254,8 @@ impl Picker {
                 if request.link.is_some() {
                     self.link = None;
                 }
-                if closes_after_start(request, self.session.settings().close_after_launch)
-                    && self.may_close(cx)
-                {
+                if closes_after_start(request, self.session.settings().close_after_launch) {
+                    self.close();
                     window.remove_window();
                 }
             }

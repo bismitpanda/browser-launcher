@@ -12,11 +12,12 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
-use std::{fs, io, mem, slice, thread};
+use std::{fmt, fs, io, mem, slice, thread};
 
 use redb::{
-    Builder, ConcurrencyMode, Database, DatabaseError, Key, ReadTransaction, ReadableDatabase,
-    ReadableTable, StorageError, TableDefinition, TableError, TableHandle, Value, WriteTransaction,
+    Builder, ConcurrencyMode, Database, DatabaseError, Key, ReadOnlyDatabase, ReadTransaction,
+    ReadableDatabase, ReadableTable, StorageError, TableDefinition, TableError, TableHandle,
+    TransactionError, Value, WriteTransaction,
 };
 use semver::{Comparator, Op, Version, VersionReq};
 use tempfile::TempDir;
@@ -203,13 +204,63 @@ enum State {
 
 #[derive(Debug)]
 struct Opened {
-    database: Database,
+    database: Handle,
+    dir: PathBuf,
     path: PathBuf,
     running: Version,
 }
 
+enum Handle {
+    Writable(Database),
+    Reading(ReadOnlyDatabase),
+}
+
+impl fmt::Debug for Handle {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Writable(database) => formatter.debug_tuple("Writable").field(database).finish(),
+            Self::Reading(_) => formatter.write_str("Reading"),
+        }
+    }
+}
+
+impl Handle {
+    fn begin_read(&self) -> Result<ReadTransaction, TransactionError> {
+        match self {
+            Self::Writable(database) => database.begin_read(),
+            Self::Reading(database) => database.begin_read(),
+        }
+    }
+
+    fn begin_write(&self) -> Result<WriteTransaction, TransactionError> {
+        match self {
+            Self::Writable(database) => database.begin_write(),
+            Self::Reading(_) => Err(TransactionError::Storage(StorageError::Unsupported)),
+        }
+    }
+
+    fn load(&self, path: &Path, running: &Version) -> Result<Kept, StoreError> {
+        match self {
+            Self::Writable(database) => load(database, path, running),
+            Self::Reading(database) => load(database, path, running),
+        }
+    }
+}
+
 impl State {
-    fn open(&self) -> Result<&Opened, EditError> {
+    fn writable(&mut self) -> Result<&Opened, EditError> {
+        if let Self::Open(opened) = self
+            && let Handle::Reading(_) = opened.database
+        {
+            match written_at(&opened.dir, &opened.path, &opened.running) {
+                Ok(database) => opened.database = Handle::Writable(database),
+                Err(failure) => {
+                    let failure = Arc::new(failure);
+                    *self = Self::Stopped(Arc::clone(&failure));
+                    return Err(EditError::Unavailable(failure));
+                }
+            }
+        }
         match self {
             Self::Open(opened) => Ok(opened),
             Self::Failed(failure) | Self::Stopped(failure) => {
@@ -235,10 +286,24 @@ impl Store {
         Self::open_as(directories, env!("CARGO_PKG_VERSION"), MIGRATIONS)
     }
 
+    pub fn open_reading(directories: &impl Directories) -> Self {
+        Self::open_with(
+            directories,
+            env!("CARGO_PKG_VERSION"),
+            MIGRATIONS,
+            &mut |from, to| fs::copy(from, to),
+            Access::Reading,
+        )
+    }
+
     fn open_as(directories: &impl Directories, running: &str, migrations: &[Migration]) -> Self {
-        Self::open_with(directories, running, migrations, &mut |from, to| {
-            fs::copy(from, to)
-        })
+        Self::open_with(
+            directories,
+            running,
+            migrations,
+            &mut |from, to| fs::copy(from, to),
+            Access::Writing,
+        )
     }
 
     fn open_with(
@@ -246,10 +311,11 @@ impl Store {
         running: &str,
         migrations: &[Migration],
         copying: Copying<'_>,
+        access: Access,
     ) -> Self {
         let (launcher_dir, opened) = match directories.launcher_dir() {
             Ok(launcher_dir) => {
-                let opened = open_database(&launcher_dir, running, migrations, copying);
+                let opened = open_database(&launcher_dir, running, migrations, copying, access);
                 (Some(launcher_dir), opened)
             }
             Err(source) => (
@@ -313,7 +379,7 @@ impl Store {
         let State::Open(opened) = &self.state else {
             return;
         };
-        match load(&opened.database, &opened.path, &opened.running) {
+        match opened.database.load(&opened.path, &opened.running) {
             Ok(Kept { layout, settings }) => {
                 self.learn(named_in(&layout));
                 self.layout = layout;
@@ -418,12 +484,42 @@ impl Store {
         })
     }
 
+    pub fn forget_rule(
+        &mut self,
+        host: &Host,
+        catalog: &BTreeSet<ProfileId>,
+        read_whole: &BTreeSet<PathBuf>,
+    ) -> Result<(), EditError> {
+        self.change_layout_where(
+            catalog,
+            read_whole,
+            &mut || (),
+            |layout| {
+                let mut forgotten = layout.clone();
+                forgotten.rules.retain(|rule| rule.host != *host);
+                Ok((forgotten, ()))
+            },
+            |held| held.rule_for(host).is_some(),
+        )
+    }
+
     fn change_layout<T>(
         &mut self,
         catalog: &BTreeSet<ProfileId>,
         read_whole: &BTreeSet<PathBuf>,
         meanwhile: Meanwhile<'_>,
         step: impl Fn(&Layout) -> Result<(Layout, T), EditError>,
+    ) -> Result<T, EditError> {
+        self.change_layout_where(catalog, read_whole, meanwhile, step, |_| false)
+    }
+
+    fn change_layout_where<T>(
+        &mut self,
+        catalog: &BTreeSet<ProfileId>,
+        read_whole: &BTreeSet<PathBuf>,
+        meanwhile: Meanwhile<'_>,
+        step: impl Fn(&Layout) -> Result<(Layout, T), EditError>,
+        held_changes: impl Fn(&Layout) -> bool,
     ) -> Result<T, EditError> {
         let (shown, known) = (&self.shown, &self.known);
         let (edited, (made, held)) = edit_in(
@@ -438,7 +534,7 @@ impl Store {
                 let reconciled = without_browsers_names(&reconcile(held, &kept, read_whole), shown);
                 let (edited, made) = step(&reconciled)?;
                 Ok(Edited {
-                    changed: edited != reconciled,
+                    changed: edited != reconciled || held_changes(held),
                     value: edited,
                     made: (made, named),
                 })
@@ -613,7 +709,7 @@ fn edit_in<P: Part, T>(
     step: impl Fn(&P) -> Result<Edited<P, T>, EditError>,
     meanwhile: Meanwhile<'_>,
 ) -> Result<(P, T), EditError> {
-    let opened = state.open()?;
+    let opened = state.writable()?;
     let failed = |source: redb::Error| EditError::Write {
         path: opened.path.clone(),
         source,
@@ -693,11 +789,18 @@ fn named_in(layout: &Layout) -> BTreeSet<ProfileId> {
         .collect()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Writing,
+    Reading,
+}
+
 fn open_database(
     launcher_dir: &Path,
     running: &str,
     migrations: &[Migration],
     copying: Copying<'_>,
+    access: Access,
 ) -> Result<(Opened, Kept), StoreError> {
     let running = Version::parse(running).map_err(|source| StoreError::LauncherVersion {
         version: running.to_owned(),
@@ -708,32 +811,78 @@ fn open_database(
         source,
     })?;
     let path = launcher_dir.join(DATABASE_FILE);
-    let scratch = scratch_in(launcher_dir)?;
-    // NOTE: An open writes to the file and can panic on damaged pages, so a checked copy goes first.
-    let migrating = checked_copy(
-        &path,
-        &scratch.path().join(DATABASE_FILE),
-        &running,
-        migrations,
-        copying,
-    )?;
-    drop(scratch);
-    let database = Builder::new()
-        .set_concurrency_mode(ConcurrencyMode::MultiWriter)
-        .create(&path)
-        .map_err(|error| open_failure(&path, error))?;
-    if migrating {
-        migrate(&database, &path, &running, migrations)?;
-    }
-    let kept = load(&database, &path, &running)?;
+    let migrating = accepted(launcher_dir, &path, &running, migrations, copying)?;
+    let reading = if access == Access::Reading && !migrating && path.exists() {
+        read_only(&path)?
+    } else {
+        None
+    };
+    let database = match reading {
+        Some(database) => Handle::Reading(database),
+        None => Handle::Writable(writable(&path, &running, migrations, migrating)?),
+    };
+    let kept = database.load(&path, &running)?;
     Ok((
         Opened {
             database,
+            dir: launcher_dir.to_path_buf(),
             path,
             running,
         },
         kept,
     ))
+}
+
+fn accepted(
+    launcher_dir: &Path,
+    path: &Path,
+    running: &Version,
+    migrations: &[Migration],
+    copying: Copying<'_>,
+) -> Result<bool, StoreError> {
+    let scratch = scratch_in(launcher_dir)?;
+    // NOTE: An open writes to the file and can panic on damaged pages, so a checked copy goes first.
+    checked_copy(
+        path,
+        &scratch.path().join(DATABASE_FILE),
+        running,
+        migrations,
+        copying,
+    )
+}
+
+fn read_only(path: &Path) -> Result<Option<ReadOnlyDatabase>, StoreError> {
+    match Builder::new()
+        .set_concurrency_mode(ConcurrencyMode::MultiWriter)
+        .open_read_only(path)
+    {
+        Ok(database) => Ok(Some(database)),
+        Err(DatabaseError::RepairAborted) => Ok(None),
+        Err(error) => Err(open_failure(path, error)),
+    }
+}
+
+fn writable(
+    path: &Path,
+    running: &Version,
+    migrations: &[Migration],
+    migrating: bool,
+) -> Result<Database, StoreError> {
+    let database = Builder::new()
+        .set_concurrency_mode(ConcurrencyMode::MultiWriter)
+        .create(path)
+        .map_err(|error| open_failure(path, error))?;
+    if migrating {
+        migrate(&database, path, running, migrations)?;
+    }
+    Ok(database)
+}
+
+fn written_at(launcher_dir: &Path, path: &Path, running: &Version) -> Result<Database, StoreError> {
+    let migrating = accepted(launcher_dir, path, running, MIGRATIONS, &mut |from, to| {
+        fs::copy(from, to)
+    })?;
+    writable(path, running, MIGRATIONS, migrating)
 }
 
 fn scratch_in(launcher_dir: &Path) -> Result<TempDir, StoreError> {
@@ -913,7 +1062,11 @@ fn open_failure(path: &Path, error: DatabaseError) -> StoreError {
     }
 }
 
-fn load(database: &Database, path: &Path, running: &Version) -> Result<Kept, StoreError> {
+fn load(
+    database: &impl ReadableDatabase,
+    path: &Path,
+    running: &Version,
+) -> Result<Kept, StoreError> {
     let read = || -> Result<Kept, Unread> {
         let transaction = database.begin_read().map_err(redb::Error::from)?;
         judged_in(&transaction, path, running)?;
