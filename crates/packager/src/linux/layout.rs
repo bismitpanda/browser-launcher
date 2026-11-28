@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use browser_launcher_core::identity::{APP_ID, PROGRAM};
+use browser_launcher_core::identity::{APP_ID, CLI_PROGRAM, PROGRAM};
 
 use crate::launcher::{ICON_SIZES, LICENSE_FILE, LauncherFiles};
 use crate::linux::desktop_entry::desktop_entry;
@@ -11,6 +11,11 @@ const DIR_MODE: u32 = 0o755;
 #[must_use]
 pub fn program_path() -> String {
     format!("/usr/bin/{PROGRAM}")
+}
+
+#[must_use]
+pub fn cli_program_path() -> String {
+    format!("/usr/bin/{CLI_PROGRAM}")
 }
 
 #[must_use]
@@ -34,6 +39,7 @@ pub fn stage_linux(launcher: &LauncherFiles, root: &Path) -> Result<Vec<String>,
         Ok::<(), ToolError>(())
     };
     put(&launcher.program, program_path(), PROGRAM_MODE)?;
+    put(&launcher.cli_program, cli_program_path(), PROGRAM_MODE)?;
     for size in ICON_SIZES {
         put(
             &launcher.icon(size),

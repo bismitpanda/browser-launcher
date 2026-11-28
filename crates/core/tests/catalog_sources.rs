@@ -1,11 +1,13 @@
 use std::io;
 use std::path::PathBuf;
 
-use browser_launcher_core::catalog::{Source, sources};
+use browser_launcher_core::catalog::{Origin, Source, sources};
 use browser_launcher_core::icon::{Icon, IconKind};
 use browser_launcher_core::installed::{Command, Identifier, Installation, Listing};
 use browser_launcher_core::locate::Directories;
-use browser_launcher_core::table::{BrowserEntry, Family, LaunchArguments, ProfileSelector};
+use browser_launcher_core::table::{
+    BrowserEntry, Family, LaunchArguments, ProfileSelector, Sandbox,
+};
 
 struct ReadingFolders(Vec<(&'static str, Identifier, Vec<PathBuf>)>);
 
@@ -92,6 +94,7 @@ fn source(
     launch: LaunchArguments,
     program: &str,
     data_dir: &str,
+    origin: Origin,
 ) -> Source {
     Source {
         browser: browser.to_owned(),
@@ -100,6 +103,15 @@ fn source(
         command: command(program),
         data_dir: PathBuf::from(data_dir),
         icon: None,
+        origin,
+    }
+}
+
+const fn listed(sandbox: Option<Sandbox>, place: usize) -> Origin {
+    Origin::Listed {
+        id: "firefox",
+        sandbox,
+        place,
     }
 }
 
@@ -118,14 +130,16 @@ fn a_known_installation_becomes_one_source_per_folder_its_install_kind_reads() {
                 Family::Firefox,
                 FIREFOX,
                 "/opt/wolfsbane/wolfsbane",
-                "/srv/wren/.mozilla/firefox"
+                "/srv/wren/.mozilla/firefox",
+                listed(None, 0)
             ),
             source(
                 "Wolfsbane",
                 Family::Firefox,
                 FIREFOX,
                 "/opt/wolfsbane/wolfsbane",
-                "/srv/wren/.mozilla/firefox-esr"
+                "/srv/wren/.mozilla/firefox-esr",
+                listed(None, 1)
             ),
         ]
     );
@@ -177,7 +191,8 @@ fn a_known_installation_reads_the_folders_of_the_identifier_it_was_matched_throu
             Family::Firefox,
             FIREFOX,
             "/usr/bin/flatpak",
-            "/srv/wren/.var/app/firefox"
+            "/srv/wren/.var/app/firefox",
+            listed(Some(Sandbox::Flatpak), 0)
         )]
     );
 }
@@ -217,7 +232,8 @@ fn an_unlisted_installation_becomes_one_source_with_its_family_its_familys_launc
             Family::Chromium,
             CHROMIUM,
             "/opt/thornbury/thornbury",
-            "/srv/wren/.config/thornbury"
+            "/srv/wren/.config/thornbury",
+            Origin::Unlisted
         )]
     );
 }
@@ -320,5 +336,74 @@ fn an_unlisted_firefox_family_installation_is_started_with_the_firefox_familys_a
     assert_eq!(
         found.iter().map(|source| source.launch).collect::<Vec<_>>(),
         [FIREFOX]
+    );
+}
+
+#[test]
+fn a_folder_of_an_install_kind_that_holds_several_is_placed_where_the_table_lists_it() {
+    let through = Identifier::ExecutableName("librewolf");
+    let directories = ReadingFolders(vec![(
+        "librewolf",
+        through,
+        vec![
+            PathBuf::from("/srv/wren/.librewolf"),
+            PathBuf::from("/srv/wren/.config/librewolf/librewolf"),
+        ],
+    )]);
+
+    let found = sources(
+        [installation(
+            "Wolfsbane",
+            "/usr/bin/librewolf",
+            Listing::Known {
+                id: "librewolf",
+                through,
+            },
+        )],
+        &directories,
+    );
+
+    assert_eq!(
+        found
+            .into_iter()
+            .map(|source| source.origin)
+            .collect::<Vec<_>>(),
+        [
+            Origin::Listed {
+                id: "librewolf",
+                sandbox: None,
+                place: 1
+            },
+            Origin::Listed {
+                id: "librewolf",
+                sandbox: None,
+                place: 0
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_snap_installation_carries_its_sandbox_in_its_origin() {
+    let through = Identifier::DesktopId("firefox_firefox.desktop");
+    let directories = ReadingFolders(vec![(
+        "firefox",
+        through,
+        vec![PathBuf::from(
+            "/srv/wren/snap/firefox/common/.mozilla/firefox",
+        )],
+    )]);
+
+    let found = sources(
+        [known("Wolfsbane", "/snap/bin/firefox", through)],
+        &directories,
+    );
+
+    assert_eq!(
+        found
+            .into_iter()
+            .map(|source| source.origin)
+            .collect::<Vec<_>>(),
+        [listed(Some(Sandbox::Snap), 0)]
     );
 }

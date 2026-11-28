@@ -14,6 +14,7 @@ pub mod limits;
 pub mod locate;
 pub mod order;
 pub mod picture;
+pub mod reference;
 pub mod session;
 pub mod settings;
 pub mod store;

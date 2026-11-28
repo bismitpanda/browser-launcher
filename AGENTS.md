@@ -7,6 +7,7 @@
 - **browser-launcher is a desktop picker for browser profiles on Linux, macOS and Windows, in Rust with a GPUI interface through `gpui-kit`.**
   - It reads the profiles of every installed browser from that browser's own files, shows them as one grid with search, folders and pins, and starts the chosen browser in the chosen profile.
 - **It registers with the system as a web browser**, so a link opened anywhere goes to the profile the person picks ([instance.md](agent-docs/instance.md)).
+- **A second program, `blauncher`, ships beside it in every package**: a command line that reads and edits the same arrangement and settings and opens profiles, through the same store and session code ([cli.md](agent-docs/cli.md)).
 - **Its own arrangement and settings live in one database of its own** ([store.md](agent-docs/store.md)). **A browser's files are only ever read.**
 - **Two browser families, each with one reader**: Chromium ([chromium.md](agent-docs/chromium.md)) and Firefox ([firefox.md](agent-docs/firefox.md)); how a browser is found is in [browsers.md](agent-docs/browsers.md).
 - **Outside the scope**: creating, renaming, reordering or deleting a browser's profiles, which stay in the browser's own interface; syncing the arrangement between machines; a tray icon, a background process, a file watcher and starting at login. The launcher is opened, used and dismissed, and a link that arrives starts it for that one choice.
@@ -55,7 +56,7 @@ cargo deny check
 - **Add with `cargo add -p <crate>`, remove with `cargo rm`; never edit a dependency block by hand.** `Cargo.lock` is committed.
 - **A new dependency's licence is checked for GPL-3.0-or-later compatibility and added to `deny.toml`'s `allow` in the same change**, which allows only the licences the graph holds ([toolchain.md](agent-docs/toolchain.md)).
 - **`gpui-kit` is pinned exactly, as `=<version>`, and moves alone with what the move forces** ([toolchain.md](agent-docs/toolchain.md)).
-- **`serde_json` reads a Chromium browser's `Local State` and a Firefox-family profile's `signedInUser.json` and nothing else; `rusqlite` with `bundled` reads a Firefox-family browser's `Profile Groups` database and nothing else.**
+- **`serde_json` reads a Chromium browser's `Local State` and a Firefox-family profile's `signedInUser.json`, and writes `blauncher`'s `--json` output, and nothing else; `rusqlite` with `bundled` reads a Firefox-family browser's `Profile Groups` database and nothing else.**
 - **Facts about a crate come from its documentation or source**, GPUI's from the pinned version ([toolchain.md](agent-docs/toolchain.md)).
 
 ## Layout
@@ -65,6 +66,7 @@ cargo deny check
 | `crates/core`     | `browser-launcher-core`                              | Pure logic: models, readers, table, catalog, launch and its limits, store, session, single instance |
 | `crates/platform` | `browser-launcher-platform`                          | One module per system implementing `core`'s traits, beside what they share          |
 | `crates/app`      | `browser-launcher-app`, binary `browser-launcher`    | The GPUI window and the wiring between `core` and `platform`                         |
+| `crates/cli`      | `browser-launcher-cli`, binary `blauncher`           | The command line: its arguments, its output and the wiring between `core` and `platform` |
 | `crates/packager` | `browser-launcher-packager`, binary of the same name | The installers: each format's own tool run on a launcher already built               |
 
 Where new code goes, in order:
@@ -72,6 +74,7 @@ Where new code goes, in order:
 1. Pure logic goes in `core`. `core` holds no `cfg(target_os)` and no `std::os`, tests included, calls no operating system API and does not depend on `gpui-kit`, so every test in it runs headless on any machine.
 2. Code that differs by operating system goes in `platform`, behind a trait `core` or `app` names. A capability one system cannot offer returns an error naming the reason; it never falls back silently or reports success.
 3. Code that draws or handles input goes in `app`, which names an operating system only for the Windows program ([packaging.md](agent-docs/packaging.md)).
+   Code that reads `blauncher`'s command line or prints its results goes in `cli`, which names no operating system outside its tests.
 4. Code that builds an installer goes in `packager`, a build tool no other crate depends on. It names an operating system where a format needs it.
 
 ## Code
@@ -116,6 +119,7 @@ Where new code goes, in order:
 | [session.md](agent-docs/session.md)     | refresh, edits and launches through the session, the view                               |
 | [launch.md](agent-docs/launch.md)       | the argument list, the link type, the system's path limits, the detached start          |
 | [instance.md](agent-docs/instance.md)   | the single-instance claim, requests, closing, links arriving                            |
+| [cli.md](agent-docs/cli.md)             | `blauncher`: references, what a command reads and writes and in what order, JSON, limits |
 | [window.md](agent-docs/window.md)       | the app's modules, UI library traps, the views, geometry, running the launcher off-screen |
 | [packaging.md](agent-docs/packaging.md) | formats, registration and identifiers, Linux dependencies, icons, the release workflow  |
 

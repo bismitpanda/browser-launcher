@@ -57,6 +57,14 @@ impl Layout {
     }
 
     #[must_use]
+    pub fn folder_named(&self, name: &str) -> Option<&Folder> {
+        let folded = name.trim().to_lowercase();
+        self.folders
+            .iter()
+            .find(|folder| folder.name.to_lowercase() == folded)
+    }
+
+    #[must_use]
     pub fn folder_of(&self, profile: &ProfileId) -> Option<&Folder> {
         self.filed.get(profile).and_then(|&id| self.folder(id))
     }

@@ -12,7 +12,7 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
-use std::{fs, io, mem, thread};
+use std::{fs, io, mem, slice, thread};
 
 use redb::{
     Builder, ConcurrencyMode, Database, DatabaseError, Key, ReadTransaction, ReadableDatabase,
@@ -342,23 +342,36 @@ impl Store {
         catalog: &BTreeSet<ProfileId>,
         read_whole: &BTreeSet<PathBuf>,
     ) -> Result<&Layout, EditError> {
-        self.edit_layout_with(edit, catalog, read_whole, &mut || ())
+        self.edit_layout_with(slice::from_ref(edit), catalog, read_whole, &mut || ())
+    }
+
+    pub fn edit_layout_all(
+        &mut self,
+        edits: &[Edit],
+        catalog: &BTreeSet<ProfileId>,
+        read_whole: &BTreeSet<PathBuf>,
+    ) -> Result<&Layout, EditError> {
+        self.edit_layout_with(edits, catalog, read_whole, &mut || ())
     }
 
     fn edit_layout_with(
         &mut self,
-        edit: &Edit,
+        edits: &[Edit],
         catalog: &BTreeSet<ProfileId>,
         read_whole: &BTreeSet<PathBuf>,
         meanwhile: Meanwhile<'_>,
     ) -> Result<&Layout, EditError> {
         self.change_layout(catalog, read_whole, meanwhile, |layout| {
-            if let Some(profile) = edit.profile() {
-                layout_tables::key(profile).ok_or_else(|| EditError::ProfileNotUnicode {
-                    profile: profile.clone(),
-                })?;
+            let mut edited = layout.clone();
+            for edit in edits {
+                if let Some(profile) = edit.profile() {
+                    layout_tables::key(profile).ok_or_else(|| EditError::ProfileNotUnicode {
+                        profile: profile.clone(),
+                    })?;
+                }
+                edited = edited.apply(edit, catalog)?;
             }
-            Ok((layout.apply(edit, catalog)?, ()))
+            Ok((edited, ()))
         })?;
         Ok(&self.layout)
     }
@@ -434,15 +447,24 @@ impl Store {
     }
 
     pub fn edit_settings(&mut self, edit: &SettingsEdit) -> Result<&Settings, EditError> {
-        self.edit_settings_with(edit, &mut || ())
+        self.edit_settings_with(slice::from_ref(edit), &mut || ())
+    }
+
+    pub fn edit_settings_all(&mut self, edits: &[SettingsEdit]) -> Result<&Settings, EditError> {
+        self.edit_settings_with(edits, &mut || ())
     }
 
     fn edit_settings_with(
         &mut self,
-        edit: &SettingsEdit,
+        edits: &[SettingsEdit],
         meanwhile: Meanwhile<'_>,
     ) -> Result<&Settings, EditError> {
-        self.change_settings(meanwhile, |settings| Ok((settings.apply(edit)?, ())))?;
+        self.change_settings(meanwhile, |settings| {
+            let edited = edits
+                .iter()
+                .try_fold(settings.clone(), |edited, edit| edited.apply(edit))?;
+            Ok((edited, ()))
+        })?;
         Ok(&self.settings)
     }
 

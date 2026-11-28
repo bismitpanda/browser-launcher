@@ -11,7 +11,7 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
-use std::{iter, mem};
+use std::{iter, mem, slice};
 
 pub use self::adding::{Adding, Check, Checked};
 pub use self::arrival::{Asking, Delivered, Opening, Unruled};
@@ -158,6 +158,21 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
     #[must_use]
     pub fn browsers(&self) -> &[Browser] {
         &self.browsers
+    }
+
+    #[must_use]
+    pub fn sources(&self) -> Vec<&Source> {
+        self.shelves
+            .iter()
+            .filter_map(|held| held.answer.as_ref())
+            .flat_map(|got| got.folders.iter().filter(|folder| folder.counted))
+            .map(|folder| &folder.source)
+            .collect()
+    }
+
+    #[must_use]
+    pub fn directories(&self) -> &D {
+        &self.directories
     }
 
     #[must_use]
@@ -332,10 +347,14 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
     }
 
     pub fn edit_layout(&mut self, edit: &Edit) -> Result<(), SessionError> {
+        self.edit_layout_all(slice::from_ref(edit))
+    }
+
+    pub fn edit_layout_all(&mut self, edits: &[Edit]) -> Result<(), SessionError> {
         let catalog = self.catalog();
         let edited = self
             .store
-            .edit_layout(edit, &catalog, &self.read_whole)
+            .edit_layout_all(edits, &catalog, &self.read_whole)
             .map(drop);
         self.unsettle_unseen();
         edited?;
@@ -576,11 +595,27 @@ where
             }
             return Ok(());
         }
-        for path in edit.paths() {
-            path_fits(&self.starter, path)?;
+        self.edit_settings_all(slice::from_ref(edit))
+    }
+
+    pub fn edit_settings_all(&mut self, edits: &[SettingsEdit]) -> Result<(), SessionError> {
+        for edit in edits {
+            if let SettingsEdit::AddBrowser {
+                executable,
+                data_dir,
+                icon,
+            } = edit
+            {
+                self.check_added(executable, data_dir, icon.as_deref())
+                    .run()
+                    .verdict()?;
+            }
+            for path in edit.paths() {
+                path_fits(&self.starter, path)?;
+            }
         }
         let added = self.store.settings().added.clone();
-        if self.store.edit_settings(edit)?.added != added {
+        if self.store.edit_settings_all(edits)?.added != added {
             self.shelve(Asked::New);
         }
         Ok(())

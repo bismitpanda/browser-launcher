@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use browser_launcher_core::catalog::{Profile, ProfileId};
 use browser_launcher_core::installed::Command;
 use browser_launcher_core::launch::{
-    LONGEST_LINK, LaunchRequest, Link, LinkError, StartError, Starter, arguments, launch, shortened,
+    Host, HostError, LONGEST_LINK, LaunchRequest, Link, LinkError, StartError, Starter, arguments,
+    launch, shortened,
 };
 use browser_launcher_core::limits::{Limits, SystemLimits};
 use browser_launcher_core::picture::{ArgbColor, Drawing, Paint, Picture};
@@ -592,5 +593,52 @@ fn an_address_host_is_shown_as_it_is_kept() {
         ("https://192.0.2.10/tide", "192.0.2.10"),
     ] {
         assert_eq!(link(text).host().unicode(), shown, "{text}");
+    }
+}
+
+#[test]
+fn a_site_is_read_as_the_host_a_link_to_it_carries() {
+    let typed: Host = "Ledger.Larchmere.Example".parse().unwrap();
+
+    assert_eq!(
+        typed,
+        link("https://ledger.larchmere.example/accounts").host()
+    );
+}
+
+#[test]
+fn a_site_in_letters_of_another_script_is_read_as_the_host_its_link_carries() {
+    let typed: Host = "bücher.larchmere.example".parse().unwrap();
+
+    assert_eq!(typed.as_str(), "xn--bcher-kva.larchmere.example");
+}
+
+#[test]
+fn a_site_written_as_an_address_in_brackets_is_read_as_the_host_its_link_carries() {
+    let typed: Host = "[2001:DB8::7]".parse().unwrap();
+
+    assert_eq!(typed, link("https://[2001:db8::7]/ledger").host());
+}
+
+#[test]
+fn a_site_with_a_scheme_a_path_a_port_or_a_space_is_refused() {
+    for text in [
+        "",
+        "https://ledger.larchmere.example",
+        "ledger.larchmere.example/accounts",
+        "ledger.larchmere.example:8443",
+        "ledger.larchmere.example:443",
+        "[2001:db8::7]:80",
+        "ossian@ledger.larchmere.example",
+        "ledger larchmere.example",
+        "ledger.larchmere.example?q=1",
+    ] {
+        assert_eq!(
+            text.parse::<Host>(),
+            Err(HostError::NotASite {
+                text: text.to_owned()
+            }),
+            "{text:?}"
+        );
     }
 }

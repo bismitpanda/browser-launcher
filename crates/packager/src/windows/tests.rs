@@ -6,7 +6,7 @@ use super::*;
 use crate::formats::nsis::Options;
 use crate::launcher::{LICENSE_FILE, LauncherFiles, WINDOWS_ICON};
 
-const NSIS_MACROS: [&str; 1] = ["GetSize"];
+const NSIS_MACROS: [&str; 6] = ["GetSize", "If", "ElseIf", "AndIf", "OrIf", "EndIf"];
 
 fn target() -> Target {
     Target::parse("x86_64-pc-windows-msvc").unwrap()
@@ -89,7 +89,7 @@ fn written_values() -> Vec<(String, String)> {
 #[test]
 fn the_browser_registration_writes_the_class_the_client_its_capabilities_and_the_application() {
     assert_eq!(
-        section("Browser registration"),
+        section("-Browser registration"),
         r#"  WriteRegStr HKCU "Software\Classes\BrowserLauncherURL" "" "Browser Launcher link"
   WriteRegStr HKCU "Software\Classes\BrowserLauncherURL\DefaultIcon" "" "$INSTDIR\browser-launcher.ico,0"
   WriteRegStr HKCU "Software\Classes\BrowserLauncherURL\shell\open\command" "" '"$INSTDIR\browser-launcher.exe" "%1"'
@@ -109,7 +109,7 @@ fn the_browser_registration_writes_the_class_the_client_its_capabilities_and_the
 
 #[test]
 fn the_uninstall_entry_links_to_the_project_url() {
-    assert!(section("Install").contains(
+    assert!(section("-Install").contains(
         r#"  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Browser Launcher" "URLInfoAbout" "https://kestrel.example/launcher"
 "#
     ));
@@ -184,6 +184,7 @@ fn the_uninstaller_removes_every_file_the_installer_places() {
     let uninstall = section("Uninstall");
     for name in [
         program_name(&target()).as_str(),
+        "blauncher.exe",
         LICENSE_FILE,
         "FONT-LICENSE-OFL.txt",
         "CHROMIUM-LICENSE-BSD.txt",
@@ -222,6 +223,7 @@ fn read_u32(bytes: &[u8], at: usize) -> usize {
 fn the_committed_icon_file_holds_each_rendered_png_whole_at_each_windows_size() {
     let launcher = LauncherFiles {
         program: Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+        cli_program: Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
         target_triple: String::new(),
         root: Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
     };
@@ -252,4 +254,118 @@ fn the_committed_icon_file_holds_each_rendered_png_whole_at_each_windows_size() 
     }
     assert_eq!(end, file.len());
     assert_eq!(sizes, [16, 24, 32, 48, 64, 128, 256]);
+}
+
+fn function(name: &str) -> String {
+    let start = format!("Function {name}\n");
+    let body = NSIS_SCRIPT.split(&start).nth(1).unwrap();
+    expanded(body.split("FunctionEnd").next().unwrap())
+}
+
+#[test]
+fn the_command_line_program_is_installed_beside_the_launcher() {
+    let defined = defined(&options(None));
+    assert_eq!(
+        (
+            defined.get("CLI_PROGRAM").map(String::as_str),
+            defined.get("CLI_NAME").map(String::as_str)
+        ),
+        (Some("blauncher.exe"), Some("blauncher"))
+    );
+}
+
+#[test]
+fn adding_the_command_line_to_path_is_an_item_ticked_by_default_on_a_page_of_its_own() {
+    let pages: Vec<&str> = NSIS_SCRIPT
+        .lines()
+        .filter_map(|line| line.strip_prefix("!insertmacro MUI_PAGE_"))
+        .collect();
+    let items: Vec<String> = expanded(NSIS_SCRIPT)
+        .lines()
+        .filter_map(|line| line.strip_prefix("Section \""))
+        .map(|rest| rest.split('"').next().unwrap().to_owned())
+        .collect();
+
+    assert_eq!(
+        (pages, items, section("Add ${CLI_NAME} to PATH")),
+        (
+            vec![
+                "WELCOME",
+                "LICENSE \"${LICENSE_FILE}\"",
+                "DIRECTORY",
+                "COMPONENTS",
+                "INSTFILES",
+                "FINISH"
+            ],
+            vec![
+                "-Install".to_owned(),
+                "-Browser registration".to_owned(),
+                "Add blauncher to PATH".to_owned(),
+                "Uninstall".to_owned()
+            ],
+            "  Call AddToPath\n".to_owned()
+        )
+    );
+}
+
+#[test]
+fn the_path_is_read_and_written_through_the_system_plug_in_and_never_through_nsis_strings() {
+    let script = expanded(NSIS_SCRIPT);
+    let through_strings = script.lines().map(str::trim).filter(|line| {
+        line.contains("Environment")
+            && ["ReadReg", "WriteReg", "DeleteReg", "EnVar"]
+                .iter()
+                .any(|instruction| line.starts_with(instruction))
+    });
+
+    assert_eq!(through_strings.count(), 0);
+    for name in ["AddToPath", "un.RemoveFromPath"] {
+        let body = function(name);
+        assert!(
+            body.contains("System::Call 'advapi32::RegQueryValueExW(p r1, w \"Path\"")
+                && body.contains("System::Call 'advapi32::RegSetValueExW(p r1, w \"Path\""),
+            "{name} does not edit the Path value through the System plug-in"
+        );
+    }
+}
+
+#[test]
+fn only_the_per_user_path_is_edited() {
+    for name in ["AddToPath", "un.RemoveFromPath"] {
+        let body = function(name);
+        assert!(body.contains("(p 0x80000001, w \"Environment\""), "{name}");
+        assert!(!body.contains("0x80000002"), "{name}");
+    }
+}
+
+#[test]
+fn the_installer_records_the_folder_it_added_once_the_path_holds_it() {
+    let body = function("AddToPath");
+    let written = body.find("RegSetValueExW").unwrap();
+    let recorded = body
+        .find(r#"WriteRegStr HKCU "Software\Browser Launcher" "PathEntry" "$INSTDIR""#)
+        .unwrap();
+    let present = body
+        .find(r#"StrStrIW(p r6, w ";$INSTDIR;") p .r0'"#)
+        .unwrap();
+
+    assert!(present < written && written < recorded, "{body}");
+}
+
+#[test]
+fn the_uninstaller_takes_the_folder_out_of_path_only_when_the_installer_put_it_there() {
+    let body = function("un.RemoveFromPath");
+    let uninstall = section("Uninstall");
+
+    assert!(body.starts_with(
+        r#"  ReadRegStr $9 HKCU "Software\Browser Launcher" "PathEntry"
+  ${If} $9 == ""
+    Return
+  ${EndIf}
+"#
+    ));
+    assert!(
+        uninstall.starts_with("  Call un.RemoveFromPath\n")
+            && uninstall.contains(r#"DeleteRegKey HKCU "Software\Browser Launcher""#)
+    );
 }

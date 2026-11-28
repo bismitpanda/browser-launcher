@@ -1820,3 +1820,56 @@ fn a_name_of_a_profile_not_shown_is_kept_whatever_it_is() {
         layout
     );
 }
+
+fn name_edit(selector: &str, name: &str, browsers_name: &str) -> Edit {
+    Edit::Name {
+        profile: profile(selector),
+        name: name.to_owned(),
+        browsers_name: browsers_name.to_owned(),
+    }
+}
+
+#[test]
+fn a_name_edit_gives_the_profile_the_typed_name_without_the_spaces_around_it() {
+    let layout = applied(&[name_edit("p2", "  Night shift ", "Saltmarsh")]);
+
+    assert_eq!(layout.names, [named("p2", "Night shift")]);
+}
+
+#[test]
+fn a_name_edit_naming_the_browsers_own_name_drops_the_name_of_its_own() {
+    let before = with_names(&[("p2", "Day job"), ("p3", "Heron")]);
+
+    let layout = before
+        .apply(
+            &name_edit("p2", "Saltmarsh", "Saltmarsh"),
+            &catalog(&["p1", "p2", "p3"]),
+        )
+        .unwrap();
+
+    assert_eq!(layout.names, [named("p3", "Heron")]);
+}
+
+#[test]
+fn a_blank_name_edit_drops_the_name_of_its_own() {
+    let before = with_names(&[("p2", "Day job")]);
+
+    let layout = before
+        .apply(&name_edit("p2", " ", "Saltmarsh"), &catalog(&["p2"]))
+        .unwrap();
+
+    assert_eq!(layout.names, []);
+}
+
+#[test]
+fn a_name_edit_for_a_profile_the_catalog_does_not_hold_is_refused() {
+    assert_eq!(
+        refusal(
+            &Layout::default(),
+            &name_edit("p8", "Night shift", "Saltmarsh")
+        ),
+        LayoutError::NoSuchProfile {
+            profile: profile("p8")
+        }
+    );
+}

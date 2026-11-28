@@ -157,6 +157,7 @@ pub fn package(
     }
     let launcher = LauncherFiles {
         program: absolute(&launcher.program)?,
+        cli_program: absolute(&launcher.cli_program)?,
         target_triple: launcher.target_triple.clone(),
         root: absolute(&launcher.root)?,
     };

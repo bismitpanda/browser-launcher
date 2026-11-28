@@ -19,6 +19,7 @@ A browser's files are only ever read. The arrangement lives in a file of the lau
 - Start a browser in the chosen profile, or in a private window of it.
 - Act as the system's web browser: a link opened anywhere asks which profile it goes to, or opens at once, with no window, in the profile chosen to always open its site.
 - Raise the window that is already open when it is started a second time.
+- Do all of this from a command line too: `blauncher`, installed beside the launcher, lists, opens and arranges profiles, folders, site rules, browsers added by hand and the settings, and an open window shows each change at once.
 
 ## Browsers
 
@@ -43,6 +44,7 @@ A window opens on Wayland without `vulkan-validationlayers`.
 
 ```bash
 cargo run -p browser-launcher-app                        # run it
+cargo run -p browser-launcher-cli -- profile list        # run the command line
 cargo test --workspace                                   # tests
 cargo clippy --workspace --all-targets -- -D warnings    # lints
 cargo fmt --all                                          # format
@@ -66,6 +68,24 @@ Each release on GitHub carries the packages; `<version>` below is its number.
 
 An AppImage is not registered with the system by running it, so it is offered as a browser only once a tool that integrates AppImages has installed its desktop entry. The macOS app carries an ad-hoc signature only, so macOS refuses it the first time it is opened; allow it with Open Anyway under Privacy & Security in System Settings. The Windows installer is not signed, and SmartScreen may ask before it runs. Uninstall on Windows from Installed apps in Settings, which also removes the launcher's registration as a browser.
 
+## The command line
+
+`blauncher` reads and changes the same arrangement and settings as the window, with one shape for every command: `blauncher [--json] <noun> <verb>`, the thing acted on given by position and what it gets as a flag. `blauncher --help` and `blauncher <noun> --help` list them.
+
+```bash
+blauncher profile list work                       # the profiles matching "work"
+blauncher profile open chrome/Default --url https://example.org
+blauncher profile edit "Client: Tessel" --pin --folder Clients
+blauncher folder add --name Clients --icon briefcase
+blauncher rule set github.com --profile chrome/Work
+blauncher browser list
+blauncher settings --set theme=dark spacing=comfortable
+```
+
+A profile is named `browser/profile`: the browser as `blauncher browser list` shows it (`chrome`, or `chrome.flatpak` when Chrome is installed more than one way, `added.1` for a browser added by hand) and the profile by its key or a name only it has, ignoring case; a name alone works when one profile on the computer has it. `--json` prints the lists and the settings as JSON. It ends with status 0 when done, 1 when it refuses, saying why, and 2 when the command line is not understood.
+
+The deb, the rpm and the pacman package install it as `/usr/bin/blauncher`. The macOS app holds it as `Browser Launcher.app/Contents/MacOS/blauncher`, to be linked onto the `PATH` by hand. The AppImage runs it when started through a link named `blauncher`: `ln -s ~/Applications/browser-launcher_<version>_x86_64.AppImage ~/.local/bin/blauncher`. The Windows installer places `blauncher.exe` beside the launcher and offers to add that folder to the current user's `PATH`.
+
 ## Choosing it as the default browser
 
 Installing the launcher makes it one of the browsers the system offers; nothing sets it as the default. Choose it in the system's settings:
@@ -77,12 +97,13 @@ Installing the launcher makes it one of the browsers the system offers; nothing 
 ## Building the packages
 
 ```bash
-cargo build --release -p browser-launcher-app
+cargo build --release -p browser-launcher-app -p browser-launcher-cli
 cargo run -p browser-launcher-packager -- bundle --program target/release/browser-launcher \
+  --cli-program target/release/blauncher \
   --target-triple x86_64-unknown-linux-gnu --root . --out dist deb --packager "Name <name@example.org>"
 ```
 
-Each run builds one format: what every format takes comes after `bundle`, then the format's name and its own flags, which `bundle <format> --help` lists. The formats are `deb`, `rpm`, `pacman` and `appimage` on Linux, `app` and `dmg` on macOS and `nsis` on Windows, and `--program` names `browser-launcher.exe` on Windows.
+Each run builds one format: what every format takes comes after `bundle`, then the format's name and its own flags, which `bundle <format> --help` lists. The formats are `deb`, `rpm`, `pacman` and `appimage` on Linux, `app` and `dmg` on macOS and `nsis` on Windows, and `--program` and `--cli-program` name `browser-launcher.exe` and `blauncher.exe` on Windows.
 
 - The deb, the rpm and the pacman package need who packages them, `--packager "Name <address>"`, and write the project's address, the repository unless `--url` gives another; the rpm and the pacman package take `--revision`, 1 unless given.
 - The app and the disk image name the oldest macOS they run on, read from the program unless `--minimum-system-version` gives it; `--sign-identity` signs them with an identity from the keychain instead of the app's ad-hoc signature.
@@ -113,6 +134,7 @@ The browsers' own profile drawings, Mozilla's 28 avatars and Chromium's person-i
 | `crates/core`     | Profile models, parsers, the catalog and the launcher's files |
 | `crates/platform` | What Linux, macOS and Windows each do differently             |
 | `crates/app`      | The window, and the `browser-launcher` binary                 |
+| `crates/cli`      | The command line, and the `blauncher` binary                  |
 | `crates/packager` | The installers, and the `browser-launcher-packager` binary    |
 
 `AGENTS.md` holds the rules every change follows: the invariants, the code rules, testing and commits, with each part's detail in `agent-docs/`.

@@ -9,7 +9,7 @@ Where a profile's command and arguments come from is in [browsers.md](browsers.m
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Argument list    | `crates/core/src/launch.rs` → `arguments`, `launch`, `LaunchRequest`, `Starter`, `StartError`                                                                 |
 | Launch arguments | `crates/core/src/table/entry.rs` → `launch_arguments`, `LaunchArguments`, `ProfileSelector`; each entry's `launch` in `crates/core/src/table/known.rs`        |
-| Link             | `crates/core/src/launch/link.rs` → `Link`, `LinkParts`, `LinkError`, `LONGEST_LINK`, `shortened`, `printable`; `crates/core/src/launch.rs` → `Host`                                        |
+| Link             | `crates/core/src/launch/link.rs` → `Link`, `LinkParts`, `LinkError`, `LONGEST_LINK`, `shortened`, `printable`, `HostError`; `crates/core/src/launch.rs` → `Host`                                        |
 | System limits    | `crates/core/src/limits.rs` → `SystemLimits`, `Limits`, `path_fits`, `PathError`, `fitting`; each system's bounds beside its starter in `crates/platform/src/linux.rs`, `crates/platform/src/macos.rs` and `crates/platform/src/windows.rs` |
 | Detached start   | `crates/platform/src/start.rs` → `start_detached`; `crates/platform/src/unix.rs` → `UnixStarter`; `crates/platform/src/windows/starter.rs` → `WindowsStarter` |
 | Opening a folder | `crates/core/src/launch.rs` → `FolderOpener`, `OpenFolderError`; `crates/platform/src/linux.rs` → `LinuxOpener`; `crates/platform/src/macos.rs` → `MacosOpener`; `crates/platform/src/windows/starter.rs` → `WindowsOpener` |
@@ -30,7 +30,7 @@ Where a profile's command and arguments come from is in [browsers.md](browsers.m
 - **A link splits into its scheme, its host, its port and the rest, leaving out any user name and password** (`Link::parts`), which the window draws apart ([window.md](window.md)); the browser receives the whole link.
 - **A refused text is escaped for showing, whole, by `printable`**, and the window quotes and cuts it to the room it has.
 - **A link's site is its exact host as the parser gives it** (`Link::host`): lower case, international names in their ASCII form, an IPv6 address in brackets, and no scheme, user, port or path, so `mail.google.com` and `docs.google.com` are two sites.
-  - A `Host` is built only from a link or read back from the launcher's database, where site rules and the last profile for a site are kept by it ([store.md](store.md)).
+  - A `Host` is built only from a link, from a site typed into `blauncher` and read as the host of a link to it (`Host::from_str`, [cli.md](cli.md)), or read back from the launcher's database, where site rules and the last profile for a site are kept by it ([store.md](store.md)).
 - **`start_detached` carries the detach invariant of [AGENTS.md](../AGENTS.md) on each system**: on Linux and macOS the browser leads a process group of its own (`process_group(0)`); on Windows it gets `DETACHED_PROCESS` and `CREATE_NEW_PROCESS_GROUP`, so it opens no console.
 - **A folder is opened by starting the system's own opener detached, with the folder as its one argument** (`FolderOpener`): `xdg-open` found on `PATH` on Linux, `/usr/bin/open` on macOS, `explorer.exe` in the Windows folder on Windows.
   - A Linux with no `xdg-open` on `PATH` is refused as `NoOpener`, naming the program, and the window shows the reason in place.

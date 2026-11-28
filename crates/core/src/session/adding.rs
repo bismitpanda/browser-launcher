@@ -78,6 +78,12 @@ impl<D: Directories, I: InstalledBrowsers> Check<D, I> {
     }
 }
 
+impl Checked {
+    pub(super) fn verdict(self) -> Result<CheckedBrowser, SessionError> {
+        self.verdict
+    }
+}
+
 impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
     pub fn check_added(
         &self,

@@ -759,6 +759,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "browser-launcher-cli"
+version = "0.1.0"
+dependencies = [
+ "browser-launcher-core",
+ "browser-launcher-platform",
+ "clap",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "browser-launcher-core"
 version = "0.1.0"
 dependencies = [

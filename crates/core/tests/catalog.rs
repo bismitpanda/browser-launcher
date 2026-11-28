@@ -5,7 +5,8 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use browser_launcher_core::DirectoryError;
 use browser_launcher_core::catalog::{
-    CatalogError, FolderRead, LONGEST_NAME, Profile, ProfileId, Source, cut_name, read_folder,
+    CatalogError, FolderRead, LONGEST_NAME, Origin, Profile, ProfileId, Source, cut_name,
+    read_folder,
 };
 use browser_launcher_core::chromium::UserDataError;
 use browser_launcher_core::firefox::{
@@ -77,6 +78,7 @@ fn source(browser: &str, family: Family, data_dir: &Path) -> Source {
         command: command(&format!("/opt/{}/run", browser.to_lowercase())),
         data_dir: data_dir.to_path_buf(),
         icon: None,
+        origin: Origin::Unlisted,
     }
 }
 

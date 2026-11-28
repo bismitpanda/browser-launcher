@@ -2356,7 +2356,7 @@ fn an_edit_keeps_a_pin_another_store_commits_between_its_reading_and_its_writing
 
     let pinned = one
         .edit_layout_with(
-            &Edit::Pin(profile("p1")),
+            &[Edit::Pin(profile("p1"))],
             &the_catalog(),
             &BTreeSet::new(),
             &mut || {
@@ -2383,11 +2383,14 @@ fn a_settings_edit_keeps_a_setting_another_store_commits_between_its_reading_and
     let mut one = open(launcher_dir.path());
     let mut other = open(launcher_dir.path());
 
-    one.edit_settings_with(&SettingsEdit::ChooseSpacing(Spacing::Spacious), &mut || {
-        other
-            .edit_settings(&SettingsEdit::ChooseTheme(Theme::Dark))
-            .unwrap();
-    })
+    one.edit_settings_with(
+        &[SettingsEdit::ChooseSpacing(Spacing::Spacious)],
+        &mut || {
+            other
+                .edit_settings(&SettingsEdit::ChooseTheme(Theme::Dark))
+                .unwrap();
+        },
+    )
     .unwrap();
     drop((one, other));
 
@@ -2407,10 +2410,10 @@ fn an_edit_another_store_makes_impossible_between_its_reading_and_its_writing_is
 
     let refused = one
         .edit_layout_with(
-            &Edit::RenameFolder {
+            &[Edit::RenameFolder {
                 folder: FolderId(1),
                 name: "Kiln".to_owned(),
-            },
+            }],
             &the_catalog(),
             &BTreeSet::new(),
             &mut || {
@@ -2504,5 +2507,126 @@ fn reading_again_reports_once_the_profiles_another_store_wrote_keys_for() {
     assert_eq!(
         (first, one.take_unseen()),
         (catalog(&["p9"]), BTreeSet::new())
+    );
+}
+
+#[test]
+fn edits_given_together_are_kept_together_after_a_reopen() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut store = open(launcher_dir.path());
+
+    store
+        .edit_layout_all(
+            &[
+                create("Tidewater", FolderIcon::Leaf),
+                Edit::Pin(profile("p2")),
+                Edit::File {
+                    profile: profile("p2"),
+                    folder: FolderId(1),
+                },
+            ],
+            &the_catalog(),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+    drop(store);
+
+    let reopened = open(launcher_dir.path()).layout().clone();
+    assert_eq!(
+        (reopened.folders, reopened.pinned, reopened.filed),
+        (
+            vec![Folder {
+                id: FolderId(1),
+                name: "Tidewater".to_owned(),
+                icon: FolderIcon::Leaf,
+            }],
+            vec![profile("p2")],
+            BTreeMap::from([(profile("p2"), FolderId(1))]),
+        )
+    );
+}
+
+#[test]
+fn edits_given_together_change_nothing_when_one_of_them_is_refused() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut store = open(launcher_dir.path());
+
+    let refused = store
+        .edit_layout_all(
+            &[
+                Edit::Pin(profile("p2")),
+                Edit::File {
+                    profile: profile("p2"),
+                    folder: FolderId(4),
+                },
+            ],
+            &the_catalog(),
+            &BTreeSet::new(),
+        )
+        .map(drop);
+    let held = store.layout().clone();
+    drop(store);
+
+    assert!(
+        matches!(
+            refused,
+            Err(EditError::Layout(LayoutError::NoSuchFolder {
+                folder: FolderId(4)
+            }))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(
+        (held, open(launcher_dir.path()).layout().clone()),
+        (Layout::default(), Layout::default())
+    );
+}
+
+#[test]
+fn settings_given_together_change_nothing_when_one_of_them_is_refused() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut store = open(launcher_dir.path());
+
+    let refused = store
+        .edit_settings_all(&[
+            SettingsEdit::ChooseTheme(Theme::Dark),
+            SettingsEdit::SetBrowserIcon {
+                browser: BrowserId(6),
+                icon: None,
+            },
+        ])
+        .map(drop);
+    drop(store);
+
+    assert!(
+        matches!(
+            refused,
+            Err(EditError::Settings(SettingsError::NoSuchBrowser {
+                browser: BrowserId(6)
+            }))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(open(launcher_dir.path()).settings().theme, Theme::System);
+}
+
+#[test]
+fn settings_given_together_are_kept_together_after_a_reopen() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut store = open(launcher_dir.path());
+
+    store
+        .edit_settings_all(&[
+            SettingsEdit::ChooseTheme(Theme::Dark),
+            SettingsEdit::ChooseSpacing(Spacing::Spacious),
+            SettingsEdit::ChooseWorkMark(WorkMark::Badge),
+        ])
+        .unwrap();
+    drop(store);
+
+    let reopened = open(launcher_dir.path()).settings().clone();
+    assert_eq!(
+        (reopened.theme, reopened.spacing, reopened.work_mark),
+        (Theme::Dark, Spacing::Spacious, WorkMark::Badge)
     );
 }

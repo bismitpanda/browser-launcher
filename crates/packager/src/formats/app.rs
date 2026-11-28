@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use browser_launcher_core::identity::{PRODUCT, PROGRAM};
+use browser_launcher_core::identity::{CLI_PROGRAM, PRODUCT, PROGRAM};
 
 use crate::formats::{Format, Kind, PackagerError};
 use crate::launcher::{LICENSE_FILE, LauncherFiles};
@@ -58,11 +58,15 @@ pub fn bundle(
     }
     let contents = bundle.join("Contents");
     let resources = contents.join("Resources");
+    let identity = options.sign_identity.as_deref().unwrap_or(AD_HOC);
     copy(
         &launcher.program,
         &contents.join("MacOS").join(PROGRAM),
         PROGRAM_MODE,
     )?;
+    let cli = contents.join("MacOS").join(CLI_PROGRAM);
+    copy(&launcher.cli_program, &cli, PROGRAM_MODE)?;
+    codesign(&cli, identity)?;
     copy(
         &launcher.license(),
         &resources.join(LICENSE_FILE),
@@ -77,7 +81,7 @@ pub fn bundle(
         .to_file_xml(&info)
         .map_err(|source| MacosError::InfoPlist { path: info, source })?;
     write(&contents.join("PkgInfo"), "APPL????")?;
-    codesign(&bundle, options.sign_identity.as_deref().unwrap_or(AD_HOC))?;
+    codesign(&bundle, identity)?;
     remove_dir(&work)?;
     Ok(bundle)
 }

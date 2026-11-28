@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::catalog::{Profile, Source, read_folder, sources};
+use crate::catalog::{Origin, Profile, Source, read_folder, sources};
 use crate::directory::folder_identity;
 use crate::installed::{
     Found, Installation, InstalledBrowsers, Match, Registration, family_of, found,
@@ -67,6 +67,7 @@ pub(super) struct Got {
 
 #[derive(Debug)]
 pub(super) struct Folder {
+    pub(super) source: Source,
     pub(super) data_dir: PathBuf,
     pub(super) identity: PathBuf,
     pub(super) profiles: Vec<Profile>,
@@ -229,6 +230,7 @@ fn unlisted(registration: &Registration) -> Got {
         command: registration.command.clone(),
         data_dir: data_dir.clone(),
         icon: registration.icon.clone(),
+        origin: Origin::Unlisted,
     };
     Got {
         folders: vec![folder(&source)],
@@ -240,6 +242,7 @@ fn unlisted(registration: &Registration) -> Got {
 fn folder(source: &Source) -> Folder {
     let read = read_folder(source);
     Folder {
+        source: source.clone(),
         data_dir: source.data_dir.clone(),
         identity: folder_identity(&source.data_dir),
         profiles: read.profiles,

@@ -77,6 +77,36 @@ impl FromStr for Link {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum HostError {
+    #[error("{} is not the name of a site, such as github.com", quoted(.text))]
+    NotASite { text: String },
+}
+
+impl FromStr for Host {
+    type Err = HostError;
+
+    fn from_str(text: &str) -> Result<Self, HostError> {
+        let refused = || HostError::NotASite {
+            text: text.to_owned(),
+        };
+        let after_brackets = text.rsplit(']').next().unwrap_or(text);
+        if text.is_empty()
+            || after_brackets.contains(':')
+            || text.contains(['/', '\\', '?', '#', '@'])
+            || text.contains(|letter: char| letter.is_whitespace() || letter.is_control())
+        {
+            return Err(refused());
+        }
+        let link: Link = format!("https://{text}/").parse().map_err(|_| refused())?;
+        let parts = link.parts();
+        if parts.host.is_empty() || !parts.port.is_empty() || parts.path != "/" {
+            return Err(refused());
+        }
+        Ok(link.host())
+    }
+}
+
 #[must_use]
 pub fn shortened(text: &str) -> String {
     let pieces: Vec<String> = text.graphemes(true).map(str::to_owned).collect();

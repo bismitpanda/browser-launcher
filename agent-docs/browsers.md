@@ -31,6 +31,7 @@ Each family's reader is in [chromium.md](chromium.md) and [firefox.md](firefox.m
   - `Native` holds the native folders, executables and desktop ids; each `Package` is one Flatpak or snap, with its desktop id and its folder. Every folder an entry lists for the kind found is read when it exists.
   - A Chromium profile key is relative to the user data folder of the program started, so a Flatpak's profile started by the native program would open another profile.
   - A Chromium Flatpak's folder follows from Flatpak setting `XDG_CONFIG_HOME` to `~/.var/app/<app id>/config`; a Firefox-family Flatpak's folder is the one its Flathub manifest persists.
+  - Each source keeps the kind it was found as and the folder's place in the kind's list (`Origin`, [catalog.md](catalog.md)), from which `blauncher` names the folder ([cli.md](cli.md)).
 - **A base the system cannot resolve yields no path and is never guessed, and only folders that exist are returned** (`existing_dirs`).
   - A folder the launcher may not examine counts as there, so its browser is reported as one whose profiles could not be read rather than as one with no profiles; only a path that is not there, or runs through a file, is left out.
   - Linux reads `HOME`, `XDG_CONFIG_HOME` and `XDG_DATA_HOME`, and an empty or relative value counts as unset; macOS reads the home folder; Windows reads the known folders.

@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use self::link::{LONGEST_LINK, Link, LinkError, LinkParts, printable, shortened};
+pub use self::link::{HostError, LONGEST_LINK, Link, LinkError, LinkParts, printable, shortened};
 use crate::catalog::Profile;
 use crate::limits::SystemLimits;
 use crate::table::ProfileSelector;

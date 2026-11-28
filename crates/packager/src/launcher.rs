@@ -138,6 +138,7 @@ const ICONS: &str = "icons";
 #[derive(Debug, Clone)]
 pub struct LauncherFiles {
     pub program: PathBuf,
+    pub cli_program: PathBuf,
     pub target_triple: String,
     pub root: PathBuf,
 }
@@ -183,11 +184,16 @@ impl LauncherFiles {
     }
 
     pub fn check(&self) -> Result<(), LauncherError> {
-        let needed = [self.program.clone(), self.license(), self.logo()]
-            .into_iter()
-            .chain(self.notices().into_iter().map(|(source, _)| source))
-            .chain(ICON_SIZES.map(|size| self.icon(size)))
-            .chain([self.windows_icon()]);
+        let needed = [
+            self.program.clone(),
+            self.cli_program.clone(),
+            self.license(),
+            self.logo(),
+        ]
+        .into_iter()
+        .chain(self.notices().into_iter().map(|(source, _)| source))
+        .chain(ICON_SIZES.map(|size| self.icon(size)))
+        .chain([self.windows_icon()]);
         for path in needed {
             if !path.is_file() {
                 return Err(LauncherError::Missing(path));
@@ -332,13 +338,15 @@ mod tests {
         }
         LauncherFiles {
             program: root.join("program"),
+            cli_program: root.join("cli-program"),
             target_triple: String::new(),
             root: root.to_owned(),
         }
     }
 
-    const NEEDED_BEFORE_THE_ICONS: [&str; 6] = [
+    const NEEDED_BEFORE_THE_ICONS: [&str; 7] = [
         "program",
+        "cli-program",
         "LICENSE",
         "brand/fonts/noto-sans/OFL.txt",
         "brand/avatars/chromium/LICENSE",
@@ -350,10 +358,25 @@ mod tests {
     fn every_icon_size_is_rendered_in_the_repository() {
         let launcher = LauncherFiles {
             program: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+            cli_program: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
             target_triple: String::new(),
             root: Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
         };
         launcher.check().unwrap();
+    }
+
+    #[test]
+    fn a_missing_command_line_program_is_named() {
+        let root = tempfile::tempdir().unwrap();
+        let files: Vec<&str> = NEEDED_BEFORE_THE_ICONS
+            .into_iter()
+            .filter(|file| *file != "cli-program")
+            .collect();
+        let launcher = files_with(root.path(), &files);
+        assert!(matches!(
+            launcher.check(),
+            Err(LauncherError::Missing(path)) if path == root.path().join("cli-program")
+        ));
     }
 
     #[test]

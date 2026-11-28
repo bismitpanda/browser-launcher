@@ -7,7 +7,7 @@ What a link may be is in [launch.md](launch.md), the window that shows it in [wi
 
 | Concern            | Where                                                                                                                                                                               |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claim and requests | `crates/core/src/instance.rs` → `claim`, `tell_changed`, `Claim`, `ClaimError`, `Holder`, `Token`, `Request`, `Refusal`, `Requests`, `CLAIM_FILE`, `REPLY`, `LONGEST_REQUEST`, `LONGEST_LINE`, `REPLY_WAIT` |
+| Claim and requests | `crates/core/src/instance.rs` → `claim`, `tell_changed`, `keep_launcher_dir_private`, `Claim`, `ClaimError`, `Holder`, `Token`, `Request`, `Refusal`, `Requests`, `CLAIM_FILE`, `REPLY`, `LONGEST_REQUEST`, `LONGEST_LINE`, `REPLY_WAIT` |
 | Private folder     | `crates/core/src/locate.rs` → `Privacy`; `crates/platform/src/unix.rs` → `UnixPrivacy`; `crates/platform/src/windows.rs` → `WindowsPrivacy`                                     |
 | Command line       | `crates/app/src/link.rs` → `Arguments`, `arrival`, `Arrival`, `handed_over`, `closes_after_start`; `crates/app/src/notice.rs` → `refused_link`, `handed_refusal`                    |
 | Arriving link      | `crates/core/src/session/selection.rs` → `arriving`, `Arriving`; `crates/core/src/session/arrival.rs` → `deliver`, `arrive`, `start_unasked`, `Delivered`, `Asking`, `Unruled`, `Opening` |
@@ -27,13 +27,14 @@ What a link may be is in [launch.md](launch.md), the window that shows it in [wi
   - A process running as the same person can read the claim and so can always hand the launcher a link; that is how links arrive, and it is no boundary.
 - **The launcher's folder, which holds the claim and the database, is readable by this person alone** (`Privacy`, which `platform` provides).
   - On Linux and macOS the folder is set to mode 0700 at every claim, narrowing one that already exists, and the claim file to 0600 before it holds the token; a failure is its own case (`LauncherDirUnprotected`) and leaves the launcher unclaimed.
+  - `blauncher` keeps the folder private the same way at each run, without a claim (`keep_launcher_dir_private`), and a failure refuses its command ([cli.md](cli.md)).
   - On Windows the folder sits under the per-user local application data folder, whose access control already admits only this person, the system and administrators; that is what is relied on there.
 - **A second start sends one request line and must read the launcher's fixed reply** (`REPLY`) within `REPLY_WAIT`; only then does it exit, with status 0.
   - Anything else (no file, a number that is no port, nothing listening, a program that is not the launcher on a reused port, no reply) and it takes the claim over and opens its own window.
 - **The holder serves each connection on a thread of its own**, so one idle connection cannot make a live holder look stale.
 - **A request is `show`, `open <link>`, `refused <case>` or `changed`** (`Request`); a refused one carries a fixed case (`Refusal`) and no text from the command line or the connection.
   - `changed` carries no data: it tells the holder that another program committed to the launcher's database ([store.md](store.md)). It is token-checked and answered with `REPLY` like the others.
-  - `tell_changed` is the sending side, for a program that edits the database: it sends `changed` to the holder the claim names, and does nothing, creating no file or folder, when there is no claim or no holder answers. It reports whether a holder answered.
+  - `tell_changed` is the sending side, for a program that edits the database, `blauncher` ([cli.md](cli.md)): it sends `changed` to the holder the claim names, and does nothing, creating no file or folder, when there is no claim or no holder answers. It reports whether a holder answered.
   - The holder parses an `open` line through `Link` again; a line it does not read gets no reply.
   - `LONGEST_REQUEST` is the word `open` and the longest link, so every request a second start makes fits; the holder reads a line up to `LONGEST_LINE` and drops a longer one unanswered, and a reply is read up to `LONGEST_REPLY`.
 - **Requests reach the window through `Requests`**, a queue under a `Mutex` with the waker of the app's `answer` loop; a request the window must show raises and activates it (`Picker::answer` says which).

@@ -85,15 +85,17 @@ jobs:
           echo "$APPIMAGETOOL_SHA256  $RUNNER_TEMP/appimagetool" | sha256sum --check
           echo "$APPIMAGE_RUNTIME_SHA256  $RUNNER_TEMP/appimage-runtime" | sha256sum --check
           chmod +x "$RUNNER_TEMP/appimagetool"
-      - name: Build the release program
-        run: cargo build --release --locked -p browser-launcher-app
+      - name: Build the release programs
+        run: cargo build --release --locked -p browser-launcher-app -p browser-launcher-cli
       - name: Build the installers
         env:
           PACKAGER: ${{ vars.PACKAGER }}
         run: |
           program=target/release/browser-launcher
+          cli_program=target/release/blauncher
           if [ "$RUNNER_OS" = Windows ]; then
             program="$program.exe"
+            cli_program="$cli_program.exe"
           fi
           for format in ${{ matrix.formats }}; do
             flags=()
@@ -110,7 +112,8 @@ jobs:
                 ;;
             esac
             cargo run --locked -p browser-launcher-packager -- bundle \
-              --program "$program" --target-triple "${{ matrix.target }}" --root . --out dist \
+              --program "$program" --cli-program "$cli_program" \
+              --target-triple "${{ matrix.target }}" --root . --out dist \
               "$format" "${flags[@]}"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

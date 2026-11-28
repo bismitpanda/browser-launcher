@@ -9,7 +9,7 @@ use std::{fs, thread};
 
 use tempfile::TempDir;
 
-use crate::catalog::{CatalogError, Profile, ProfileId};
+use crate::catalog::{CatalogError, Origin, Profile, ProfileId};
 use crate::chromium::UserDataError;
 use crate::fixture::{
     Folders, ROOMY, add, at, bytes_of, chromium_dir, executable, firefox_dir, host, launcher_at,
@@ -2752,5 +2752,112 @@ fn a_change_shows_a_new_profile_another_program_pinned_after_an_edit_of_the_wind
             session.layout().pinned.clone()
         ),
         (true, vec![kestrel(&desk, "Profile 9")])
+    );
+}
+
+#[test]
+fn the_sources_shown_are_each_folder_read_with_where_it_was_found() {
+    let desk = desk();
+    let listed = Listed(RefCell::new(vec![
+        installation("Kestrel", "brave"),
+        installation("Kestrel Again", "brave"),
+        installation("Wolfsbane", "firefox"),
+    ]));
+    let recording = Recording::default();
+    let mut session = start(&desk, &listed, &recording);
+    session
+        .edit_settings(&add(&desk.heronwick, &desk.added_dir()))
+        .unwrap();
+    for read in session.reads() {
+        session.take(read.answer());
+    }
+
+    let shown: Vec<(PathBuf, Origin)> = session
+        .sources()
+        .into_iter()
+        .map(|source| (source.data_dir.clone(), source.origin))
+        .collect();
+
+    assert_eq!(
+        shown,
+        [
+            (
+                desk.kestrel.clone(),
+                Origin::Listed {
+                    id: "brave",
+                    sandbox: None,
+                    place: 0
+                }
+            ),
+            (
+                desk.wolfsbane.clone(),
+                Origin::Listed {
+                    id: "firefox",
+                    sandbox: None,
+                    place: 0
+                }
+            ),
+            (
+                desk.root.path().join("Heronwick"),
+                Origin::Added(BrowserId(1))
+            ),
+        ]
+    );
+}
+
+#[test]
+fn settings_edits_given_together_keep_none_when_one_is_refused() {
+    let (desk, recording) = (desk(), Recording::default());
+    let listed = installed();
+    let mut session = start(&desk, &listed, &recording);
+
+    let refused = session.edit_settings_all(&[
+        SettingsEdit::ChooseTheme(Theme::Dark),
+        SettingsEdit::SetBrowserIcon {
+            browser: BrowserId(5),
+            icon: None,
+        },
+    ]);
+
+    assert!(
+        matches!(
+            refused,
+            Err(SessionError::Edit(EditError::Settings(
+                SettingsError::NoSuchBrowser {
+                    browser: BrowserId(5)
+                }
+            )))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(
+        (session.settings().theme, desk.reopened().settings().theme),
+        (Theme::System, Theme::System)
+    );
+}
+
+#[test]
+fn a_browser_added_among_settings_edits_is_refused_for_a_found_browsers_folder_and_nothing_is_kept()
+{
+    let (desk, recording) = (desk(), Recording::default());
+    let listed = installed();
+    let mut session = start(&desk, &listed, &recording);
+
+    let refused = session.edit_settings_all(&[
+        SettingsEdit::ChooseTheme(Theme::Dark),
+        add(&desk.heronwick, &desk.kestrel),
+    ]);
+
+    assert!(
+        matches!(
+            &refused,
+            Err(SessionError::DataDirFound { name, .. }) if name == "Kestrel"
+        ),
+        "{refused:?}"
+    );
+    let reopened = desk.reopened();
+    assert_eq!(
+        (reopened.settings().theme, reopened.settings().added.len()),
+        (Theme::System, 0)
     );
 }

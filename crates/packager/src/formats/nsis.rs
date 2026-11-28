@@ -8,7 +8,7 @@ use crate::launcher::{LICENSE_FILE, LauncherFiles, ProjectUrl, URL, VERSION, WIN
 use crate::target::{Os, Target};
 use crate::tools::{FILE_MODE, PROGRAM_MODE, ToolError, copy, fresh_dir, remove_dir, run, write};
 use crate::windows::defines::defines;
-use crate::windows::{NSIS_SCRIPT, program_name};
+use crate::windows::{NSIS_SCRIPT, cli_program_name, program_name};
 
 pub const FORMAT: Format = Format {
     kind: Kind::Nsis,
@@ -29,6 +29,11 @@ fn stage(launcher: &LauncherFiles, target: &Target, into: &Path) -> Result<(), T
     copy(
         &launcher.program,
         &into.join(program_name(target)),
+        PROGRAM_MODE,
+    )?;
+    copy(
+        &launcher.cli_program,
+        &into.join(cli_program_name(target)),
         PROGRAM_MODE,
     )?;
     copy(&launcher.license(), &into.join(LICENSE_FILE), FILE_MODE)?;

@@ -261,6 +261,33 @@ pub fn claim(
     hold(&launcher_dir, file, privacy, answer).map_or_else(Claim::Unclaimed, Claim::Holding)
 }
 
+pub fn keep_launcher_dir_private(
+    directories: &impl Directories,
+    privacy: &impl Privacy,
+) -> Result<PathBuf, ClaimError> {
+    let launcher_dir =
+        directories
+            .launcher_dir()
+            .map_err(|source| ClaimError::LauncherDirUnresolved {
+                source: Box::new(source),
+            })?;
+    kept_private(&launcher_dir, privacy)?;
+    Ok(launcher_dir)
+}
+
+fn kept_private(launcher_dir: &Path, privacy: &impl Privacy) -> Result<(), ClaimError> {
+    fs::create_dir_all(launcher_dir).map_err(|source| ClaimError::LauncherDirUncreatable {
+        path: launcher_dir.to_path_buf(),
+        source,
+    })?;
+    privacy
+        .keep_dir_private(launcher_dir)
+        .map_err(|source| ClaimError::LauncherDirUnprotected {
+            path: launcher_dir.to_path_buf(),
+            source,
+        })
+}
+
 pub fn tell_changed(directories: &impl Directories) -> bool {
     directories.launcher_dir().is_ok_and(|launcher_dir| {
         named(&launcher_dir.join(CLAIM_FILE))
@@ -313,16 +340,7 @@ fn hold(
     privacy: &impl Privacy,
     answer: impl Fn(Request) + Send + Sync + 'static,
 ) -> Result<Holder, ClaimError> {
-    fs::create_dir_all(launcher_dir).map_err(|source| ClaimError::LauncherDirUncreatable {
-        path: launcher_dir.to_path_buf(),
-        source,
-    })?;
-    privacy.keep_dir_private(launcher_dir).map_err(|source| {
-        ClaimError::LauncherDirUnprotected {
-            path: launcher_dir.to_path_buf(),
-            source,
-        }
-    })?;
+    kept_private(launcher_dir, privacy)?;
     let listener =
         TcpListener::bind(loopback(0)).map_err(|source| ClaimError::Socket { source })?;
     let port = listener

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use proptest::prelude::*;
 
 use crate::DirectoryError;
-use crate::catalog::Source;
+use crate::catalog::{Origin, Source};
 use crate::fixture::{add, any_settings_edits, machine, record, settings_edits};
 use crate::installed::{Command, DataDirError};
 use crate::order::Order;
@@ -522,6 +522,7 @@ fn each_added_browser_is_read_and_started_as_its_folders_family_with_its_executa
                 },
                 data_dir: machine.root.path().join("Tidewater"),
                 icon: None,
+                origin: Origin::Added(BrowserId(1)),
             },
             Source {
                 browser: "ospreyton".to_owned(),
@@ -536,6 +537,7 @@ fn each_added_browser_is_read_and_started_as_its_folders_family_with_its_executa
                 },
                 data_dir: machine.root.path().join("Kiln"),
                 icon: None,
+                origin: Origin::Added(BrowserId(2)),
             },
         ]
     );

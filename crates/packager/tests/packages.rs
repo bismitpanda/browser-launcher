@@ -10,7 +10,8 @@ use browser_launcher_packager::linux::desktop_entry::desktop_entry;
 use browser_launcher_packager::target::Os;
 use browser_launcher_packager::{Bundle, Kind, LauncherFiles, PackagerError, package};
 
-const FILES: [&str; 15] = [
+const FILES: [&str; 16] = [
+    "-rwxr-xr-x usr/bin/blauncher",
     "-rwxr-xr-x usr/bin/browser-launcher",
     "-rw-r--r-- usr/share/applications/browser-launcher.desktop",
     "-rw-r--r-- usr/share/icons/hicolor/16x16/apps/browser-launcher.png",
@@ -64,8 +65,11 @@ fn fixture(dir: &Path) -> LauncherFiles {
     copied(&repo().join(windows_icon), &root.join(windows_icon));
     let program = dir.join("bin").join("stand-in");
     copied(Path::new("/usr/bin/true"), &program);
+    let cli_program = dir.join("bin").join("cli-stand-in");
+    copied(Path::new("/usr/bin/false"), &cli_program);
     LauncherFiles {
         program,
+        cli_program,
         target_triple: triple(),
         root,
     }
@@ -76,7 +80,8 @@ fn packaged_from_relative_paths(dir: &Path, format: &[&str]) -> Vec<PathBuf> {
     let printed = output(
         Command::new(env!("CARGO_BIN_EXE_browser-launcher-packager"))
             .current_dir(dir)
-            .args(["bundle", "--program", "bin/stand-in", "--target-triple"])
+            .args(["bundle", "--program", "bin/stand-in"])
+            .args(["--cli-program", "bin/cli-stand-in", "--target-triple"])
             .arg(triple())
             .args(["--root", "root", "--out", "out"])
             .args(format),
@@ -210,7 +215,7 @@ fn the_deb_control_fields_name_the_package_and_each_library_package() {
 }
 
 #[test]
-fn the_deb_installs_the_desktop_entry_and_the_program_as_given() {
+fn the_deb_installs_the_desktop_entry_and_both_programs_as_given() {
     let dir = tempfile::tempdir().unwrap();
     let launcher = fixture(dir.path());
     let made = package(&launcher, &deb_options(), &dir.path().join("out")).unwrap();
@@ -227,6 +232,10 @@ fn the_deb_installs_the_desktop_entry_and_the_program_as_given() {
     assert_eq!(
         std::fs::read(unpacked.join("usr/bin/browser-launcher")).unwrap(),
         std::fs::read("/usr/bin/true").unwrap()
+    );
+    assert_eq!(
+        std::fs::read(unpacked.join("usr/bin/blauncher")).unwrap(),
+        std::fs::read("/usr/bin/false").unwrap()
     );
 }
 
@@ -412,6 +421,24 @@ fn a_missing_program_is_named_before_anything_is_built() {
 
     assert!(
         matches!(&refused, Err(PackagerError::Launcher(LauncherError::Missing(path))) if *path == launcher.program),
+        "{refused:?}"
+    );
+    assert!(!out.exists());
+}
+
+#[test]
+fn a_missing_command_line_program_is_named_before_anything_is_built() {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = LauncherFiles {
+        cli_program: dir.path().join("bin").join("gone"),
+        ..fixture(dir.path())
+    };
+    let out = dir.path().join("out");
+
+    let refused = package(&launcher, &deb_options(), &out);
+
+    assert!(
+        matches!(&refused, Err(PackagerError::Launcher(LauncherError::Missing(path))) if *path == launcher.cli_program),
         "{refused:?}"
     );
     assert!(!out.exists());

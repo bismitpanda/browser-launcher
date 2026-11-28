@@ -7,7 +7,7 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 
 | Concern           | Where                                                                                                                                      |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Session           | `crates/core/src/session.rs` → `Session`, `Session::name_profile`, `Launched`, `Shown`, `Browser`, `RefreshFailure`, `SessionError`, `browsers`, `described`, `named` |
+| Session           | `crates/core/src/session.rs` → `Session`, `Session::name_profile`, `Session::edit_layout_all`, `Session::edit_settings_all`, `Session::sources`, `Launched`, `Shown`, `Browser`, `RefreshFailure`, `SessionError`, `browsers`, `described`, `named` |
 | Reading           | `crates/core/src/session/reading.rs` → `Read`, `Answered`, `Ticket`, `Waiting`, `Shelf`; `crates/app/src/main.rs` → `answering`             |
 | Adding by hand    | `crates/core/src/session/adding.rs` → `Session::check_added`, `Check`, `Checked`, `Session::add_checked`, `Adding`; `crates/core/src/settings/edit.rs` → `checked_browser`, `CheckedBrowser`, `Settings::with_checked` |
 | View              | `crates/core/src/session/view.rs` → `view`, `View`, `Filter`                                                                               |
@@ -36,6 +36,7 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
   - An unlisted browser joins `browsers()` once its read finds its family.
   - `still_reading` lists the shelves waiting for an answer, with the browser, the ticket and whether an earlier answer shows; `finding` tells the browsers being found and whether they were found before; `nothing_answered` says no shelf has an answer yet.
   - `position` gives a profile's place among the profiles shown, kept with them, so the grid carries a tile's place rather than looking for it.
+  - `sources` gives the source of each folder shown, each counted once, which `blauncher` names browsers and profiles from ([cli.md](cli.md)).
 - **A refresh writes nothing.** It reconciles the layout in memory after every answer and reports whether what is shown changed (`Shown`); a folder not yet answered is not read whole, so reconciling keeps its keys ([store.md](store.md)).
 - **Reading the store again takes what the database holds now** (`Session::read_store_again`, `Store::read_again`), for a database another program has written: it names the profiles and reconciles as after an answer, keeps the rules that reconciling dropped once each, and writes nothing.
   - When the browsers added by hand changed, each new one is asked for as after an edit that adds one, and a removed one's profiles leave.
@@ -46,6 +47,7 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
   - What is shown is the profiles, the browsers and the text of each failure (`described`), so a failure that keeps its wording is no change, and another icon for a browser is one.
 - **Every change goes through the session, and a refused change leaves it as it was.**
   - A layout edit is checked against the current catalog and the folders read whole.
+  - Several layout edits, or several settings edits, given together are one edit (`edit_layout_all`, `edit_settings_all`): all are made in one write transaction, or none when one is refused; a browser added among settings edits is checked as one added alone.
   - A settings edit that changes the browsers added by hand asks at once for each folder never read and not being read, leaving the reads for the caller to take.
   - A folder added by hand is refused when it is, by its real location, the data folder of a browser found, also while that browser's first read is out; before the browsers are first found, the check finds them itself.
 - **Adding a browser by hand is two steps: a check that reads the disk, and an addition that reads nothing and writes the launcher's database** (`Session::check_added`, `Check::run`, `Session::add_checked`), so the window runs the check as a background task.

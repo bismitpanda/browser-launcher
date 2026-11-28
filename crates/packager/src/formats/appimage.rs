@@ -2,12 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use browser_launcher_core::identity::{APP_ID, PROGRAM};
+use browser_launcher_core::identity::{APP_ID, CLI_PROGRAM, PROGRAM};
 
 use crate::formats::{Format, Kind, PackagerError};
 use crate::launcher::{LauncherFiles, VERSION};
 use crate::linux::desktop_entry::desktop_entry;
-use crate::linux::layout::{program_path, stage_linux};
+use crate::linux::layout::{cli_program_path, program_path, stage_linux};
 use crate::target::{Os, Target};
 use crate::tools::{
     FILE_MODE, PROGRAM_MODE, ToolError, copy, fresh_dir, output, remove_dir, run, set_mode,
@@ -45,6 +45,21 @@ pub enum AppImageError {
     SystemLibraryMissing(String),
     #[error(transparent)]
     Tool(#[from] ToolError),
+}
+
+#[must_use]
+pub fn app_run() -> String {
+    format!(
+        "#!/bin/sh\n\
+         here=\"${{APPDIR:-$(dirname \"$(readlink -f \"$0\")\")}}\"\n\
+         started=\"${{ARGV0:-$0}}\"\n\
+         case \"${{started##*/}}\" in\n\
+         \x20 {CLI_PROGRAM}) exec \"$here{cli}\" \"$@\" ;;\n\
+         \x20 *) exec \"$here{program}\" \"$@\" ;;\n\
+         esac\n",
+        cli = cli_program_path(),
+        program = program_path(),
+    )
 }
 
 #[derive(Debug, Clone, clap::Args)]
@@ -129,24 +144,27 @@ fn appimage(
     let appdir = work.join(format!("{PROGRAM}.AppDir"));
     stage_linux(launcher, &appdir)?;
     let lib = appdir.join("usr").join("lib");
-    for (name, path) in libraries_to_bundle(&launcher.program)? {
+    let mut libraries = libraries_to_bundle(&launcher.program)?;
+    libraries.extend(libraries_to_bundle(&launcher.cli_program)?);
+    for (name, path) in libraries {
         let copied = lib.join(&name);
         copy(&path, &copied, FILE_MODE)?;
         set_runpath(&copied, "$ORIGIN")?;
     }
-    let installed = appdir.join(program_path().trim_start_matches('/'));
-    set_runpath(&installed, "$ORIGIN/../lib")?;
-    set_mode(&installed, PROGRAM_MODE)?;
+    for program in [program_path(), cli_program_path()] {
+        let installed = appdir.join(program.trim_start_matches('/'));
+        set_runpath(&installed, "$ORIGIN/../lib")?;
+        set_mode(&installed, PROGRAM_MODE)?;
+    }
     write(&appdir.join(format!("{APP_ID}.desktop")), desktop_entry())?;
     copy(
         &launcher.icon(ICON_SIZE),
         &appdir.join(format!("{APP_ID}.png")),
         FILE_MODE,
     )?;
-    symlink(
-        program_path().trim_start_matches('/'),
-        &appdir.join("AppRun"),
-    )?;
+    let app_run_path = appdir.join("AppRun");
+    write(&app_run_path, app_run())?;
+    set_mode(&app_run_path, PROGRAM_MODE)?;
     symlink(&format!("{APP_ID}.png"), &appdir.join(".DirIcon"))?;
     let made = out.join(format!("{PROGRAM}_{VERSION}_{}.AppImage", target.arch));
     run(Command::new(&tools.appimagetool)
@@ -199,6 +217,60 @@ mod tests {
         let text = format!("{LDD}\tlibxkbcommon-x11.so.0 => not found\n");
         assert_eq!(unresolved(&text), ["libxkbcommon-x11.so.0"]);
         assert_eq!(unresolved(LDD), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_app_run_starts_the_command_line_by_its_name_and_the_window_otherwise() {
+        assert_eq!(
+            app_run(),
+            "#!/bin/sh\n\
+             here=\"${APPDIR:-$(dirname \"$(readlink -f \"$0\")\")}\"\n\
+             started=\"${ARGV0:-$0}\"\n\
+             case \"${started##*/}\" in\n  \
+             blauncher) exec \"$here/usr/bin/blauncher\" \"$@\" ;;\n  \
+             *) exec \"$here/usr/bin/browser-launcher\" \"$@\" ;;\n\
+             esac\n"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    fn started_as(argv0: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+
+        let appdir = tempfile::tempdir().unwrap();
+        let bin = appdir.path().join("usr/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for name in ["browser-launcher", "blauncher"] {
+            let program = bin.join(name);
+            std::fs::write(&program, format!("#!/bin/sh\necho {name} \"$@\"\n")).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::fs::write(appdir.path().join("AppRun"), app_run()).unwrap();
+        let ran = Command::new("/bin/sh")
+            .arg(appdir.path().join("AppRun"))
+            .args(["profile", "list"])
+            .env("APPDIR", appdir.path())
+            .env("ARGV0", argv0)
+            .output()
+            .unwrap();
+        String::from_utf8(ran.stdout).unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_image_started_through_a_link_named_blauncher_runs_the_command_line() {
+        assert_eq!(
+            [
+                started_as("/home/wren/bin/blauncher"),
+                started_as("blauncher"),
+                started_as("/home/wren/Apps/browser-launcher_0.1.0_x86_64.AppImage"),
+            ],
+            [
+                "blauncher profile list\n",
+                "blauncher profile list\n",
+                "browser-launcher profile list\n",
+            ]
+        );
     }
 
     #[test]

@@ -1,9 +1,9 @@
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
@@ -12,12 +12,12 @@ use proptest::prelude::*;
 
 use super::{
     CLAIM_FILE, Claim, ClaimError, Holder, LONGEST_LINE, LONGEST_REQUEST, REPLY_WAIT, Refusal,
-    Request, Requests, claim, tell_changed,
+    Request, Requests, claim, keep_launcher_dir_private, tell_changed,
 };
 use crate::fixture::{Unguarded, launcher_at};
 use crate::installed::Identifier;
 use crate::launch::{LONGEST_LINK, Link};
-use crate::locate::Directories;
+use crate::locate::{Directories, Privacy};
 use crate::table::BrowserEntry;
 
 struct NoLauncherDir;
@@ -831,5 +831,66 @@ fn a_change_line_without_the_claims_token_gets_no_reply_and_does_not_reach_the_q
     assert_eq!(
         (replies, queued_within(&requests, REPLY_WAIT)),
         (vec![String::new(), String::new()], None)
+    );
+}
+
+#[derive(Default)]
+struct Guarding(Mutex<Vec<PathBuf>>);
+
+impl Privacy for Guarding {
+    fn keep_dir_private(&self, dir: &Path) -> io::Result<()> {
+        self.0.lock().unwrap().push(dir.to_path_buf());
+        Ok(())
+    }
+
+    fn keep_file_private(&self, _: &Path) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+struct Exposed;
+
+impl Privacy for Exposed {
+    fn keep_dir_private(&self, _: &Path) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::PermissionDenied))
+    }
+
+    fn keep_file_private(&self, _: &Path) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_launchers_folder_is_made_and_kept_private_without_a_claim() {
+    let root = tempfile::tempdir().unwrap();
+    let launcher_dir = root.path().join("tern").join("browser-launcher");
+    let guarding = Guarding::default();
+
+    let kept = keep_launcher_dir_private(&launcher_at(&launcher_dir), &guarding).unwrap();
+
+    assert_eq!(
+        (
+            kept,
+            launcher_dir.is_dir(),
+            guarding.0.lock().unwrap().clone(),
+            claim_file(&launcher_dir).exists()
+        ),
+        (launcher_dir.clone(), true, vec![launcher_dir], false)
+    );
+}
+
+#[test]
+fn a_launchers_folder_that_cannot_be_kept_private_is_its_own_refusal() {
+    let root = tempfile::tempdir().unwrap();
+    let launcher_dir = root.path().join("browser-launcher");
+
+    let refused = keep_launcher_dir_private(&launcher_at(&launcher_dir), &Exposed);
+
+    assert!(
+        matches!(
+            &refused,
+            Err(ClaimError::LauncherDirUnprotected { path, .. }) if *path == launcher_dir
+        ),
+        "{refused:?}"
     );
 }

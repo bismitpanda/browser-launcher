@@ -24,6 +24,9 @@ struct BundleArgs {
     #[arg(long, value_name = "PATH")]
     #[doc = "The browser-launcher program"]
     program: PathBuf,
+    #[arg(long, value_name = "PATH")]
+    #[doc = "The blauncher program, the command line installed beside it"]
+    cli_program: PathBuf,
     #[arg(long, value_name = "TRIPLE")]
     #[doc = "The Rust target the program was built for"]
     target_triple: String,
@@ -42,6 +45,7 @@ fn run(command: Command) -> Result<Vec<PathBuf>, PackagerError> {
         Command::Bundle(args) => {
             let launcher = LauncherFiles {
                 program: args.program,
+                cli_program: args.cli_program,
                 target_triple: args.target_triple,
                 root: args.root,
             };
@@ -84,6 +88,8 @@ mod tests {
                 "bundle",
                 "--program",
                 "kestrel",
+                "--cli-program",
+                "kestrel-cli",
                 "--target-triple",
                 "x86_64-unknown-linux-gnu",
                 "--root",

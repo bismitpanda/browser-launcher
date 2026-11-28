@@ -38,6 +38,11 @@ pub enum Edit {
     RemoveRule(Host),
     RestoreRule(RemovedRule),
     RestoreName(DroppedName),
+    Name {
+        profile: ProfileId,
+        name: String,
+        browsers_name: String,
+    },
     RecordLaunch {
         profile: ProfileId,
         at: SystemTime,
@@ -155,6 +160,7 @@ impl Edit {
                 named: LocalName { profile, .. },
                 ..
             })
+            | Self::Name { profile, .. }
             | Self::RecordLaunch { profile, .. } => Some(profile),
             Self::CreateFolder { .. }
             | Self::RenameFolder { .. }
@@ -221,6 +227,15 @@ impl Layout {
                 layout.rules.insert(at, removed.rule.clone());
             }
             Edit::RestoreName(dropped) => layout.restore_name(dropped)?,
+            Edit::Name {
+                profile,
+                name,
+                browsers_name,
+            } => {
+                layout = self
+                    .naming_of(profile, browsers_name, name, catalog, &Order::default())?
+                    .0;
+            }
             Edit::RecordLaunch {
                 profile,
                 at,
@@ -310,26 +325,37 @@ impl Layout {
         catalog: &BTreeSet<ProfileId>,
         remembered: &Order<ProfileId>,
     ) -> Result<(Self, Naming), LayoutError> {
-        if !catalog.contains(&profile.id) {
+        self.naming_of(&profile.id, &profile.name, typed, catalog, remembered)
+    }
+
+    fn naming_of(
+        &self,
+        profile: &ProfileId,
+        browsers_name: &str,
+        typed: &str,
+        catalog: &BTreeSet<ProfileId>,
+        remembered: &Order<ProfileId>,
+    ) -> Result<(Self, Naming), LayoutError> {
+        if !catalog.contains(profile) {
             return Err(LayoutError::NoSuchProfile {
-                profile: profile.id.clone(),
+                profile: profile.clone(),
             });
         }
         let typed = typed.trim();
         if characters(typed) > LONGEST_LOCAL_NAME {
             return Err(LayoutError::LocalNameTooLong);
         }
-        let held = self.local_name(&profile.id);
+        let held = self.local_name(profile);
         let unchanged = (self.clone(), Naming::Unchanged);
         if held == Some(typed) {
             return Ok(unchanged);
         }
         let cleared = typed.is_empty();
-        if cleared || typed == profile.name.trim() {
+        if cleared || typed == browsers_name.trim() {
             let Some(at) = self
                 .names
                 .iter()
-                .position(|named| named.profile == profile.id)
+                .position(|named| named.profile == *profile)
             else {
                 return Ok(unchanged);
             };
@@ -348,11 +374,11 @@ impl Layout {
         match layout
             .names
             .iter_mut()
-            .find(|named| named.profile == profile.id)
+            .find(|named| named.profile == *profile)
         {
             Some(named) => typed.clone_into(&mut named.name),
             None => layout.names.push(LocalName {
-                profile: profile.id.clone(),
+                profile: profile.clone(),
                 name: typed.to_owned(),
             }),
         }
