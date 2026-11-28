@@ -114,10 +114,6 @@ fn searched(query: &str, profiles: &[Profile]) -> Vec<String> {
     names(&search(query, profiles))
 }
 
-fn first_two(query: &str) -> Vec<String> {
-    searched(query, &mockup()).into_iter().take(2).collect()
-}
-
 fn emphasis(query: &str, name: &str) -> Vec<(usize, usize)> {
     let profiles = mockup();
     search(query, &profiles)
@@ -135,21 +131,42 @@ fn strings(names: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn cli_finds_the_client_profiles_first() {
+fn a_word_at_the_start_of_names_finds_those_profiles() {
     assert_eq!(
-        first_two("cli"),
+        searched("cli", &mockup()),
         strings(&["Client: Harbor Co", "Client: Tessel"])
     );
 }
 
 #[test]
-fn letters_in_order_with_gaps_find_the_name_first() {
-    assert_eq!(first_two("wrk")[0], "Work");
+fn a_word_at_the_start_of_a_name_finds_it_before_the_same_word_in_accounts() {
+    assert_eq!(
+        searched("wor", &mockup()),
+        strings(&["Work", "Admin console", "Design", "Testing A", "Testing B"])
+    );
 }
 
 #[test]
-fn tess_puts_client_tessel_first() {
-    assert_eq!(first_two("tess")[0], "Client: Tessel");
+fn a_word_in_the_middle_of_a_name_finds_it_before_the_same_word_in_accounts() {
+    assert_eq!(
+        searched("ork", &mockup()),
+        strings(&["Work", "Admin console", "Design", "Testing A", "Testing B"])
+    );
+}
+
+#[test]
+fn letters_with_a_gap_between_them_find_nothing() {
+    assert_eq!(searched("wk", &mockup()), Vec::<String>::new());
+}
+
+#[test]
+fn letters_scattered_over_a_name_do_not_find_it() {
+    assert_eq!(searched("ines", &mockup()), strings(&["Research"]));
+}
+
+#[test]
+fn a_word_at_the_start_of_a_later_word_finds_that_name() {
+    assert_eq!(searched("tess", &mockup()), strings(&["Client: Tessel"]));
 }
 
 #[test]
@@ -191,8 +208,30 @@ fn a_word_finds_the_browser_name() {
 }
 
 #[test]
-fn test_a_finds_testing_a_before_testing_b() {
-    assert_eq!(first_two("test a"), strings(&["Testing A", "Testing B"]));
+fn two_words_in_the_name_rank_above_one_in_the_name_and_one_in_the_account() {
+    assert_eq!(
+        searched("test a", &mockup()),
+        strings(&["Testing A", "Testing B"])
+    );
+}
+
+#[test]
+fn profiles_are_ordered_by_the_sum_of_the_places_of_their_words() {
+    let profiles = [
+        signed_in(
+            "p1",
+            "Fennel",
+            "marrow@birchgate.example",
+            "Tamsin Okoro",
+            "Kestrel",
+        ),
+        signed_out("p2", "Zinc fen mar"),
+    ];
+
+    assert_eq!(
+        searched("fen mar", &profiles),
+        strings(&["Zinc fen mar", "Fennel"])
+    );
 }
 
 #[test]
@@ -226,7 +265,7 @@ fn a_word_is_not_found_across_two_fields() {
 }
 
 #[test]
-fn a_tie_in_score_goes_to_the_match_in_the_name() {
+fn a_word_in_the_name_ranks_above_the_same_word_elsewhere() {
     let profiles = [
         signed_in(
             "p1",
@@ -239,14 +278,6 @@ fn a_tie_in_score_goes_to_the_match_in_the_name() {
     ];
 
     assert_eq!(searched("harbor", &profiles), strings(&["Harbor", "Alder"]));
-}
-
-#[test]
-fn an_exact_word_elsewhere_ranks_above_letters_scattered_over_a_name() {
-    let found = searched("ines", &mockup());
-
-    let at = |name: &str| found.iter().position(|found| found == name).unwrap();
-    assert!(at("Research") < at("Client: Tessel"), "{found:?}");
 }
 
 #[test]
@@ -268,35 +299,97 @@ fn a_word_as_long_as_the_longest_field_can_still_match_it() {
 }
 
 #[test]
-fn a_closer_match_ranks_first() {
+fn a_word_at_the_start_of_the_name_ranks_above_one_at_the_start_of_a_later_word() {
     let profiles = [
-        signed_out("p1", "Testing staging"),
+        signed_out("p1", "Alpha staging"),
         signed_out("p2", "Staging"),
     ];
 
     assert_eq!(
         searched("staging", &profiles),
-        strings(&["Staging", "Testing staging"])
+        strings(&["Staging", "Alpha staging"])
     );
 }
 
 #[test]
-fn among_matches_outside_the_name_the_closer_ranks_first() {
+fn a_word_at_the_start_of_a_later_word_ranks_above_one_in_the_middle_of_a_word() {
+    let profiles = [signed_out("p1", "Aharbor"), signed_out("p2", "Zed harbor")];
+
+    assert_eq!(
+        searched("harbor", &profiles),
+        strings(&["Zed harbor", "Aharbor"])
+    );
+}
+
+#[test]
+fn a_word_in_the_middle_of_the_name_ranks_above_one_found_only_elsewhere() {
     let profiles = [
         signed_in(
             "p1",
             "Alder",
-            "w.r.e.n@birchgate.example",
+            "lark@birchgate.example",
+            "Tamsin Okoro",
+            "Kestrel",
+        ),
+        signed_out("p2", "Zoolark"),
+    ];
+
+    assert_eq!(searched("lark", &profiles), strings(&["Zoolark", "Alder"]));
+}
+
+#[test]
+fn every_text_outside_the_name_ranks_alike() {
+    let profiles = [
+        signed_in(
+            "p1",
+            "Zed",
+            "wren@birchgate.example",
             "Tamsin Okoro",
             "Kestrel",
         ),
         Profile {
             browser: "Wren".to_owned(),
-            ..signed_out("p2", "Zed")
+            ..signed_out("p2", "Alder")
         },
+        signed_in(
+            "p3",
+            "Mango",
+            "tamsin@birchgate.example",
+            "Wren Okoro",
+            "Kestrel",
+        ),
     ];
 
-    assert_eq!(searched("wren", &profiles), strings(&["Zed", "Alder"]));
+    assert_eq!(
+        searched("wren", &profiles),
+        strings(&["Alder", "Mango", "Zed"])
+    );
+}
+
+#[test]
+fn a_word_after_punctuation_starts_a_word_of_the_name() {
+    let profiles = [
+        signed_out("p1", "Alanterns"),
+        signed_out("p2", "Notes (Lanterns)"),
+    ];
+
+    assert_eq!(
+        searched("lantern", &profiles),
+        strings(&["Notes (Lanterns)", "Alanterns"])
+    );
+}
+
+#[test]
+fn a_word_after_a_digit_does_not_start_a_word_of_the_name() {
+    let profiles = [
+        signed_out("p1", "Bay2harbor"),
+        signed_out("p2", "Zed-harbor"),
+    ];
+
+    assert_eq!(
+        searched("harbor", &profiles),
+        strings(&["Zed-harbor", "Bay2harbor"])
+    );
 }
 
 #[test]
@@ -334,8 +427,13 @@ fn the_matched_letters_of_the_name_are_emphasised() {
 }
 
 #[test]
-fn letters_matched_apart_are_emphasised_apart() {
-    assert_eq!(emphasis("wrk", "Work"), [(0, 1), (2, 4)]);
+fn a_word_in_the_middle_of_the_name_is_emphasised_where_it_lies() {
+    assert_eq!(emphasis("ork", "Work"), [(1, 4)]);
+}
+
+#[test]
+fn a_word_after_an_accented_letter_is_emphasised_on_the_name_as_written() {
+    assert_eq!(emphasis("prufung", "Überprüfung"), [(5, 13)]);
 }
 
 #[test]
@@ -357,38 +455,38 @@ fn a_word_found_outside_the_name_emphasises_nothing() {
 }
 
 #[test]
-fn letters_typed_far_apart_in_a_long_name_are_emphasised() {
-    let profiles = [signed_out(
-        "p1",
-        "Quarterly accounts for the harbour cooperative Zeal",
-    )];
+fn the_stretch_at_the_best_place_is_emphasised() {
+    let profiles = [signed_out("p1", "Cabin bin")];
 
-    let found = search("qz", &profiles);
+    let found = search("bin", &profiles);
 
     assert_eq!(
         found[0].emphasis,
-        vec![
-            std::ops::Range { start: 0, end: 1 },
-            std::ops::Range { start: 47, end: 48 }
-        ]
+        vec![std::ops::Range { start: 6, end: 9 }]
     );
 }
 
 #[test]
-fn letters_of_a_partly_traced_match_are_all_emphasised() {
-    let profiles = [signed_out(
-        "p1",
-        "Mira Okafor (Lanternworks) design reviews",
-    )];
+fn of_two_stretches_at_the_same_place_the_first_is_emphasised() {
+    let profiles = [signed_out("p1", "Ab-bin cd-bin")];
 
-    let found = search("kw", &profiles);
+    let found = search("bin", &profiles);
 
     assert_eq!(
         found[0].emphasis,
-        vec![
-            std::ops::Range { start: 6, end: 7 },
-            std::ops::Range { start: 20, end: 21 }
-        ]
+        vec![std::ops::Range { start: 3, end: 6 }]
+    );
+}
+
+#[test]
+fn stretches_that_touch_are_emphasised_as_one() {
+    let profiles = [signed_out("p1", "Testing")];
+
+    let found = search("tes ting", &profiles);
+
+    assert_eq!(
+        found[0].emphasis,
+        vec![std::ops::Range { start: 0, end: 7 }]
     );
 }
 
@@ -512,10 +610,7 @@ fn a_word_of_the_browsers_own_name_finds_a_profile_shown_by_a_name_of_its_own() 
 
 #[test]
 fn a_word_of_a_name_of_its_own_finds_the_profile() {
-    assert_eq!(
-        searched("day", &renamed_mockup()),
-        strings(&["Work", "Research"])
-    );
+    assert_eq!(searched("day", &renamed_mockup()), strings(&["Work"]));
 }
 
 #[test]
@@ -590,6 +685,7 @@ fn any_profiles() -> impl Strategy<Value = Vec<Profile>> {
     prop::collection::vec(
         (
             prop::sample::select(NAMES.as_slice()),
+            prop::option::of(prop::sample::select(NAMES.as_slice())),
             prop::option::of(prop::sample::select(ACCOUNTS.as_slice())),
             prop::sample::select(["Kestrel", "Wren"].as_slice()),
         ),
@@ -599,7 +695,8 @@ fn any_profiles() -> impl Strategy<Value = Vec<Profile>> {
         drawn
             .into_iter()
             .enumerate()
-            .map(|(index, (name, account, browser))| Profile {
+            .map(|(index, (name, own, account, browser))| Profile {
+                local_name: own.map(str::to_owned),
                 account: account.map(str::to_owned),
                 account_name: account.map(|_| "Mira Okafor".to_owned()),
                 browser: browser.to_owned(),
@@ -609,8 +706,30 @@ fn any_profiles() -> impl Strategy<Value = Vec<Profile>> {
     })
 }
 
+fn pieces() -> Vec<&'static str> {
+    NAMES
+        .iter()
+        .chain(&ACCOUNTS)
+        .chain(&["Mira Okafor", "Kestrel", "Wren"])
+        .copied()
+        .collect()
+}
+
+fn any_word() -> impl Strategy<Value = String> {
+    prop_oneof![
+        1 => "[aceiklnorstuüzΑθहिनがか\u{301}]{1,5}",
+        3 => (prop::sample::select(pieces()), 0_usize..32, 1_usize..4).prop_map(
+            |(text, from, length)| text
+                .chars()
+                .skip(from % text.chars().count())
+                .take(length)
+                .collect()
+        ),
+    ]
+}
+
 fn any_words() -> impl Strategy<Value = Vec<String>> {
-    prop::collection::vec("[aceiklnorstuüzΑθहिनがか\u{301}]{1,5}", 1..4)
+    prop::collection::vec(any_word(), 1..3)
 }
 
 fn ids(found: &[Found<'_>]) -> BTreeSet<ProfileId> {
@@ -632,16 +751,41 @@ fn plain(name: &str) -> String {
         .collect()
 }
 
-fn holds_in_order(field: &str, letters: &str) -> bool {
-    let field: String = field
-        .to_lowercase()
-        .chars()
-        .map(|letter| if letter == 'ü' { 'u' } else { letter })
-        .collect();
-    let mut remaining = field.chars();
-    letters
-        .chars()
-        .all(|letter| remaining.any(|candidate| candidate == letter))
+fn place_of(profile: &Profile, word: &str) -> Option<usize> {
+    let name = plain(profile.shown_name());
+    let elsewhere: Vec<String> = [
+        profile.account.as_deref(),
+        profile.account_name.as_deref(),
+        Some(profile.browser.as_str()),
+        profile.local_name.as_ref().map(|_| profile.name.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    .map(plain)
+    .collect();
+    name.char_indices()
+        .map(|(at, _)| at)
+        .chain([name.len()])
+        .filter(|&at| name[at..].starts_with(word))
+        .map(|at| match name[..at].chars().next_back() {
+            None => 1,
+            Some(before) if !before.is_alphanumeric() => 2,
+            Some(_) => 3,
+        })
+        .min()
+        .or_else(|| {
+            elsewhere
+                .iter()
+                .any(|text| text.contains(word))
+                .then_some(4)
+        })
+}
+
+fn sum_of_places(profile: &Profile, query: &str) -> Option<usize> {
+    query
+        .split_whitespace()
+        .map(|word| place_of(profile, &plain(word)))
+        .sum()
 }
 
 proptest! {
@@ -657,12 +801,51 @@ proptest! {
     }
 
     #[test]
+    fn a_profile_is_found_exactly_when_every_word_is_in_one_piece_in_one_of_its_texts(
+        profiles in any_profiles(),
+        words in any_words(),
+    ) {
+        let query = words.join(" ");
+
+        let found = ids(&search(&query, &profiles));
+
+        let holding: BTreeSet<ProfileId> = profiles
+            .iter()
+            .filter(|profile| sum_of_places(profile, &query).is_some())
+            .map(|profile| profile.id.clone())
+            .collect();
+        prop_assert_eq!(found, holding);
+    }
+
+    #[test]
+    fn matches_are_ordered_by_the_sum_of_their_places_then_by_name(
+        profiles in any_profiles(),
+        words in any_words(),
+    ) {
+        let query = words.join(" ");
+
+        let keys: Vec<(Option<usize>, String, ProfileId)> = search(&query, &profiles)
+            .iter()
+            .map(|found| {
+                (
+                    sum_of_places(found.profile, &query),
+                    plain(found.profile.shown_name()),
+                    found.profile.id.clone(),
+                )
+            })
+            .collect();
+
+        prop_assert!(keys.iter().all(|key| key.0.is_some()), "{:?}", keys);
+        prop_assert!(keys.windows(2).all(|pair| pair[0] <= pair[1]), "{:?}", keys);
+    }
+
+    #[test]
     fn every_emphasised_range_lies_in_the_name_on_grapheme_boundaries_without_overlap(
         profiles in any_profiles(),
         words in any_words(),
     ) {
         for found in search(&words.join(" "), &profiles) {
-            let name = &found.profile.name;
+            let name = found.profile.shown_name();
             let boundaries: BTreeSet<usize> = name
                 .grapheme_indices(true)
                 .map(|(start, _)| start)
@@ -707,26 +890,6 @@ proptest! {
     }
 
     #[test]
-    fn three_or_more_letters_find_only_profiles_holding_them_in_order(
-        profiles in any_profiles(),
-        letters in "[aceiklnorstuz]{3,6}",
-    ) {
-        for found in search(&letters, &profiles) {
-            let profile = found.profile;
-            let fields = [
-                Some(profile.name.as_str()),
-                profile.account.as_deref(),
-                profile.account_name.as_deref(),
-                Some(profile.browser.as_str()),
-            ];
-            prop_assert!(
-                fields.into_iter().flatten().any(|field| holds_in_order(field, &letters)),
-                "{} found {}", letters, profile.name
-            );
-        }
-    }
-
-    #[test]
     fn sorting_yields_a_permutation_in_name_order(profiles in any_profiles()) {
         let mut sorted = profiles.clone();
 
@@ -734,7 +897,7 @@ proptest! {
 
         let keys: Vec<(String, ProfileId)> = sorted
             .iter()
-            .map(|profile| (plain(&profile.name), profile.id.clone()))
+            .map(|profile| (plain(profile.shown_name()), profile.id.clone()))
             .collect();
         prop_assert!(keys.windows(2).all(|pair| pair[0] <= pair[1]));
         let mut before: Vec<ProfileId> = profiles.iter().map(|profile| profile.id.clone()).collect();

@@ -34,26 +34,21 @@ Where the sources come from is in [browsers.md](browsers.md), what each family's
   - A folder that does not exist lists nothing and reports nothing.
   - A Firefox folder whose profile group cannot be read keeps its other profiles and reports the group; a profile skipped for its path is reported the same way ([firefox.md](firefox.md)).
 - **`read_whole` holds each folder read without any failure, its profile groups included**; reconciling drops a key only under such a folder ([store.md](store.md)).
-- **Search is fuzzy, through `frizbee`** (`search`): every white-space-separated word of the query must appear, its letters in order with gaps allowed, in the name shown, the account, the account name, the browser's name or, for a profile with a name of its own, the browser's name for it.
-  - Typo tolerance is off (`max_typos(Some(0))`) because among thirty profiles a tolerated typo matches names that hold none of the typed letter, which reads as a wrong result; a typed letter no field holds matches nothing.
-  - A word is matched against one field at a time, never across two.
-  - A query longer than `LONGEST_QUERY` code points as typed, or with a word longer than every field of every profile, matches nothing and builds no matcher (`words_to_match`): `frizbee` allocates about 4 KB per byte of each word, so a pasted blob cannot freeze the window.
-  - The bound counts the query before folding, the unit the search field stops at, so folding never refuses a query the field took.
-- **Matches rank by quality first** (`search`): each word takes its best score among the four fields, a profile's rank is the sum over its words, more words whose best field is the name win only a tie in that sum, then the name order; a blank query matches every profile and ranks none, which leaves the name order.
-  - A score is frizbee's Smith-Waterman score for the word: a run of letters, the start of the field and the start of a word score higher; letters about 18 or more apart score 0 and still match.
-- **Each match carries the byte ranges of its name to emphasise** (`Found::emphasis`): the letters matched by each word whose best field is the name, each widened to its whole grapheme cluster and merged where they touch, on the name as written, also where folding changed the text's length.
-  - Where `frizbee` traces fewer positions than the word has letters, none at a score of 0 or some where it loses the alignment, the emphasis is the word's letters found in order from the start of the name.
-  - A word whose best field is not the name emphasises nothing.
+- **A search finds each typed word in one piece** (`search`): every white-space-separated word of the query must appear as one unbroken stretch in the name shown, the account, the account name, the browser's name or, for a profile with a name of its own, the browser's name for it.
+  - `wor` and `ork` find "Work", and `wk` finds nothing: letters with a gap between them are not a match.
+  - A word is found in one text at a time, never across two, by the standard library's own string search over the folded texts.
+  - A word that folds to nothing, such as a lone accent, is found in every profile, at the start of its name, and changes neither the matches nor their order.
+  - A query longer than `LONGEST_QUERY` code points as typed matches nothing (`words_to_match`); the bound counts the query before folding, the unit the search field stops at, so folding never refuses a query the field took.
+- **Matches are listed best place first** (`search`, `Place`): each word takes the best of its places, the start of the name shown, the start of a later word of that name, anywhere else in it, and only in another text, counted 1 to 4.
+  - A profile's rank is the sum over its words, the lowest first, ties in the name order; a blank query matches every profile and ranks none, which leaves the name order.
+  - A word of the name starts at a character that follows one that is not a letter or a digit (`place_at`), so `lantern` starts a word in "Notes (Lanterns)" and `harbor` does not in "Bay2harbor".
+- **Each match carries the byte ranges of its name to emphasise** (`Found::emphasis`): for each word found in the name, its stretch at its best place, the first where two tie, widened to whole grapheme clusters and merged where stretches touch, on the name as written, also where folding changed the text's length.
+  - A word found only in another text emphasises nothing.
 - **Case and accents are ignored by folding the query and every field** (`fold`): each letter is lower-cased, decomposed canonically through `unicode-normalization`, its marks from the Combining Diacritical Marks blocks dropped and a final `ς` made `σ`, so `uber` and `UBER` find `Überprüfung`, and Greek and Cyrillic accents fold the same way.
   - Every other mark is kept, because in Indic, Thai and Japanese scripts a mark is a letter: `が` does not find `かっこう`, nor `कि` find `काम`.
   - The standard library has no canonical decomposition, and a hand-kept table would cover Latin, Greek and Cyrillic only by listing hundreds of letters.
 - **Profiles are ordered by the name shown, folded, ties broken by id** (`sort_by_name`), the one name ordering there is.
   - The name shown is the profile's name of its own where the person gave one ([store.md](store.md)), else the browser's; emphasis falls on the name shown.
-
-## How it works
-
-- **`frizbee` needs nothing from the build or the system**: it is Rust with no build script, picks its vector instructions at run time on x86-64 (AVX-512, AVX2 or SSE4.1, else plain code) and uses NEON on ARM, so the five targets build it alike.
-- **`frizbee` is built with `safe_read`**, so it never reads past the end of a text it matches; the speed that costs is nothing at the size of a profile list.
 
 ## Deliberate limits
 

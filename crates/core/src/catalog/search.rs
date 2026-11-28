@@ -1,14 +1,11 @@
 #[cfg(test)]
 mod tests;
 
-use std::cmp::Reverse;
-use std::iter;
 use std::ops::Range;
 
-use frizbee::{Config, Matcher};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::catalog::fold::{Folded, fold, folded};
+use crate::catalog::fold::{fold, folded};
 use crate::catalog::profile::Profile;
 use crate::catalog::sort::name_key;
 
@@ -20,67 +17,40 @@ pub struct Found<'a> {
     pub emphasis: Vec<Range<usize>>,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Rank {
-    score: u32,
-    words_in_name: usize,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+    NameStart,
+    WordStart,
+    InName,
+    Elsewhere,
 }
 
-struct Candidate<'a> {
-    profile: &'a Profile,
-    name: Folded,
-    others: Vec<String>,
-}
-
-struct Word {
-    letters: String,
-    matcher: Matcher,
+impl Place {
+    const fn weight(self) -> usize {
+        match self {
+            Self::NameStart => 1,
+            Self::WordStart => 2,
+            Self::InName => 3,
+            Self::Elsewhere => 4,
+        }
+    }
 }
 
 #[must_use]
 pub fn search<'a>(query: &str, profiles: impl IntoIterator<Item = &'a Profile>) -> Vec<Found<'a>> {
-    let candidates: Vec<Candidate<'a>> = profiles
-        .into_iter()
-        .map(|profile| Candidate {
-            profile,
-            name: folded(profile.shown_name()),
-            others: elsewhere(profile).into_iter().flatten().map(fold).collect(),
-        })
-        .collect();
-    let longest = candidates
-        .iter()
-        .flat_map(|candidate| iter::once(&candidate.name.text).chain(&candidate.others))
-        .map(|field| field.chars().count())
-        .max()
-        .unwrap_or(0);
-    let Some(letters) = words_to_match(query, longest) else {
+    let Some(words) = words_to_match(query) else {
         return Vec::new();
     };
-    let config = Config::default().max_typos(Some(0));
-    let mut words: Vec<Word> = letters
+    let mut ranked: Vec<(usize, Found<'a>)> = profiles
         .into_iter()
-        .map(|letters| Word {
-            matcher: Matcher::new(letters.as_str(), &config),
-            letters,
-        })
+        .filter_map(|profile| ranked(profile, &words))
         .collect();
-    let mut ranked: Vec<(Rank, Found<'a>)> = candidates
-        .iter()
-        .filter_map(|candidate| ranked(candidate, &mut words))
-        .collect();
-    ranked.sort_by_cached_key(|(rank, found)| (Reverse(*rank), name_key(found.profile)));
+    ranked.sort_by_cached_key(|(sum, found)| (*sum, name_key(found.profile)));
     ranked.into_iter().map(|(_, found)| found).collect()
 }
 
-fn words_to_match(query: &str, longest: usize) -> Option<Vec<String>> {
-    if query.chars().count() > LONGEST_QUERY {
-        return None;
-    }
-    let words: Vec<String> = query.split_whitespace().map(fold).collect();
-    words
-        .iter()
-        .all(|word| word.chars().count() <= longest)
-        .then_some(words)
+fn words_to_match(query: &str) -> Option<Vec<String>> {
+    (query.chars().count() <= LONGEST_QUERY).then(|| query.split_whitespace().map(fold).collect())
 }
 
 fn elsewhere(profile: &Profile) -> [Option<&str>; 4] {
@@ -92,63 +62,51 @@ fn elsewhere(profile: &Profile) -> [Option<&str>; 4] {
     ]
 }
 
-fn ranked<'a>(candidate: &Candidate<'a>, words: &mut [Word]) -> Option<(Rank, Found<'a>)> {
-    let name = &candidate.name;
-    let mut rank = Rank::default();
+fn ranked<'a>(profile: &'a Profile, words: &[String]) -> Option<(usize, Found<'a>)> {
+    let name = folded(profile.shown_name());
+    let others: Vec<String> = elsewhere(profile).into_iter().flatten().map(fold).collect();
+    let mut sum = 0;
     let mut letters = Vec::new();
     for word in words {
-        let in_name = word.matcher.match_one_indices(&name.text, 0);
-        let elsewhere = candidate
-            .others
-            .iter()
-            .filter_map(|field| word.matcher.match_one(field, 0))
-            .map(|found| found.score)
-            .max();
-        let best = in_name.as_ref().map(|found| found.score).max(elsewhere)?;
-        rank.score += u32::from(best);
-        if let Some(found) = in_name.filter(|found| found.score == best) {
-            rank.words_in_name += 1;
-            let traced: Vec<usize> = found
-                .indices
-                .into_iter()
-                .filter_map(|byte| usize::try_from(byte).ok())
-                .collect();
-            let letters_traced = traced
-                .iter()
-                .filter(|&&byte| name.text.is_char_boundary(byte))
-                .count();
-            let bytes = if letters_traced < word.letters.chars().count() {
-                in_order(&name.text, &word.letters)
-            } else {
-                traced
-            };
+        if let Some((place, at)) = in_name(&name.text, word) {
+            sum += place.weight();
             letters.extend(
-                bytes
+                name.origins
+                    .get(at..at + word.len())
                     .into_iter()
-                    .filter_map(|byte| name.origins.get(byte))
+                    .flatten()
                     .cloned(),
             );
+        } else if others.iter().any(|text| text.contains(word.as_str())) {
+            sum += Place::Elsewhere.weight();
+        } else {
+            return None;
         }
     }
     Some((
-        rank,
+        sum,
         Found {
-            profile: candidate.profile,
-            emphasis: merged(whole_letters(candidate.profile.shown_name(), letters)),
+            profile,
+            emphasis: merged(whole_letters(profile.shown_name(), letters)),
         },
     ))
 }
 
-fn in_order(text: &str, word: &str) -> Vec<usize> {
-    let mut wanted = word.chars().peekable();
-    let mut bytes = Vec::new();
-    for (start, letter) in text.char_indices() {
-        if wanted.peek() == Some(&letter) {
-            wanted.next();
-            bytes.extend(start..start + letter.len_utf8());
-        }
+fn in_name(name: &str, word: &str) -> Option<(Place, usize)> {
+    name.char_indices()
+        .map(|(at, _)| at)
+        .chain([name.len()])
+        .filter(|&at| name[at..].starts_with(word))
+        .map(|at| (place_at(name, at), at))
+        .min()
+}
+
+fn place_at(name: &str, at: usize) -> Place {
+    match name[..at].chars().next_back() {
+        None => Place::NameStart,
+        Some(before) if !before.is_alphanumeric() => Place::WordStart,
+        Some(_) => Place::InName,
     }
-    bytes
 }
 
 fn whole_letters(name: &str, ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
