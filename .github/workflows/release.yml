@@ -31,19 +31,19 @@ jobs:
           - name: Linux x64
             os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-            formats: deb rpm pacman appimage
+            formats: deb rpm pacman appimage archive
           - name: macOS Apple Silicon
             os: macos-latest
             target: aarch64-apple-darwin
-            formats: dmg
+            formats: dmg appzip pkg archive
           - name: macOS Intel
             os: macos-26-intel
             target: x86_64-apple-darwin
-            formats: dmg
+            formats: dmg appzip pkg archive
           - name: Windows x64
             os: windows-latest
             target: x86_64-pc-windows-msvc
-            formats: nsis
+            formats: nsis archive
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -62,7 +62,7 @@ jobs:
         if: ${{ runner.os == 'Linux' }}
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends gcc g++ clang libfontconfig-dev libwayland-dev libwebkit2gtk-4.1-dev libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libasound2-dev vulkan-validationlayers libvulkan1 binutils rpm makepkg pacman-package-manager libarchive-tools fakeroot patchelf
+          sudo apt-get install --yes --no-install-recommends gcc g++ clang libfontconfig-dev libwayland-dev libwebkit2gtk-4.1-dev libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libasound2-dev vulkan-validationlayers libvulkan1 patchelf
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: nightly-2026-10-29
@@ -124,7 +124,10 @@ jobs:
             dist/*.rpm
             dist/*.pkg.tar.zst
             dist/*.AppImage
+            dist/*.tar.gz
             dist/*.dmg
+            dist/*.zip
+            dist/*.pkg
             dist/*-setup.exe
           if-no-files-found: error
 
@@ -147,4 +150,4 @@ jobs:
           cd "$RUNNER_TEMP/artifacts"
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
             --repo "$GITHUB_REPOSITORY" --title "Browser Launcher ${GITHUB_REF_NAME#v}" --generate-notes \
-            ./*.deb ./*.rpm ./*.pkg.tar.zst ./*.AppImage ./*.dmg ./*-setup.exe
+            ./*.deb ./*.rpm ./*.pkg.tar.zst ./*.AppImage ./*.tar.gz ./*.dmg ./*.zip ./*.pkg ./*-setup.exe

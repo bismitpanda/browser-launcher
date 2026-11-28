@@ -4,10 +4,12 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use browser_launcher_packager::formats::{deb, nsis};
-use browser_launcher_packager::launcher::{ICON_SIZES, LauncherError};
+use browser_launcher_packager::formats::{deb, msix, nsis, pacman};
+use browser_launcher_packager::launcher::{self, ICON_SIZES, LauncherError};
 use browser_launcher_packager::linux::desktop_entry::desktop_entry;
+use browser_launcher_packager::linux::elf::ElfError;
 use browser_launcher_packager::target::Os;
+use browser_launcher_packager::tools::ToolError;
 use browser_launcher_packager::{Bundle, Kind, LauncherFiles, PackagerError, package};
 
 const FILES: [&str; 16] = [
@@ -240,7 +242,7 @@ fn the_deb_installs_the_desktop_entry_and_both_programs_as_given() {
 }
 
 #[test]
-#[ignore = "needs rpmbuild; CI's Linux job installs it and runs the ignored packager tests"]
+#[ignore = "needs rpm to read the package back; CI's Linux job installs it and runs the ignored packager tests"]
 fn the_rpm_built_from_relative_paths_installs_the_same_files_and_requires_each_library() {
     let dir = tempfile::tempdir().unwrap();
     let made = packaged_from_relative_paths(
@@ -272,7 +274,7 @@ fn the_rpm_built_from_relative_paths_installs_the_same_files_and_requires_each_l
             .args([
                 "-qp",
                 "--queryformat",
-                "%{NAME} %{VERSION} %{RELEASE} %{ARCH} %{LICENSE}\n%{PACKAGER}\n%{URL}\n%{VENDOR}",
+                "%{NAME} %{VERSION} %{RELEASE} %{ARCH} %{LICENSE}\n%{PACKAGER}\n%{URL}\n%{VENDOR}\n%{RPMFORMAT} %{PAYLOADCOMPRESSOR} %{PAYLOADFLAGS}",
             ])
             .arg(&rpm),
     );
@@ -307,15 +309,17 @@ fn the_rpm_built_from_relative_paths_installs_the_same_files_and_requires_each_l
             "browser-launcher {} 3 {} GPL-3.0-or-later AND OFL-1.1 AND BSD-3-Clause AND MPL-2.0\n\
              Wren Halloway <wren@kestrel.example>\n\
              https://kestrel.example/launcher?q=%7Bnil%7D\n\
-             Bismit Panda",
+             {}\n\
+             4 zstd 19",
             env!("CARGO_PKG_VERSION"),
-            std::env::consts::ARCH
+            std::env::consts::ARCH,
+            launcher::PUBLISHER
         )
     );
 }
 
 #[test]
-#[ignore = "needs makepkg, fakeroot and bsdtar; CI's Linux job installs them and runs the ignored packager tests"]
+#[ignore = "needs bsdtar and pacman to read the package back; CI's Linux job installs them and runs the ignored packager tests"]
 fn the_pacman_package_built_from_relative_paths_installs_the_same_files_and_its_dependencies() {
     let dir = tempfile::tempdir().unwrap();
     let made = packaged_from_relative_paths(
@@ -372,6 +376,19 @@ fn the_pacman_package_built_from_relative_paths_installs_the_same_files_and_its_
             "https://kestrel.example/launcher",
             "Wren Halloway <wren@kestrel.example>"
         ]
+    );
+    let database = dir.path().join("pacman-db");
+    std::fs::create_dir_all(&database).unwrap();
+    let owned = output(
+        Command::new("pacman")
+            .arg("--dbpath")
+            .arg(&database)
+            .arg("-Qlpq")
+            .arg(&pacman),
+    );
+    assert!(
+        owned.lines().any(|line| line == "/usr/bin/blauncher"),
+        "{owned}"
     );
 }
 
@@ -442,4 +459,428 @@ fn a_missing_command_line_program_is_named_before_anything_is_built() {
         "{refused:?}"
     );
     assert!(!out.exists());
+}
+
+#[test]
+fn the_linux_archive_holds_the_two_programs_and_nothing_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let made = packaged_from_relative_paths(dir.path(), &["archive"]);
+    let archive = one_ending(
+        &made,
+        "_linux_x86_64.tar.gz"
+            .replace("x86_64", std::env::consts::ARCH)
+            .as_str(),
+    );
+
+    let listing = output(Command::new("tar").arg("-tvzf").arg(&archive));
+    let unpacked = dir.path().join("unpacked");
+    std::fs::create_dir_all(&unpacked).unwrap();
+    output(
+        Command::new("tar")
+            .arg("-xzf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&unpacked),
+    );
+
+    assert_eq!(
+        listing
+            .lines()
+            .map(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                format!("{} {} {}", fields[0], fields[1], fields[5])
+            })
+            .collect::<Vec<_>>(),
+        [
+            "-rwxr-xr-x root/root browser-launcher",
+            "-rwxr-xr-x root/root blauncher"
+        ]
+    );
+    assert_eq!(
+        std::fs::read(unpacked.join("browser-launcher")).unwrap(),
+        std::fs::read("/usr/bin/true").unwrap()
+    );
+    assert_eq!(
+        std::fs::read(unpacked.join("blauncher")).unwrap(),
+        std::fs::read("/usr/bin/false").unwrap()
+    );
+}
+
+#[test]
+fn the_windows_archive_holds_the_two_programs_named_as_windows_runs_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = LauncherFiles {
+        target_triple: "x86_64-pc-windows-msvc".to_owned(),
+        ..fixture(dir.path())
+    };
+    let made = package(&launcher, &Bundle::Archive, &dir.path().join("out")).unwrap();
+    let archive = one_ending(&made, "_windows_x64.zip");
+
+    let mut read = zip::ZipArchive::new(std::fs::File::open(&archive).unwrap()).unwrap();
+    let names: Vec<String> = (0..read.len())
+        .map(|index| read.by_index(index).unwrap().name().unwrap().into_owned())
+        .collect();
+    assert_eq!(names, ["browser-launcher.exe", "blauncher.exe"]);
+}
+
+fn msix_options(sign_command: Option<String>) -> Bundle {
+    Bundle::Msix(msix::Options {
+        publisher: "CN=Kestrel Works, O=Kestrel Works, C=PT".parse().unwrap(),
+        publisher_display_name: "Kestrel Works".to_owned(),
+        identity_name: "KestrelWorks.Launcher".parse().unwrap(),
+        sign_command,
+    })
+}
+
+#[test]
+fn the_msix_holds_both_programs_the_notices_and_the_logos_beside_its_own_three_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = LauncherFiles {
+        target_triple: "aarch64-pc-windows-msvc".to_owned(),
+        ..fixture(dir.path())
+    };
+    let made = package(&launcher, &msix_options(None), &dir.path().join("out")).unwrap();
+    let package = one_ending(&made, "_arm64.msix");
+
+    let mut read = zip::ZipArchive::new(std::fs::File::open(&package).unwrap()).unwrap();
+    let names: Vec<String> = (0..read.len())
+        .map(|index| read.by_index(index).unwrap().name().unwrap().into_owned())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "browser-launcher.exe",
+            "blauncher.exe",
+            "LICENSE",
+            "FONT-LICENSE-OFL.txt",
+            "CHROMIUM-LICENSE-BSD.txt",
+            "MOZILLA-LICENSE-MPL.txt",
+            "Assets/logo-64.png",
+            "Assets/logo-256.png",
+            "Assets/logo-48.png",
+            "AppxManifest.xml",
+            "AppxBlockMap.xml",
+            "[Content_Types].xml"
+        ]
+    );
+    let mut manifest = String::new();
+    std::io::Read::read_to_string(
+        &mut read.by_name("AppxManifest.xml").unwrap(),
+        &mut manifest,
+    )
+    .unwrap();
+    assert!(
+        manifest.contains("<Identity Name=\"KestrelWorks.Launcher\" Version=\"0.1.0.0\" Publisher=\"CN=Kestrel Works, O=Kestrel Works, C=PT\" ProcessorArchitecture=\"arm64\"/>"),
+        "{manifest}"
+    );
+}
+
+#[test]
+fn the_msix_is_handed_to_the_signing_command_once_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = LauncherFiles {
+        target_triple: "x86_64-pc-windows-msvc".to_owned(),
+        ..fixture(dir.path())
+    };
+    let signed = dir.path().join("signed.msix");
+    let made = package(
+        &launcher,
+        &msix_options(Some(format!("cp '%1' '{}'", signed.display()))),
+        &dir.path().join("out"),
+    )
+    .unwrap();
+
+    assert_eq!(
+        std::fs::read(&signed).unwrap(),
+        std::fs::read(one_ending(&made, "_x64.msix")).unwrap()
+    );
+}
+
+#[test]
+fn a_linux_package_of_a_windows_program_is_refused_before_anything_is_built() {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = LauncherFiles {
+        target_triple: "x86_64-pc-windows-msvc".to_owned(),
+        ..fixture(dir.path())
+    };
+    let out = dir.path().join("out");
+
+    let refused = package(&launcher, &deb_options(), &out);
+
+    assert!(
+        matches!(
+            refused,
+            Err(PackagerError::WrongTarget {
+                format: Kind::Deb,
+                packages: Os::Linux,
+                target: Os::Windows,
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+    assert!(!out.exists());
+}
+
+fn ar_members(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+    assert_eq!(&bytes[..8], b"!<arch>\n");
+    let mut members = Vec::new();
+    let mut at = 8;
+    while at < bytes.len() {
+        let header = &bytes[at..at + 60];
+        let name = String::from_utf8_lossy(&header[..16]).trim_end().to_owned();
+        let size: usize = String::from_utf8_lossy(&header[48..58])
+            .trim()
+            .parse()
+            .unwrap();
+        members.push((name, bytes[at + 60..at + 60 + size].to_vec()));
+        at += 60 + size + size % 2;
+    }
+    members
+}
+
+fn zstd_window(frame: &[u8]) -> u64 {
+    assert_eq!(&frame[..4], b"\x28\xb5\x2f\xfd");
+    assert_eq!(frame[4] & 0x20, 0, "a streamed frame names its window");
+    let exponent = u32::from(frame[5] >> 3);
+    let base = 1u64 << (10 + exponent);
+    base + base / 8 * u64::from(frame[5] & 7)
+}
+
+fn tar_headers(archive: &[u8]) -> Vec<(String, String, String)> {
+    let mut read = tar::Archive::new(archive);
+    read.entries()
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let header = entry.header().as_bytes();
+            (
+                String::from_utf8_lossy(&header[..100])
+                    .trim_end_matches('\0')
+                    .to_owned(),
+                String::from_utf8_lossy(&header[100..108])
+                    .trim_end_matches('\0')
+                    .to_owned(),
+                String::from_utf8_lossy(&header[257..265]).into_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_deb_holds_gnu_tarballs_compressed_at_level_19_with_a_control_file_of_mode_0644() {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = fixture(dir.path());
+    let made = package(&launcher, &deb_options(), &dir.path().join("out")).unwrap();
+    let members = ar_members(&std::fs::read(one_ending(&made, ".deb")).unwrap());
+
+    assert_eq!(
+        members
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["debian-binary", "control.tar.zst", "data.tar.zst"]
+    );
+    assert_eq!(members[0].1, b"2.0\n");
+    assert_eq!(zstd_window(&members[2].1), 8 << 20);
+    let control = zstd::decode_all(members[1].1.as_slice()).unwrap();
+    let data = zstd::decode_all(members[2].1.as_slice()).unwrap();
+    assert_eq!(
+        tar_headers(&control),
+        [
+            (
+                "./".to_owned(),
+                "0000755".to_owned(),
+                "ustar  \0".to_owned()
+            ),
+            (
+                "./control".to_owned(),
+                "0000644".to_owned(),
+                "ustar  \0".to_owned()
+            ),
+        ]
+    );
+    assert!(
+        tar_headers(&data)
+            .iter()
+            .all(|(name, _, magic)| name.starts_with("./") && magic == "ustar  \0")
+    );
+}
+
+#[test]
+fn the_pacman_package_opens_with_its_build_information_file_list_and_package_information() {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = fixture(dir.path());
+    let made = package(
+        &launcher,
+        &Bundle::Pacman(pacman::Options {
+            packager: PACKAGER.parse().unwrap(),
+            url: URL.parse().unwrap(),
+            revision: std::num::NonZeroU32::new(3).unwrap(),
+        }),
+        &dir.path().join("out"),
+    )
+    .unwrap();
+    let compressed = std::fs::read(one_ending(&made, ".pkg.tar.zst")).unwrap();
+
+    assert_eq!(zstd_window(&compressed), 8 << 20);
+    let archive = zstd::decode_all(compressed.as_slice()).unwrap();
+    assert_eq!(
+        tar_headers(&archive)[..4],
+        [
+            (
+                ".BUILDINFO".to_owned(),
+                "0000644".to_owned(),
+                "ustar\u{0}00".to_owned()
+            ),
+            (
+                ".MTREE".to_owned(),
+                "0000644".to_owned(),
+                "ustar\u{0}00".to_owned()
+            ),
+            (
+                ".PKGINFO".to_owned(),
+                "0000644".to_owned(),
+                "ustar\u{0}00".to_owned()
+            ),
+            (
+                "usr/".to_owned(),
+                "0000755".to_owned(),
+                "ustar\u{0}00".to_owned()
+            ),
+        ]
+    );
+    let mut read = tar::Archive::new(archive.as_slice());
+    let mut mtree = read.entries().unwrap().nth(1).unwrap().unwrap();
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&mut mtree), &mut text)
+        .unwrap();
+    assert!(
+        text.starts_with("#mtree\n/set type=file uid=0 gid=0 mode=644\n./.BUILDINFO "),
+        "{text}"
+    );
+    assert!(text.contains("\n./usr/bin/blauncher "), "{text}");
+}
+
+#[test]
+fn a_linux_program_for_another_processor_is_refused_before_anything_is_built() {
+    let dir = tempfile::tempdir().unwrap();
+    let other = match std::env::consts::ARCH {
+        "x86_64" => "aarch64",
+        _ => "x86_64",
+    };
+    let launcher = LauncherFiles {
+        target_triple: format!("{other}-unknown-linux-gnu"),
+        ..fixture(dir.path())
+    };
+    let out = dir.path().join("out");
+
+    let refused = package(&launcher, &deb_options(), &out);
+
+    assert!(
+        matches!(
+            &refused,
+            Err(PackagerError::Elf(ElfError::WrongMachine { path, found, .. }))
+                if *path == launcher.program && found == std::env::consts::ARCH
+        ),
+        "{refused:?}"
+    );
+    assert!(!out.exists());
+}
+
+#[test]
+fn a_failed_signing_leaves_no_package_where_a_finished_one_would_be() {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = LauncherFiles {
+        target_triple: "x86_64-pc-windows-msvc".to_owned(),
+        ..fixture(dir.path())
+    };
+    let out = dir.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let earlier = out.join(format!(
+        "browser-launcher_{}_x64.msix",
+        env!("CARGO_PKG_VERSION")
+    ));
+    std::fs::write(&earlier, "an earlier package").unwrap();
+
+    let refused = package(
+        &launcher,
+        &msix_options(Some("echo no certificate >&2; exit 3".to_owned())),
+        &out,
+    );
+
+    assert!(
+        matches!(&refused, Err(PackagerError::Tool(ToolError::Failed { output, .. })) if output == "no certificate"),
+        "{refused:?}"
+    );
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+}
+
+fn failed_run(dir: &Path, environment: &[(&str, &str)], format: &[&str]) -> std::process::Output {
+    fixture(dir);
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_browser-launcher-packager"))
+        .current_dir(dir)
+        .envs(environment.iter().copied())
+        .args(["bundle", "--program", "bin/stand-in"])
+        .args(["--cli-program", "bin/cli-stand-in", "--target-triple"])
+        .arg(triple())
+        .args(["--root", "root", "--out", "out"])
+        .args(format)
+        .output()
+        .unwrap()
+}
+
+fn earlier(dir: &Path, name: &str) {
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join(name), "an earlier package").unwrap();
+}
+
+#[test]
+fn a_build_failing_at_any_step_leaves_no_package_and_drops_an_earlier_one() {
+    let version = env!("CARGO_PKG_VERSION");
+    let arch = std::env::consts::ARCH;
+    let cases: [(&[&str], String); 5] = [
+        (
+            &["deb", "--packager", PACKAGER],
+            format!("browser-launcher_{version}_{}.deb", debian_arch()),
+        ),
+        (
+            &["rpm", "--packager", PACKAGER],
+            format!("browser-launcher-{version}-1.{arch}.rpm"),
+        ),
+        (
+            &["pacman", "--packager", PACKAGER],
+            format!("browser-launcher-{version}-1-{arch}.pkg.tar.zst"),
+        ),
+        (
+            &["archive"],
+            format!("browser-launcher_{version}_linux_{arch}.tar.gz"),
+        ),
+        (
+            &[
+                "appimage",
+                "--appimagetool",
+                "/bin/false",
+                "--runtime",
+                "/dev/null",
+            ],
+            format!("browser-launcher_{version}_{arch}.AppImage"),
+        ),
+    ];
+    for (format, name) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        earlier(dir.path(), &name);
+
+        let ran = failed_run(dir.path(), &[("SOURCE_DATE_EPOCH", "yesterday")], format);
+
+        assert!(!ran.status.success(), "{format:?}");
+        assert_eq!(
+            std::fs::read_dir(dir.path().join("out")).unwrap().count(),
+            0,
+            "{format:?}"
+        );
+    }
 }

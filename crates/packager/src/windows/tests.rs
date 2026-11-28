@@ -129,15 +129,27 @@ fn a_dollar_in_the_url_reaches_the_uninstall_entry_as_itself() {
 
 #[test]
 fn the_installer_and_its_uninstaller_are_signed_by_the_command_given() {
-    assert!(
-        NSIS_SCRIPT
-            .contains("!ifdef SIGN\n  !finalize '${SIGN}'\n  !uninstfinalize '${SIGN}'\n!endif\n")
-    );
+    assert!(NSIS_SCRIPT.contains(
+        "!ifdef SIGN\n  !finalize '${SIGN}' = 0\n  !uninstfinalize '${SIGN}' = 0\n!endif\n"
+    ));
     assert_eq!(
         defined(&options(Some(r#"signer sign "%1""#)))
             .get("SIGN")
             .map(String::as_str),
         Some(r#"signer sign "%1""#)
+    );
+}
+
+#[test]
+fn a_signing_command_that_exits_with_anything_but_zero_fails_the_build() {
+    let finalizing: Vec<&str> = NSIS_SCRIPT
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("!finalize") || line.starts_with("!uninstfinalize"))
+        .collect();
+    assert_eq!(
+        finalizing,
+        ["!finalize '${SIGN}' = 0", "!uninstfinalize '${SIGN}' = 0"]
     );
 }
 

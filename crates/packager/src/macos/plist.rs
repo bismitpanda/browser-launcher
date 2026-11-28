@@ -49,9 +49,40 @@ pub fn info_plist(minimum: &MacosVersion) -> Value {
     ])
 }
 
+#[must_use]
+pub fn component_plist(bundle_path: &str) -> Value {
+    Value::Array(vec![dictionary(vec![
+        ("BundleHasStrictIdentifier", Value::Boolean(true)),
+        ("BundleIsRelocatable", Value::Boolean(false)),
+        ("BundleIsVersionChecked", Value::Boolean(true)),
+        ("BundleOverwriteAction", text("upgrade")),
+        ("RootRelativeBundlePath", text(bundle_path)),
+    ])])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_installer_puts_the_app_where_its_path_says_and_never_moves_it() {
+        let mut written = Vec::new();
+        component_plist("Applications/Kestrel.app")
+            .to_writer_xml(&mut written)
+            .unwrap();
+        let text = String::from_utf8(written).unwrap();
+        assert!(
+            text.contains(
+                "<dict>\n\t\t<key>BundleHasStrictIdentifier</key>\n\t\t<true/>\n\
+                 \t\t<key>BundleIsRelocatable</key>\n\t\t<false/>\n\
+                 \t\t<key>BundleIsVersionChecked</key>\n\t\t<true/>\n\
+                 \t\t<key>BundleOverwriteAction</key>\n\t\t<string>upgrade</string>\n\
+                 \t\t<key>RootRelativeBundlePath</key>\n\t\t<string>Applications/Kestrel.app</string>\n\
+                 \t</dict>"
+            ),
+            "{text}"
+        );
+    }
 
     #[test]
     fn the_property_list_names_the_oldest_macos_the_app_runs_on() {

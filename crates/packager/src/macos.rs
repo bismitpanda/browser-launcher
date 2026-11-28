@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use crate::tools::ToolError;
 
+pub mod bundle;
 pub mod iconset;
 pub mod plist;
 pub mod version;
@@ -15,6 +16,11 @@ pub enum MacosError {
     },
     #[error("{0} names no oldest macOS version it runs on; give one with --minimum-system-version")]
     NoMinimumVersion(PathBuf),
+    #[error("{path} cannot be written: {source}")]
+    ComponentPlist {
+        path: PathBuf,
+        source: ::plist::Error,
+    },
     #[error(transparent)]
     Tool(#[from] ToolError),
 }

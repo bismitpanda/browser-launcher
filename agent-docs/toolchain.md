@@ -34,6 +34,7 @@ The everyday commands and the dependency rules are in [AGENTS.md](../AGENTS.md);
 - **Each Linux job installs the system libraries the kit's Linux build needs, before its first cargo step**: the `check` job of `ci.yml` and the `package` job of `release.yml`; `README.md` lists what a build needs on each system for a person.
   - All three follow the kit's own `script/install-linux.sh`, tested on Ubuntu 24.04, so a kit release that needs another package adds it to all three.
   - A Windows build needs the Windows SDK too, because `crates/app/build.rs` embeds the icon through its resource compiler ([packaging.md](packaging.md)).
+  - The packager compiles the zstd C library it binds (`zstd-sys`, through `zstd` and `rpm`) with the C compiler each system's build tools already hold.
 - **`deny.toml` works the licences out for the five shipped targets in `[graph]`**, so a licence only another platform pulls in never counts; the rule for adding one is in [AGENTS.md](../AGENTS.md). Yanked crates are denied.
   - `self_cell` is taken under Apache-2.0 of its two licences; its other one, GPL-2.0-only, is not compatible.
 - **The kit's dependency graph holds unmaintained crates with no upgrade, and each such advisory is an `ignore` entry whose `reason` names the crates that pull it in.** A move of the kit brings that list in line with the new graph.
@@ -43,9 +44,9 @@ The everyday commands and the dependency rules are in [AGENTS.md](../AGENTS.md);
 - **CI's `check` job runs on Linux, macOS and Windows** (`ci.yml`), on a push to `main`, on a pull request and by hand.
   - Clippy and the tests run on all three, because each system compiles only its own `cfg(target_os)` modules.
   - Formatting, the comment gate and `cargo deny` run on Linux only, since their result is the same on every system.
-  - The ignored packager tests run on Linux only, because they build Linux packages with Linux tools.
+  - The ignored packager tests run on Linux only, because they read the rpm and the pacman package back with Linux tools.
   - Every step after setup runs even when one before it fails (`!cancelled()`), and the tests run with `--no-fail-fast`, so one run shows every failure.
-  - The Linux job also installs `rpmbuild`, `makepkg` and their helpers, for `cargo test -p browser-launcher-packager -- --ignored` ([packaging.md](packaging.md)).
+  - The Linux job also installs `rpm`, `bsdtar` and `pacman`, which read those packages back, for `cargo test -p browser-launcher-packager -- --ignored` ([packaging.md](packaging.md)).
   - `cargo-deny` is installed at a pinned version, every action is pinned by commit, and the Rust cache is shared per system and processor and saved on failure.
 
 ## Deliberate limits

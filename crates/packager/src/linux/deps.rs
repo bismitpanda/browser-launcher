@@ -1,8 +1,7 @@
 use std::fmt;
 use std::path::Path;
-use std::process::Command;
 
-use crate::tools::{ToolError, output};
+use crate::linux::elf::{ElfError, versions_needed};
 
 struct Library {
     soname: &'static str,
@@ -61,10 +60,10 @@ impl fmt::Display for GlibcVersion {
 }
 
 #[must_use]
-pub fn newest_glibc(objdump: &str) -> Option<GlibcVersion> {
-    objdump
-        .split_whitespace()
-        .filter_map(|word| word.trim_matches(['(', ')']).strip_prefix(GLIBC_VERSION))
+pub fn newest_glibc<'a>(versions: impl IntoIterator<Item = &'a str>) -> Option<GlibcVersion> {
+    versions
+        .into_iter()
+        .filter_map(|name| name.strip_prefix(GLIBC_VERSION))
         .filter_map(|version| {
             version
                 .split('.')
@@ -75,8 +74,10 @@ pub fn newest_glibc(objdump: &str) -> Option<GlibcVersion> {
         .max()
 }
 
-pub fn glibc_needed(program: &Path) -> Result<Option<GlibcVersion>, ToolError> {
-    output(Command::new("objdump").arg("-T").arg(program)).map(|text| newest_glibc(&text))
+pub fn glibc_needed(program: &Path) -> Result<Option<GlibcVersion>, ElfError> {
+    Ok(newest_glibc(
+        versions_needed(program)?.iter().map(String::as_str),
+    ))
 }
 
 fn sorted_once(names: impl Iterator<Item = String>) -> Vec<String> {
@@ -116,41 +117,28 @@ pub fn rpm_requires(glibc: Option<&GlibcVersion>) -> Vec<String> {
 mod tests {
     use super::*;
 
-    const OBJDUMP: &str = "
-/usr/bin/kestrel:     file format elf64-x86-64
-
-DYNAMIC SYMBOL TABLE:
-0000000000000000      DF *UND*\t0000000000000000 (GLIBC_2.3.4) __vfprintf_chk
-0000000000000000      DF *UND*\t0000000000000000 (GLIBC_2.34) __libc_start_main
-0000000000000000      DF *UND*\t0000000000000000 (GLIBC_2.2.5) abort
-0000000000000000      DF *UND*\t0000000000000000 (GLIBC_PRIVATE) _dl_find_object
-0000000000000000      DF *UND*\t0000000000000000 (GCC_3.0) _Unwind_Resume
-0000000000000000      DF *UND*\t0000000000000000 (GLIBC_2.9) pipe2
-";
-
     fn version(parts: &[u32]) -> GlibcVersion {
         GlibcVersion(parts.to_vec())
     }
 
     #[test]
-    fn the_newest_glibc_version_a_program_names_is_compared_part_by_part() {
-        assert_eq!(newest_glibc(OBJDUMP), Some(version(&[2, 34])));
-    }
-
-    #[test]
-    fn a_glibc_version_without_parentheses_is_read_too() {
+    fn the_newest_glibc_version_a_program_needs_is_compared_part_by_part() {
         assert_eq!(
-            newest_glibc("0000000000000000  DF *UND*  0000000000000000  GLIBC_2.17  memcpy"),
-            Some(version(&[2, 17]))
+            newest_glibc([
+                "GLIBC_2.3.4",
+                "GLIBC_2.34",
+                "GLIBC_2.2.5",
+                "GLIBC_PRIVATE",
+                "GCC_3.0",
+                "GLIBC_2.9",
+            ]),
+            Some(version(&[2, 34]))
         );
     }
 
     #[test]
-    fn a_program_naming_no_glibc_version_needs_none() {
-        assert_eq!(
-            newest_glibc("0000000000000000  DF *UND*  0000000000000000 (GCC_3.0) _Unwind_Resume"),
-            None
-        );
+    fn a_program_needing_no_glibc_version_needs_none() {
+        assert_eq!(newest_glibc(["GCC_3.0", "GLIBC_PRIVATE"]), None);
     }
 
     #[test]

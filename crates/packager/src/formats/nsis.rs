@@ -6,13 +6,14 @@ use browser_launcher_core::identity::PROGRAM;
 use crate::formats::{Format, Kind, PackagerError};
 use crate::launcher::{LICENSE_FILE, LauncherFiles, ProjectUrl, URL, VERSION, WINDOWS_ICON};
 use crate::target::{Os, Target};
-use crate::tools::{FILE_MODE, PROGRAM_MODE, ToolError, copy, fresh_dir, remove_dir, run, write};
+use crate::tools::{FILE_MODE, PROGRAM_MODE, ToolError, build_into, copy, run, write};
 use crate::windows::defines::defines;
 use crate::windows::{NSIS_SCRIPT, cli_program_name, program_name};
 
 pub const FORMAT: Format = Format {
     kind: Kind::Nsis,
-    os: Os::Windows,
+    target: Some(Os::Windows),
+    builds_on: Some(Os::Windows),
 };
 
 #[derive(Debug, Clone, clap::Args)]
@@ -53,21 +54,22 @@ pub fn build(
     options: &Options,
     out: &Path,
 ) -> Result<Vec<PathBuf>, PackagerError> {
-    let work = fresh_dir(&out.join(".nsis"))?;
-    let staged = work.join("stage");
-    stage(launcher, target, &staged)?;
-    let script = work.join("installer.nsi");
-    write(&script, NSIS_SCRIPT)?;
     let made = out.join(format!(
         "{PROGRAM}_{VERSION}_{}-setup.exe",
         target.arch.windows()
     ));
-    let mut command = Command::new("makensis");
-    command.args(["-V2", "-INPUTCHARSET", "UTF8"]);
-    for (name, value) in defines(target, &staged, &launcher.license(), &made, options) {
-        command.arg(format!("-D{name}={value}"));
-    }
-    run(command.arg(&script))?;
-    remove_dir(&work)?;
+    let work = out.join(".nsis");
+    build_into(&made, &work, |installer| {
+        let staged = work.join("stage");
+        stage(launcher, target, &staged)?;
+        let script = work.join("installer.nsi");
+        write(&script, NSIS_SCRIPT)?;
+        let mut command = Command::new("makensis");
+        command.args(["-V2", "-INPUTCHARSET", "UTF8"]);
+        for (name, value) in defines(target, &staged, &launcher.license(), installer, options) {
+            command.arg(format!("-D{name}={value}"));
+        }
+        run(command.arg(&script))
+    })?;
     Ok(vec![made])
 }

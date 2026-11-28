@@ -67,7 +67,7 @@ cargo deny check
 | `crates/platform` | `browser-launcher-platform`                          | One module per system implementing `core`'s traits, beside what they share          |
 | `crates/app`      | `browser-launcher-app`, binary `browser-launcher`    | The GPUI window and the wiring between `core` and `platform`                         |
 | `crates/cli`      | `browser-launcher-cli`, binary `blauncher`           | The command line: its arguments, its output and the wiring between `core` and `platform` |
-| `crates/packager` | `browser-launcher-packager`, binary of the same name | The installers: each format's own tool run on a launcher already built               |
+| `crates/packager` | `browser-launcher-packager`, binary of the same name | The packages of a launcher already built: most written by its own code, the rest by each format's own tool |
 
 Where new code goes, in order:
 
@@ -75,7 +75,7 @@ Where new code goes, in order:
 2. Code that differs by operating system goes in `platform`, behind a trait `core` or `app` names. A capability one system cannot offer returns an error naming the reason; it never falls back silently or reports success.
 3. Code that draws or handles input goes in `app`, which names an operating system only for the Windows program ([packaging.md](agent-docs/packaging.md)).
    Code that reads `blauncher`'s command line or prints its results goes in `cli`, which names no operating system outside its tests.
-4. Code that builds an installer goes in `packager`, a build tool no other crate depends on. It names an operating system where a format needs it.
+4. Code that builds a package goes in `packager`, a build tool no other crate depends on. It names an operating system where a format needs it.
 
 ## Code
 

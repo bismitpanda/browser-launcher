@@ -3,33 +3,19 @@ use std::process::Command;
 
 use browser_launcher_core::identity::{PRODUCT, PROGRAM};
 
-use crate::formats::{Format, Kind, PackagerError, app};
+use crate::formats::{Format, Kind, PackagerError};
 use crate::launcher::{LauncherFiles, VERSION};
+use crate::macos::bundle::{self, bundle, codesign};
 use crate::target::{Os, Target};
-use crate::tools::{ToolError, fresh_dir, remove_dir, run, symlink};
+use crate::tools::{build_into, fresh_dir, run, symlink};
 
 pub const FORMAT: Format = Format {
     kind: Kind::Dmg,
-    os: Os::Macos,
+    target: Some(Os::Macos),
+    builds_on: Some(Os::Macos),
 };
 
-pub type Options = app::Options;
-
-fn disk_image(bundle: &Path, target: &Target, out: &Path) -> Result<PathBuf, ToolError> {
-    let work = fresh_dir(&out.join(".dmg"))?;
-    run(Command::new("ditto")
-        .arg(bundle)
-        .arg(work.join(format!("{PRODUCT}.app"))))?;
-    symlink("/Applications", &work.join("Applications"))?;
-    let made = out.join(format!("{PROGRAM}_{VERSION}_{}.dmg", target.arch));
-    run(Command::new("hdiutil")
-        .args(["create", "-volname", PRODUCT, "-srcfolder"])
-        .arg(&work)
-        .args(["-ov", "-format", "UDZO"])
-        .arg(&made))?;
-    remove_dir(&work)?;
-    Ok(made)
-}
+pub type Options = bundle::Options;
 
 pub fn build(
     launcher: &LauncherFiles,
@@ -37,10 +23,21 @@ pub fn build(
     options: &Options,
     out: &Path,
 ) -> Result<Vec<PathBuf>, PackagerError> {
-    let bundle = app::bundle(launcher, options, out)?;
-    let dmg = disk_image(&bundle, target, out)?;
-    if let Some(identity) = &options.sign_identity {
-        app::codesign(&dmg, identity)?;
-    }
-    Ok(vec![bundle, dmg])
+    let made = out.join(format!("{PROGRAM}_{VERSION}_{}.dmg", target.arch));
+    let work = out.join(".dmg");
+    build_into(&made, &work, |staged| {
+        let stage = fresh_dir(&work.join("stage"))?;
+        bundle(launcher, options, &stage, &work)?;
+        symlink("/Applications", &stage.join("Applications"))?;
+        run(Command::new("hdiutil")
+            .args(["create", "-volname", PRODUCT, "-srcfolder"])
+            .arg(&stage)
+            .args(["-ov", "-format", "UDZO"])
+            .arg(staged))?;
+        if let Some(identity) = &options.sign_identity {
+            codesign(staged, identity)?;
+        }
+        Ok::<(), PackagerError>(())
+    })?;
+    Ok(vec![made])
 }

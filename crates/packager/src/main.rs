@@ -6,7 +6,7 @@ use clap::{Args, Parser, Subcommand};
 
 #[derive(Debug, Parser)]
 #[command(name = "browser-launcher-packager", version)]
-#[doc = "Builds the launcher's installers with each format's own tool, from a program already built."]
+#[doc = "Builds the launcher's packages from a program already built: most formats with its own code, the rest with that format's own tool."]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -73,13 +73,15 @@ fn main() -> ExitCode {
 mod tests {
     use std::num::NonZeroU32;
 
-    use browser_launcher_packager::Kind;
+    use browser_launcher_core::identity::WINDOWS_CLIENT;
+    use browser_launcher_packager::{Kind, launcher};
     use clap::CommandFactory;
     use clap::error::ErrorKind;
 
     use super::*;
 
     const PACKAGER: &str = "Wren Halloway <wren@kestrel.example>";
+    const SUBJECT: &str = "CN=Kestrel Works, O=Kestrel Works, C=PT";
 
     fn bundle(format: &[&str]) -> Result<Bundle, clap::Error> {
         let parsed = Cli::try_parse_from(
@@ -111,9 +113,12 @@ mod tests {
             vec!["rpm", "--packager", PACKAGER],
             vec!["pacman", "--packager", PACKAGER],
             vec!["appimage", "--appimagetool", "tool", "--runtime", "runtime"],
-            vec!["app"],
+            vec!["archive"],
             vec!["dmg"],
+            vec!["appzip"],
+            vec!["pkg"],
             vec!["nsis"],
+            vec!["msix", "--publisher", SUBJECT],
         ]
         .map(|format| bundle(&format).unwrap().kind());
         assert_eq!(
@@ -123,9 +128,12 @@ mod tests {
                 Kind::Rpm,
                 Kind::Pacman,
                 Kind::AppImage,
-                Kind::App,
+                Kind::Archive,
                 Kind::Dmg,
-                Kind::Nsis
+                Kind::AppZip,
+                Kind::Pkg,
+                Kind::Nsis,
+                Kind::Msix
             ]
         );
     }
@@ -184,10 +192,7 @@ mod tests {
         let Bundle::Rpm(options) = bundle(&["rpm", "--packager", PACKAGER]).unwrap() else {
             panic!("not an rpm");
         };
-        assert_eq!(
-            options.url.as_str(),
-            "https://github.com/bismitpanda/browser-launcher"
-        );
+        assert_eq!(options.url.as_str(), launcher::URL);
         assert_eq!(options.revision.get(), 1);
         assert_eq!(options.packager.to_string(), PACKAGER);
     }
@@ -253,22 +258,31 @@ mod tests {
         let Bundle::Nsis(nsis) = bundle(&["nsis"]).unwrap() else {
             panic!("not an nsis installer");
         };
+        let Bundle::Pkg(pkg) = bundle(&["pkg"]).unwrap() else {
+            panic!("not a macOS installer package");
+        };
+        let Bundle::Msix(msix) = bundle(&["msix", "--publisher", SUBJECT]).unwrap() else {
+            panic!("not an msix package");
+        };
         assert_eq!(dmg.sign_identity, None);
         assert_eq!(dmg.minimum_system_version, None);
         assert_eq!(nsis.sign_command, None);
+        assert_eq!(pkg.bundle.sign_identity, None);
+        assert_eq!(pkg.installer_sign_identity, None);
+        assert_eq!(msix.sign_command, None);
     }
 
     #[test]
     fn the_signing_identity_and_the_minimum_version_are_taken_as_given() {
-        let Bundle::App(options) = bundle(&[
-            "app",
+        let Bundle::AppZip(options) = bundle(&[
+            "appzip",
             "--sign-identity",
             "Developer ID Application: Kestrel Works (AB12CD34EF)",
             "--minimum-system-version",
             "12.3",
         ])
         .unwrap() else {
-            panic!("not an app");
+            panic!("not a zipped app");
         };
         assert_eq!(
             options.sign_identity.as_deref(),
@@ -279,6 +293,81 @@ mod tests {
                 .minimum_system_version
                 .map(|version| version.to_string()),
             Some("12.3".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_msix_is_refused_without_its_publisher() {
+        assert_eq!(
+            bundle(&["msix"]).unwrap_err().kind(),
+            ErrorKind::MissingRequiredArgument
+        );
+    }
+
+    #[test]
+    fn a_publisher_that_is_not_a_certificate_subject_is_refused_by_the_command_line() {
+        assert_eq!(
+            bundle(&["msix", "--publisher", "Kestrel Works"])
+                .unwrap_err()
+                .kind(),
+            ErrorKind::ValueValidation
+        );
+    }
+
+    #[test]
+    fn the_msix_names_its_publisher_and_package_as_given_and_defaults_the_rest() {
+        let Bundle::Msix(options) = bundle(&["msix", "--publisher", SUBJECT]).unwrap() else {
+            panic!("not an msix package");
+        };
+        assert_eq!(
+            (
+                options.publisher.to_string(),
+                options.publisher_display_name,
+                options.identity_name.to_string()
+            ),
+            (
+                SUBJECT.to_owned(),
+                launcher::PUBLISHER.to_owned(),
+                WINDOWS_CLIENT.to_owned()
+            )
+        );
+        let Bundle::Msix(named) = bundle(&[
+            "msix",
+            "--publisher",
+            SUBJECT,
+            "--identity-name",
+            "KestrelWorks.Launcher",
+            "--publisher-display-name",
+            "Kestrel Works",
+        ])
+        .unwrap() else {
+            panic!("not an msix package");
+        };
+        assert_eq!(
+            (
+                named.identity_name.to_string(),
+                named.publisher_display_name
+            ),
+            (
+                "KestrelWorks.Launcher".to_owned(),
+                "Kestrel Works".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn the_installer_signing_identity_of_the_pkg_is_taken_as_given() {
+        let Bundle::Pkg(options) = bundle(&[
+            "pkg",
+            "--installer-sign-identity",
+            "Developer ID Installer: Kestrel Works (AB12CD34EF)",
+        ])
+        .unwrap() else {
+            panic!("not a macOS installer package");
+        };
+        assert_eq!(
+            options.installer_sign_identity.as_deref(),
+            Some("Developer ID Installer: Kestrel Works (AB12CD34EF)")
         );
     }
 

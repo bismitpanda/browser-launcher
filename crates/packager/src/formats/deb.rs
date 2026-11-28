@@ -1,18 +1,22 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use browser_launcher_core::identity::PROGRAM;
 
+use crate::clock::build_time;
 use crate::formats::{Format, Kind, PackagerError};
 use crate::launcher::{DESCRIPTION, LauncherFiles, Packager, ProjectUrl, SUMMARY, URL, VERSION};
 use crate::linux::deps::{deb_depends, glibc_needed};
-use crate::linux::layout::{stage_linux, tree_size};
+use crate::linux::layout::{DIR_MODE, Item, Node, installed_size, linux_tree, walk};
+use crate::tarball::{Style, Tarball, TarballError, zstd_encoder};
 use crate::target::{Os, Target};
-use crate::tools::{fresh_dir, remove_dir, run, write};
+use crate::tools::{FILE_MODE, build_into, write};
+
+pub mod ar;
 
 pub const FORMAT: Format = Format {
     kind: Kind::Deb,
-    os: Os::Linux,
+    target: Some(Os::Linux),
+    builds_on: None,
 };
 
 #[derive(Debug, Clone, clap::Args)]
@@ -26,6 +30,8 @@ pub struct Options {
 }
 
 const SECTION: &str = "web";
+const FORMAT_VERSION: &[u8] = b"2.0\n";
+const HERE: &str = "./";
 
 #[must_use]
 pub fn control(depends: &[String], arch: &str, installed_kib: u64, options: &Options) -> String {
@@ -46,31 +52,85 @@ pub fn control(depends: &[String], arch: &str, installed_kib: u64, options: &Opt
     .join("\n")
 }
 
+fn compressed(
+    fill: impl FnOnce(&mut Tarball<zstd::stream::Encoder<'static, Vec<u8>>>) -> Result<(), TarballError>,
+    mtime: u32,
+) -> Result<Vec<u8>, TarballError> {
+    let mut tarball = Tarball::new(zstd_encoder(Vec::new())?, Style::Gnu, mtime);
+    fill(&mut tarball)?;
+    Ok(tarball.finish()?.finish()?)
+}
+
+fn data(tree: &[Item], mtime: u32) -> Result<Vec<u8>, TarballError> {
+    compressed(
+        |tarball| {
+            tarball.directory(HERE, DIR_MODE)?;
+            for node in walk(tree) {
+                match node {
+                    Node::Directory(path) => {
+                        tarball.directory(&format!("{HERE}{path}/"), DIR_MODE)?;
+                    }
+                    Node::File(item) => {
+                        tarball.file(&format!("{HERE}{}", item.path), item.mode, &item.bytes)?;
+                    }
+                }
+            }
+            Ok(())
+        },
+        mtime,
+    )
+}
+
+fn control_archive(control: &str, mtime: u32) -> Result<Vec<u8>, TarballError> {
+    compressed(
+        |tarball| {
+            tarball.directory(HERE, DIR_MODE)?;
+            tarball.file("./control", FILE_MODE, control.as_bytes())
+        },
+        mtime,
+    )
+}
+
 pub fn build(
     launcher: &LauncherFiles,
     target: &Target,
     options: &Options,
     out: &Path,
 ) -> Result<Vec<PathBuf>, PackagerError> {
-    let work = fresh_dir(&out.join(".deb"))?;
-    let root = work.join("root");
-    stage_linux(launcher, &root)?;
-    let installed_kib = tree_size(&root)?.div_ceil(1024);
-    write(
-        &root.join("DEBIAN").join("control"),
-        control(
+    let deb = out.join(format!("{PROGRAM}_{VERSION}_{}.deb", target.arch.debian()));
+    build_into(&deb, &out.join(".deb"), |staged| {
+        let mtime = build_time()?;
+        let tree = linux_tree(launcher)?;
+        let control = control(
             &deb_depends(glibc_needed(&launcher.program)?.as_ref()),
             target.arch.debian(),
-            installed_kib,
+            installed_size(&tree).div_ceil(1024),
             options,
-        ),
-    )?;
-    let deb = out.join(format!("{PROGRAM}_{VERSION}_{}.deb", target.arch.debian()));
-    run(Command::new("dpkg-deb")
-        .args(["--root-owner-group", "-Zzstd", "--build"])
-        .arg(&root)
-        .arg(&deb))?;
-    remove_dir(&work)?;
+        );
+        let control_tar = control_archive(&control, mtime)?;
+        let data_tar = data(&tree, mtime)?;
+        let mut package = Vec::new();
+        ar::write_archive(
+            &mut package,
+            mtime,
+            &[
+                ar::Member {
+                    identifier: "debian-binary",
+                    data: FORMAT_VERSION,
+                },
+                ar::Member {
+                    identifier: "control.tar.zst",
+                    data: &control_tar,
+                },
+                ar::Member {
+                    identifier: "data.tar.zst",
+                    data: &data_tar,
+                },
+            ],
+        )?;
+        write(staged, package)?;
+        Ok::<(), PackagerError>(())
+    })?;
     Ok(vec![deb])
 }
 

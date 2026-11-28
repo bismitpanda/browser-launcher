@@ -32,8 +32,8 @@ SetCompressor /SOLID lzma
 Name "${PRODUCT}"
 OutFile "${OUTFILE}"
 !ifdef SIGN
-  !finalize '${SIGN}'
-  !uninstfinalize '${SIGN}'
+  !finalize '${SIGN}' = 0
+  !uninstfinalize '${SIGN}' = 0
 !endif
 InstallDir "$LOCALAPPDATA\Programs\${PRODUCT}"
 InstallDirRegKey HKCU "${APP_KEY}" "InstallDir"

@@ -3,8 +3,8 @@
 A picker for browser profiles, for Linux, macOS and Windows.
 
 > **Status: early.** The interface is complete: it works by keyboard alone, holds its contrast in both themes and names every control for screen readers.
-> What it is built to do is written. On Linux it is built and tested, and the deb, the rpm and the pacman package are built and read back.
-> The macOS and Windows code is checked only by CI, and the AppImage, the macOS app and disk image and the Windows installer are built only by the release workflow; neither workflow has run, and no package has been installed on a machine.
+> What it is built to do is written. On Linux it is built and tested; the deb, the rpm and the pacman package are built and read back with each format's own tools, and the plain archives and the MSIX are built and checked.
+> The macOS and Windows code is checked only by CI, and the AppImage, the macOS disk image, zipped app and installer package and the Windows installer are built only by the release workflow; neither workflow has run, and no package has been installed on a machine.
 
 Each browser shows its own profiles in its own picker, in a fixed order, with no search and no grouping, and no picker knows about another browser's profiles. browser-launcher reads the profiles of every browser on the machine and shows them as one grid.
 
@@ -57,16 +57,19 @@ cargo deny check                                         # licences and advisori
 
 Each release on GitHub carries the packages; `<version>` below is its number.
 
-| System         | Package                                           | Install with                                                                  |
-| -------------- | ------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Debian, Ubuntu | `browser-launcher_<version>_amd64.deb`            | `sudo apt install ./browser-launcher_<version>_amd64.deb`                     |
-| Fedora         | `browser-launcher-<version>-1.x86_64.rpm`         | `sudo dnf install ./browser-launcher-<version>-1.x86_64.rpm`                  |
-| Arch Linux     | `browser-launcher-<version>-1-x86_64.pkg.tar.zst` | `sudo pacman -U browser-launcher-<version>-1-x86_64.pkg.tar.zst`              |
-| Any Linux      | `browser-launcher_<version>_x86_64.AppImage`      | `chmod +x` it and run it                                                      |
-| macOS          | `browser-launcher_<version>_<processor>.dmg`      | Open it and drag Browser Launcher into Applications                           |
-| Windows        | `browser-launcher_<version>_x64-setup.exe`        | Run it; it installs for the current user and asks for no administrator rights |
+| System         | Package                                                            | Install with                                                                       |
+| -------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| Debian, Ubuntu | `browser-launcher_<version>_amd64.deb`                             | `sudo apt install ./browser-launcher_<version>_amd64.deb`                          |
+| Fedora         | `browser-launcher-<version>-1.x86_64.rpm`                          | `sudo dnf install ./browser-launcher-<version>-1.x86_64.rpm`                       |
+| Arch Linux     | `browser-launcher-<version>-1-x86_64.pkg.tar.zst`                  | `sudo pacman -U browser-launcher-<version>-1-x86_64.pkg.tar.zst`                   |
+| Any Linux      | `browser-launcher_<version>_x86_64.AppImage`                       | `chmod +x` it and run it                                                           |
+| macOS          | `browser-launcher_<version>_<processor>.dmg`                       | Open it and drag Browser Launcher into Applications                                |
+| macOS          | `browser-launcher_<version>_<processor>.pkg`                       | Open it; it installs into Applications and links `blauncher` into `/usr/local/bin` |
+| macOS          | `browser-launcher_<version>_<processor>.app.zip`                   | Unzip it and move Browser Launcher into Applications                               |
+| Windows        | `browser-launcher_<version>_x64-setup.exe`                         | Run it; it installs for the current user and asks for no administrator rights      |
+| Any            | `browser-launcher_<version>_<system>_<processor>.tar.gz` or `.zip` | Unpack the two programs anywhere; nothing is registered                            |
 
-An AppImage is not registered with the system by running it, so it is offered as a browser only once a tool that integrates AppImages has installed its desktop entry. The macOS app carries an ad-hoc signature only, so macOS refuses it the first time it is opened; allow it with Open Anyway under Privacy & Security in System Settings. The Windows installer is not signed, and SmartScreen may ask before it runs. Uninstall on Windows from Installed apps in Settings, which also removes the launcher's registration as a browser.
+An AppImage is not registered with the system by running it, so it is offered as a browser only once a tool that integrates AppImages has installed its desktop entry. The macOS app carries an ad-hoc signature only, so macOS refuses it the first time it is opened; allow it with Open Anyway under Privacy & Security in System Settings. The macOS installer package is not signed either, and macOS lets it through the same way. The Windows installer is not signed, and SmartScreen may ask before it runs. Releases carry no MSIX: the packager builds one, signed only when `--sign-command` is given, and the release workflow signs nothing, so an MSIX it built would be unsigned, and Windows installs no unsigned MSIX. Uninstall on Windows from Installed apps in Settings, which also removes the launcher's registration as a browser.
 
 ## The command line
 
@@ -84,7 +87,7 @@ blauncher settings --set theme=dark spacing=comfortable
 
 A profile is named `browser/profile`: the browser as `blauncher browser list` shows it (`chrome`, or `chrome.flatpak` when Chrome is installed more than one way, `added.1` for a browser added by hand) and the profile by its key or a name only it has, ignoring case; a name alone works when one profile on the computer has it. `--json` prints the lists and the settings as JSON. It ends with status 0 when done, 1 when it refuses, saying why, and 2 when the command line is not understood.
 
-The deb, the rpm and the pacman package install it as `/usr/bin/blauncher`. The macOS app holds it as `Browser Launcher.app/Contents/MacOS/blauncher`, to be linked onto the `PATH` by hand. The AppImage runs it when started through a link named `blauncher`: `ln -s ~/Applications/browser-launcher_<version>_x86_64.AppImage ~/.local/bin/blauncher`. The Windows installer places `blauncher.exe` beside the launcher and offers to add that folder to the current user's `PATH`.
+The deb, the rpm and the pacman package install it as `/usr/bin/blauncher`. The macOS app holds it as `Browser Launcher.app/Contents/MacOS/blauncher`, which the installer package links as `/usr/local/bin/blauncher` and the disk image and the zipped app leave to be linked by hand. The AppImage runs it when started through a link named `blauncher`: `ln -s ~/Applications/browser-launcher_<version>_x86_64.AppImage ~/.local/bin/blauncher`. The Windows installer places `blauncher.exe` beside the launcher and offers to add that folder to the current user's `PATH`. The MSIX makes `blauncher.exe` an app execution alias, run by name from any command prompt. The plain archive holds it beside the launcher.
 
 ## Choosing it as the default browser
 
@@ -103,14 +106,16 @@ cargo run -p browser-launcher-packager -- bundle --program target/release/browse
   --target-triple x86_64-unknown-linux-gnu --root . --out dist deb --packager "Name <name@example.org>"
 ```
 
-Each run builds one format: what every format takes comes after `bundle`, then the format's name and its own flags, which `bundle <format> --help` lists. The formats are `deb`, `rpm`, `pacman` and `appimage` on Linux, `app` and `dmg` on macOS and `nsis` on Windows, and `--program` and `--cli-program` name `browser-launcher.exe` and `blauncher.exe` on Windows.
+Each run builds one format: what every format takes comes after `bundle`, then the format's name and its own flags, which `bundle <format> --help` lists. The formats are `deb`, `rpm`, `pacman` and `appimage` for Linux, `dmg`, `appzip` and `pkg` for macOS, `nsis` and `msix` for Windows, and `archive` for any of the three, and `--program` and `--cli-program` name `browser-launcher.exe` and `blauncher.exe` for Windows.
 
 - The deb, the rpm and the pacman package need who packages them, `--packager "Name <address>"`, and write the project's address, the repository unless `--url` gives another; the rpm and the pacman package take `--revision`, 1 unless given.
-- The app and the disk image name the oldest macOS they run on, read from the program unless `--minimum-system-version` gives it; `--sign-identity` signs them with an identity from the keychain instead of the app's ad-hoc signature.
+- `archive` holds the two programs alone: a `.tar.gz` for a Linux or macOS program, a `.zip` for a Windows one.
+- The disk image, the zipped app and the installer package name the oldest macOS the app runs on, read from the program unless `--minimum-system-version` gives it; `--sign-identity` signs the app, and the disk image, with an identity from the keychain instead of the app's ad-hoc signature, and `--installer-sign-identity` signs the installer package.
 - The Windows installer writes the project's address into its uninstall entry, from `--url` too, and `--sign-command` signs it and its uninstaller with a command that takes the file as `%1`.
-- Neither signing flag has been tried.
+- The MSIX needs `--publisher`, the subject of the certificate that will sign it, such as `"CN=Name, O=Company, C=US"`; `--identity-name` and `--publisher-display-name` override its package name and the publisher's shown name, and `--sign-command` signs it with a command that takes the file as `%1`.
+- No signing flag has been tried with a real identity or certificate.
 
-Each format is built by its own tool, which must be on the `PATH`: `dpkg-deb`; `rpmbuild`; `makepkg` with `fakeroot` and `bsdtar`; `objdump`, which reads the glibc version the deb, the rpm and the pacman package require from the program; `ldd`, `patchelf` and the appimagetool and AppImage runtime named by `--appimagetool` and `--runtime`; `iconutil`, `codesign`, `otool`, which reads the oldest macOS the program runs on, `ditto` and `hdiutil`; `makensis`. The release workflow, `.github/workflows/release.yml`, installs the Linux ones, `objdump` among them through binutils, from Ubuntu's packages and downloads NSIS and the AppImage tools at the versions it pins; it takes the packager from the repository variable `PACKAGER`.
+The packager writes the deb, the rpm, the pacman package, the archive and the MSIX itself, so they build on any system. The other formats run tools that must be on the `PATH`, and build only on their own system: `ldd`, `patchelf` and the appimagetool and AppImage runtime named by `--appimagetool` and `--runtime` on Linux; `iconutil`, `codesign`, `otool`, which reads the oldest macOS the program runs on, `hdiutil` and `pkgbuild` on macOS; `makensis` on Windows. The release workflow, `.github/workflows/release.yml`, installs `patchelf` from Ubuntu's packages and downloads NSIS and the AppImage tools at the versions it pins; it takes the packager from the repository variable `PACKAGER` and the MSIX's publisher from `MSIX_PUBLISHER`.
 
 The icon's one source is `brand/logo.svg`, and `brand/icons/` holds it rendered through librsvg at each size `ICON_SIZES` in `crates/packager/src/launcher.rs` lists. Render them all again with:
 

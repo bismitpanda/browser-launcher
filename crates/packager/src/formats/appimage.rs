@@ -10,13 +10,13 @@ use crate::linux::desktop_entry::desktop_entry;
 use crate::linux::layout::{cli_program_path, program_path, stage_linux};
 use crate::target::{Os, Target};
 use crate::tools::{
-    FILE_MODE, PROGRAM_MODE, ToolError, copy, fresh_dir, output, remove_dir, run, set_mode,
-    symlink, write,
+    FILE_MODE, PROGRAM_MODE, ToolError, build_into, copy, output, run, set_mode, symlink, write,
 };
 
 pub const FORMAT: Format = Format {
     kind: Kind::AppImage,
-    os: Os::Linux,
+    target: Some(Os::Linux),
+    builds_on: Some(Os::Linux),
 };
 
 const BASE_SYSTEM: [&str; 13] = [
@@ -136,11 +136,11 @@ fn set_runpath(file: &Path, runpath: &str) -> Result<(), ToolError> {
 
 fn appimage(
     launcher: &LauncherFiles,
-    target: &Target,
     tools: &Options,
-    out: &Path,
-) -> Result<PathBuf, AppImageError> {
-    let work = fresh_dir(&out.join(".appimage"))?;
+    work: &Path,
+    staged: &Path,
+    arch: &str,
+) -> Result<(), AppImageError> {
     let appdir = work.join(format!("{PROGRAM}.AppDir"));
     stage_linux(launcher, &appdir)?;
     let lib = appdir.join("usr").join("lib");
@@ -166,17 +166,15 @@ fn appimage(
     write(&app_run_path, app_run())?;
     set_mode(&app_run_path, PROGRAM_MODE)?;
     symlink(&format!("{APP_ID}.png"), &appdir.join(".DirIcon"))?;
-    let made = out.join(format!("{PROGRAM}_{VERSION}_{}.AppImage", target.arch));
     run(Command::new(&tools.appimagetool)
         .arg("--runtime-file")
         .arg(&tools.runtime)
         .arg("--no-appstream")
         .arg(&appdir)
-        .arg(&made)
-        .env("ARCH", target.arch.name())
+        .arg(staged)
+        .env("ARCH", arch)
         .env("APPIMAGE_EXTRACT_AND_RUN", "1"))?;
-    remove_dir(&work)?;
-    Ok(made)
+    Ok(())
 }
 
 pub fn build(
@@ -185,7 +183,12 @@ pub fn build(
     options: &Options,
     out: &Path,
 ) -> Result<Vec<PathBuf>, PackagerError> {
-    Ok(vec![appimage(launcher, target, options, out)?])
+    let made = out.join(format!("{PROGRAM}_{VERSION}_{}.AppImage", target.arch));
+    let work = out.join(".appimage");
+    build_into(&made, &work, |staged| {
+        appimage(launcher, options, &work, staged, target.arch.name())
+    })?;
+    Ok(vec![made])
 }
 
 #[cfg(test)]
