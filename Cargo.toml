@@ -22,4 +22,6 @@ too_many_lines = "allow"
 
 [profile.release]
 strip = true
-lto = "thin"
+lto = true
+codegen-units = 1
+panic = "abort"

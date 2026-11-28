@@ -48,7 +48,7 @@ cargo deny check
 ! rg -n -g '*.rs' '^\s*//' crates | rg -v '//\s*(NOTE|TODO|FIXME):'
 ```
 
-- **`cargo run -p browser-launcher-app` is how a person starts the program.** Every run of the launcher by a session goes through the off-screen command in [window.md](agent-docs/window.md), with its screenshots looked at.
+- **`cargo run -p browser-launcher-app` is how a person starts the program.** Every run of the launcher by a session goes through the off-screen command in [window.md](agent-docs/window.md), with its screenshots looked at, or, to measure it, through `scripts/profile.sh` in a container ([profiling.md](agent-docs/profiling.md)).
 - **A green run on one machine proves that machine's backend only.** Each system's `platform` module compiles only on that system, and `.github/workflows/ci.yml` is the only place the other two are checked.
 
 ## Dependencies
@@ -122,6 +122,7 @@ Where new code goes, in order:
 | [cli.md](agent-docs/cli.md)             | `blauncher`: references, what a command reads and writes and in what order, JSON, limits |
 | [window.md](agent-docs/window.md)       | the app's modules, UI library traps, the views, geometry, running the launcher off-screen |
 | [packaging.md](agent-docs/packaging.md) | formats, registration and identifiers, Linux dependencies, icons, the release workflow  |
+| [profiling.md](agent-docs/profiling.md) | the profiling build, the Docker pass on made-up machines, the profilers, the size tools  |
 
 ### Writing AGENTS.md and agent-docs
 

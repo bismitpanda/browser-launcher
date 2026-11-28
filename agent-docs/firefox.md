@@ -23,7 +23,8 @@ Which folders are read is in [browsers.md](browsers.md), how the profiles join t
   - Its group keeps one entry in `profiles.ini`, whose `Path` moves to whichever profile of the group was used last.
   - A `path` in the table is relative to the browser's folder unless it is absolute.
 - **A group database is never opened where it lies.** It is in write-ahead-log mode, and opening it in place takes a lock and can create files beside it, which the first invariant forbids.
-  - `read_group_database` copies the database and its `-wal` file into a fresh temporary folder, opens the copy read-only, and the folder is deleted once the rows are read; a missing `-wal` is no failure.
+  - `read_group_database` copies the database and its `-wal` file into a fresh folder in the system's temporary folder (`env::temp_dir`), opens the copy read-only, and the folder is deleted once the rows are read; a missing `-wal` is no failure.
+  - The deletion is the folder's destructor, so a panic while the copy is read, which aborts a release program ([packaging.md](packaging.md)), leaves the copy with its profile names behind there.
 - **A group database that cannot be read costs only its own profiles.** The profiles of `profiles.ini` stay listed and the failure is kept beside them (`FirefoxProfiles::unread_groups`), so the folder does not count as read whole ([catalog.md](catalog.md)).
 - **The profile's selector is its folder, absolute**, passed after `--profile` ([launch.md](launch.md)); its name never reaches the argument list.
 - **`profiles.ini` is read leniently** (`parse_profiles_ini`): only a file that is not UTF-8 or has no section at all is refused, and a section without a usable `Path` is no profile.

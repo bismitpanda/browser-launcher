@@ -131,7 +131,11 @@ How a person installs, chooses the launcher as the default browser and renders t
   - `crates/app/build.rs` embeds the committed icon file in a Windows program, which shows it on the window and the taskbar, and does nothing for another target; the installer places the same file beside the program for the shortcut and the uninstall entry.
   - The build script writes a resource script naming the committed file into `OUT_DIR`, and `embed-resource` compiles it with the Windows SDK's resource compiler.
   - The `windows_subsystem` attribute on `crates/app/src/main.rs` makes the release program a GUI program that opens no console; a debug build keeps its console for its output.
-- **Release builds are stripped and use thin LTO** (`[profile.release]`).
+- **Release builds are stripped, use full LTO with one codegen unit at optimisation level 3, and abort on a panic** (`[profile.release]`); the profiling build is the same program with its symbols kept ([profiling.md](profiling.md)).
+  - A panic in any thread of a release program prints its message and ends the whole process with `SIGABRT` at once, running no destructor: what a destructor cleans up stays as it was ([store.md](store.md), [firefox.md](firefox.md)).
+  - Unwinding would end only the panicking thread where nothing awaits it: a request thread of the claim (`crates/core/src/instance.rs` → `serve`), a read thread of a start with a link (`crates/app/src/main.rs` → `answered_within`), a UI library worker whose task nobody awaits; with abort each of these ends the program.
+  - A panic in a task the main thread awaits, such as a profile read, ends the program either way: the kit's executor builds tasks without `propagate_panic`, so the worker thread dies and the await panics on the main thread.
+  - Tests never see the abort: cargo builds them with unwinding whatever the profile says ([toolchain.md](toolchain.md)).
 - **The packaging tools are pinned in `.github/workflows/release.yml`.** NSIS, appimagetool and the AppImage runtime are downloaded by URL and checked by sha256, and a new version changes both together; `patchelf` comes from Ubuntu's packages.
 - **The upload step and the `draft` job name each package by a fixed file pattern**, so a new format adds its pattern to both, and to the Installing table and the sentence listing the formats in `README.md`; a file no pattern names is built and left out with no error.
 

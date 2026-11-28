@@ -52,3 +52,4 @@ The everyday commands and the dependency rules are in [AGENTS.md](../AGENTS.md);
 ## Deliberate limits
 
 - **The macOS and Windows code is compiled only on CI's own runners**; whether the workflows have run is in the status of `README.md`.
+- **No test runs with the release's panic strategy**: cargo builds tests, build scripts and proc macros with unwinding whatever `panic` says, and the checks run on the dev profile, so what a panic leaves behind in a release program is checked by reading, not by a test ([packaging.md](packaging.md)).
