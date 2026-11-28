@@ -52,12 +52,13 @@ fn said(lead: &'static str, text: impl Into<String>, cause: Option<String>) -> M
 }
 
 #[must_use]
-pub fn unreadable(error: &StoreError) -> Message {
-    said(
-        "Read only:",
-        "the launcher’s saved data could not be read, so nothing can be changed until it is fixed.",
-        Some(explained(error)),
-    )
+pub fn unreadable(error: &StoreError, stopped: bool) -> Message {
+    let text = if stopped {
+        "the launcher’s saved data changed in a way this window cannot follow, so nothing more can be changed. Close the launcher and open it again."
+    } else {
+        "the launcher’s saved data could not be read, so nothing can be changed until it is fixed."
+    };
+    said("Read only:", text, Some(explained(error)))
 }
 
 #[must_use]

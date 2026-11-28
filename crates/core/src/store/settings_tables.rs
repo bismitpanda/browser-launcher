@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 
-use redb::{ReadTransaction, ReadableTable, TableDefinition, WriteTransaction};
+use redb::{ReadableTable, TableDefinition, WriteTransaction};
 
 use crate::settings::{
     AddedBrowser, BrowserId, Geometry, Position, Settings, Size, Spacing, Theme, WorkMark,
 };
-use crate::store::existing;
+use crate::store::Tables;
 
 pub const THEME: TableDefinition<(), u8> = TableDefinition::new("theme");
 
@@ -102,11 +102,9 @@ pub fn write(transaction: &WriteTransaction, encoded: &Encoded) -> Result<(), re
     Ok(())
 }
 
-pub fn read(
-    transaction: &ReadTransaction,
-) -> Result<Result<Settings, UnknownSetting>, redb::Error> {
+pub fn read(tables: &impl Tables) -> Result<Result<Settings, UnknownSetting>, redb::Error> {
     let mut settings = Settings::default();
-    if let Some(table) = existing(transaction, THEME)?
+    if let Some(table) = tables.existing(THEME)?
         && let Some(code) = table.get(())?
     {
         match theme(code.value()) {
@@ -114,12 +112,12 @@ pub fn read(
             None => return Ok(Err(UnknownSetting::Theme(code.value()))),
         }
     }
-    if let Some(table) = existing(transaction, CLOSE_AFTER_LAUNCH)?
+    if let Some(table) = tables.existing(CLOSE_AFTER_LAUNCH)?
         && let Some(close) = table.get(())?
     {
         settings.close_after_launch = close.value();
     }
-    if let Some(table) = existing(transaction, WORK_MARK)?
+    if let Some(table) = tables.existing(WORK_MARK)?
         && let Some(code) = table.get(())?
     {
         match work_mark(code.value()) {
@@ -127,7 +125,7 @@ pub fn read(
             None => return Ok(Err(UnknownSetting::WorkMark(code.value()))),
         }
     }
-    if let Some(table) = existing(transaction, SPACING)?
+    if let Some(table) = tables.existing(SPACING)?
         && let Some(code) = table.get(())?
     {
         match spacing(code.value()) {
@@ -135,7 +133,7 @@ pub fn read(
             None => return Ok(Err(UnknownSetting::Spacing(code.value()))),
         }
     }
-    if let Some(table) = existing(transaction, WINDOW)?
+    if let Some(table) = tables.existing(WINDOW)?
         && let Some(window) = table.get(())?
     {
         let (x, y, width, height) = window.value();
@@ -144,8 +142,8 @@ pub fn read(
             size,
         });
     }
-    let icons = existing(transaction, ADDED_ICONS)?;
-    if let Some(table) = existing(transaction, ADDED)? {
+    let icons = tables.existing(ADDED_ICONS)?;
+    if let Some(table) = tables.existing(ADDED)? {
         for entry in table.iter()? {
             let (id, browser) = entry?;
             let (name, executable, data_dir) = browser.value();

@@ -25,6 +25,8 @@ const OPEN: &str = "open ";
 
 const REFUSED: &str = "refused ";
 
+const CHANGED: &str = "changed";
+
 const REPLY: &str = "browser-launcher holds the window";
 
 const REPLY_WAIT: Duration = Duration::from_secs(1);
@@ -42,6 +44,7 @@ pub enum Request {
     Show,
     Open(Link),
     Refused(Refusal),
+    Changed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,12 +136,16 @@ impl Request {
             Self::Show => SHOW.to_owned(),
             Self::Open(link) => format!("{OPEN}{}", link.as_str()),
             Self::Refused(refusal) => format!("{REFUSED}{}", refusal.word()),
+            Self::Changed => CHANGED.to_owned(),
         }
     }
 
     fn read(line: &str) -> Option<Self> {
         if line == SHOW {
             return Some(Self::Show);
+        }
+        if line == CHANGED {
+            return Some(Self::Changed);
         }
         if let Some(word) = line.strip_prefix(REFUSED) {
             return Refusal::EVERY
@@ -252,6 +259,13 @@ pub fn claim(
         return Claim::Answered;
     }
     hold(&launcher_dir, file, privacy, answer).map_or_else(Claim::Unclaimed, Claim::Holding)
+}
+
+pub fn tell_changed(directories: &impl Directories) -> bool {
+    directories.launcher_dir().is_ok_and(|launcher_dir| {
+        named(&launcher_dir.join(CLAIM_FILE))
+            .is_some_and(|(port, token)| answered(port, &token, &Request::Changed))
+    })
 }
 
 impl Holder {

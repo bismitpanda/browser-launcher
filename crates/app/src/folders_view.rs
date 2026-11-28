@@ -43,6 +43,11 @@ pub fn delete_button(folder: FolderId) -> String {
     format!("delete-{}", folder.0)
 }
 
+#[must_use]
+pub fn folder_icon_button(folder: FolderId) -> String {
+    format!("folder-icon-{}", folder.0)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconFor {
     Folder(FolderId),
@@ -144,7 +149,7 @@ fn chooser_button(
     cx: &Context<Picker>,
 ) -> IconButton {
     let id = match target {
-        IconFor::Folder(folder) => format!("folder-icon-{}", folder.0),
+        IconFor::Folder(folder) => folder_icon_button(folder),
         IconFor::New => NEW_FOLDER_ICON.to_owned(),
     };
     button(

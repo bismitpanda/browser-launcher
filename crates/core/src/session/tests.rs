@@ -27,6 +27,7 @@ use crate::layout::{
 };
 use crate::limits::{Limits, PathError, SystemLimits};
 use crate::locate::Directories;
+use crate::order::Order;
 use crate::session::{
     Adding, Answered, Arriving, Asking, Browser, Delivered, Opening, Read, RefreshFailure, Session,
     SessionError, Shown, Unruled,
@@ -2506,5 +2507,250 @@ fn an_undo_restoring_a_name_the_browser_has_since_given_the_profile_keeps_no_nam
             session.profiles()[0].local_name.clone()
         ),
         (Vec::new(), None)
+    );
+}
+
+fn catalog_of<I: InstalledBrowsers, S: Starter>(
+    session: &Session<Folders, I, S>,
+) -> BTreeSet<ProfileId> {
+    session
+        .profiles()
+        .iter()
+        .map(|profile| profile.id.clone())
+        .collect()
+}
+
+#[test]
+fn reading_the_store_again_shows_a_name_and_a_theme_another_program_gave() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+    let mut other = desk.reopened();
+    let brackenfold = session.profiles()[0].clone();
+    other
+        .name_profile(
+            &brackenfold,
+            "Day job",
+            &Order::default(),
+            &catalog_of(&session),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+    other
+        .edit_settings(&SettingsEdit::ChooseTheme(Theme::Dark))
+        .unwrap();
+
+    let shown = session.read_store_again();
+
+    assert_eq!(
+        (
+            shown,
+            shown_names(session.profiles())[0].clone(),
+            session.settings().theme
+        ),
+        (
+            Shown::Changed,
+            ("Brackenfold".to_owned(), "Day job".to_owned()),
+            Theme::Dark
+        )
+    );
+}
+
+#[test]
+fn reading_the_store_again_when_nothing_was_written_shows_no_change() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+    session.edit_layout(&create("Kiln")).unwrap();
+
+    assert_eq!(session.read_store_again(), Shown::Unchanged);
+}
+
+#[test]
+fn a_browser_another_program_added_by_hand_is_read_once_the_store_is_read_again() {
+    let (desk, recording) = (desk(), Recording::default());
+    let listed = Listed(RefCell::new(Vec::new()));
+    let mut session = start(&desk, &listed, &recording);
+    desk.reopened()
+        .edit_settings(&add(&desk.heronwick, &desk.added_dir()))
+        .unwrap();
+
+    session.read_store_again();
+    answer_reads(&mut session);
+
+    assert_eq!(
+        session
+            .browsers()
+            .iter()
+            .map(|browser| browser.name.as_str())
+            .collect::<Vec<_>>(),
+        ["heronwick"]
+    );
+}
+
+#[test]
+fn a_change_arriving_at_start_reads_the_store_again_and_opens_no_window() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+    desk.reopened()
+        .edit_layout(
+            &Edit::Pin(kestrel(&desk, "Profile 4")),
+            &catalog_of(&session),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+    let mut opening = Opening::default();
+
+    session.arrive(&mut opening, Request::Changed, UNIX_EPOCH);
+
+    assert_eq!(
+        (opening.window, session.layout().pinned.clone()),
+        (false, vec![kestrel(&desk, "Profile 4")])
+    );
+}
+
+#[test]
+fn a_change_arriving_first_leaves_a_plain_start_that_awaits_its_link_callback_to_open_its_window() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+    let mut opening = Opening::default();
+
+    session.arrive(&mut opening, Request::Changed, UNIX_EPOCH);
+    opening.started_plainly(true);
+
+    assert!(opening.window);
+}
+
+#[test]
+fn reading_the_store_again_reconciles_keys_of_a_profile_gone_from_a_folder_read_whole() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+    session
+        .edit_layout(&Edit::Pin(kestrel(&desk, "Profile 4")))
+        .unwrap();
+    write_local_state(&desk.kestrel, &[("Profile 9", "Saltmarsh")]);
+    session.refresh();
+
+    session.read_store_again();
+
+    assert_eq!(session.layout().pinned, Vec::new());
+}
+
+fn pinned_elsewhere(desk: &Desk, key: &str) {
+    let profile = kestrel(desk, key);
+    desk.reopened()
+        .edit_layout(
+            &Edit::Pin(profile.clone()),
+            &BTreeSet::from([profile]),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+}
+
+#[test]
+fn an_edit_keeps_a_pin_another_program_made_on_a_profile_newer_than_the_windows_last_read() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+    write_local_state(
+        &desk.kestrel,
+        &[("Profile 4", "Brackenfold"), ("Profile 9", "Saltmarsh")],
+    );
+    pinned_elsewhere(&desk, "Profile 9");
+
+    session.edit_layout(&create("Kiln")).unwrap();
+    session.edit_layout(&create("Tidewater")).unwrap();
+
+    assert_eq!(
+        desk.reopened().layout().pinned,
+        [kestrel(&desk, "Profile 9")]
+    );
+}
+
+#[test]
+fn a_pin_another_program_made_on_a_profile_newer_than_the_windows_last_read_survives_until_it_shows()
+ {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+    write_local_state(
+        &desk.kestrel,
+        &[("Profile 4", "Brackenfold"), ("Profile 9", "Saltmarsh")],
+    );
+    pinned_elsewhere(&desk, "Profile 9");
+
+    session.read_store_again();
+    session.edit_layout(&create("Kiln")).unwrap();
+    let kept = desk.reopened().layout().pinned.clone();
+    answer_reads(&mut session);
+
+    assert_eq!(
+        (
+            kept,
+            session.layout().pinned.clone(),
+            session.position(&kestrel(&desk, "Profile 9")).is_some()
+        ),
+        (
+            vec![kestrel(&desk, "Profile 9")],
+            vec![kestrel(&desk, "Profile 9")],
+            true
+        )
+    );
+}
+
+#[test]
+fn a_pin_another_program_made_on_a_profile_a_fresh_read_does_not_find_leaves_with_the_next_edit() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+    pinned_elsewhere(&desk, "Profile 9");
+
+    session.read_store_again();
+    answer_reads(&mut session);
+    session.edit_layout(&create("Kiln")).unwrap();
+
+    assert_eq!(desk.reopened().layout().pinned, Vec::new());
+}
+
+#[test]
+fn a_read_already_under_way_when_another_program_pinned_a_new_profile_does_not_let_an_edit_drop_it()
+{
+    let (desk, recording) = (desk(), Recording::default());
+    let installed = Shared(vec![installation("Kestrel", "brave")]);
+    let mut session = Session::start(desk.folders(), installed, &recording);
+    let under_way: Vec<_> = found(&mut session).into_iter().map(Read::answer).collect();
+    write_local_state(
+        &desk.kestrel,
+        &[("Profile 4", "Brackenfold"), ("Profile 9", "Saltmarsh")],
+    );
+    pinned_elsewhere(&desk, "Profile 9");
+
+    session.read_store_again();
+    for answered in under_way {
+        session.take(answered);
+    }
+    session.edit_layout(&create("Kiln")).unwrap();
+
+    assert_eq!(
+        desk.reopened().layout().pinned,
+        [kestrel(&desk, "Profile 9")]
+    );
+}
+
+#[test]
+fn a_change_shows_a_new_profile_another_program_pinned_after_an_edit_of_the_window_saw_the_pin() {
+    let (desk, listed, recording) = (desk(), installed(), Recording::default());
+    let mut session = start(&desk, &listed, &recording);
+    write_local_state(
+        &desk.kestrel,
+        &[("Profile 4", "Brackenfold"), ("Profile 9", "Saltmarsh")],
+    );
+    pinned_elsewhere(&desk, "Profile 9");
+    session.edit_layout(&create("Kiln")).unwrap();
+
+    session.read_store_again();
+    answer_reads(&mut session);
+
+    assert_eq!(
+        (
+            session.position(&kestrel(&desk, "Profile 9")).is_some(),
+            session.layout().pinned.clone()
+        ),
+        (true, vec![kestrel(&desk, "Profile 9")])
     );
 }

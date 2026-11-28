@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier};
 use std::time::{Duration, UNIX_EPOCH};
-use std::{fs, io};
+use std::{fs, io, thread};
 
 use proptest::prelude::*;
 use redb::{
@@ -28,7 +29,9 @@ use crate::settings::{
 use crate::store::layout_tables::{FOLDERS, USES};
 use crate::store::migration::{Line, MIGRATIONS, Migration};
 use crate::store::settings_tables::{SPACING, THEME, WINDOW, WORK_MARK};
-use crate::store::{DATABASE_FILE, EditError, Store, StoreError, VERSION, scratch_in};
+use crate::store::{
+    COPY_ATTEMPTS, DATABASE_FILE, EditError, Store, StoreError, VERSION, scratch_in,
+};
 use crate::table::BrowserEntry;
 
 const UNCLEAN_FLAG_BYTE: usize = 9;
@@ -906,13 +909,14 @@ fn a_launcher_whose_own_version_is_not_a_version_refuses_every_edit_and_leaves_t
 }
 
 #[test]
-fn a_database_another_launcher_holds_open_is_reported_as_in_use() {
+fn a_database_held_open_by_a_program_that_does_not_share_it_is_reported_as_in_use() {
     let launcher_dir = tempfile::tempdir().unwrap();
-    let holding = open(launcher_dir.path());
+    edited(&mut open(launcher_dir.path()), &[Edit::Pin(profile("p1"))]);
+    let holding = Database::create(database_path(launcher_dir.path())).unwrap();
 
     let store = open(launcher_dir.path());
 
-    assert!(holding.failure().is_none(), "{:?}", holding.failure());
+    drop(holding);
     assert!(
         matches!(
             store.failure().map(AsRef::as_ref),
@@ -1828,5 +1832,677 @@ fn naming_a_profile_is_refused_with_the_failure_of_a_database_that_did_not_open(
     assert!(
         matches!(&refused, Err(EditError::Unavailable(kept)) if Arc::ptr_eq(kept, &failure)),
         "{refused:?}"
+    );
+}
+
+fn pin(store: &mut Store, selector: &str) -> Result<Vec<ProfileId>, EditError> {
+    store
+        .edit_layout(
+            &Edit::Pin(profile(selector)),
+            &the_catalog(),
+            &BTreeSet::new(),
+        )
+        .map(|layout| layout.pinned.clone())
+}
+
+#[test]
+fn neither_of_two_stores_pins_is_lost_whichever_of_them_pins_first() {
+    for one_first in [true, false] {
+        let launcher_dir = tempfile::tempdir().unwrap();
+        let (mut one, mut other) = (open(launcher_dir.path()), open(launcher_dir.path()));
+        let (first, second) = if one_first {
+            (&mut one, &mut other)
+        } else {
+            (&mut other, &mut one)
+        };
+
+        pin(first, "p3").unwrap();
+        let seen_by_second = pin(second, "p1").unwrap();
+        drop((one, other));
+
+        assert_eq!(
+            (
+                seen_by_second,
+                open(launcher_dir.path()).layout().pinned.clone()
+            ),
+            (
+                vec![profile("p3"), profile("p1")],
+                vec![profile("p3"), profile("p1")]
+            ),
+            "{one_first}"
+        );
+    }
+}
+
+#[test]
+fn neither_of_two_stores_settings_is_lost_whichever_of_them_changes_first() {
+    for one_first in [true, false] {
+        let launcher_dir = tempfile::tempdir().unwrap();
+        let (mut one, mut other) = (open(launcher_dir.path()), open(launcher_dir.path()));
+        let (first, second) = if one_first {
+            (&mut one, &mut other)
+        } else {
+            (&mut other, &mut one)
+        };
+
+        first
+            .edit_settings(&SettingsEdit::ChooseTheme(Theme::Dark))
+            .unwrap();
+        let seen_by_second = second
+            .edit_settings(&SettingsEdit::ChooseSpacing(Spacing::Spacious))
+            .unwrap()
+            .clone();
+        drop((one, other));
+
+        let reopened = open(launcher_dir.path()).settings().clone();
+        assert_eq!(
+            (
+                (seen_by_second.theme, seen_by_second.spacing),
+                (reopened.theme, reopened.spacing)
+            ),
+            (
+                (Theme::Dark, Spacing::Spacious),
+                (Theme::Dark, Spacing::Spacious)
+            ),
+            "{one_first}"
+        );
+    }
+}
+
+#[test]
+fn a_layout_edit_and_a_settings_edit_from_two_stores_both_survive() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (mut one, mut other) = (open(launcher_dir.path()), open(launcher_dir.path()));
+
+    edited(&mut one, &[create("Tidewater", FolderIcon::Camera)]);
+    other
+        .edit_settings(&SettingsEdit::ChooseWorkMark(WorkMark::Unmarked))
+        .unwrap();
+    edited(&mut one, &[Edit::Pin(profile("p2"))]);
+    drop((one, other));
+
+    let reopened = open(launcher_dir.path());
+    assert_eq!(
+        (
+            reopened.layout().folders.len(),
+            reopened.layout().pinned.clone(),
+            reopened.settings().work_mark
+        ),
+        (1, vec![profile("p2")], WorkMark::Unmarked)
+    );
+}
+
+#[test]
+fn an_edit_another_store_has_made_impossible_is_refused_with_its_error_and_writes_nothing() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut one = open(launcher_dir.path());
+    edited(&mut one, &[create("Tidewater", FolderIcon::Leaf)]);
+    let mut other = open(launcher_dir.path());
+    edited(&mut one, &[Edit::DeleteFolder(FolderId(1))]);
+
+    let refused = other
+        .edit_layout(
+            &Edit::RenameFolder {
+                folder: FolderId(1),
+                name: "Kiln".to_owned(),
+            },
+            &the_catalog(),
+            &BTreeSet::new(),
+        )
+        .map(drop);
+    drop((one, other));
+
+    assert!(
+        matches!(
+            &refused,
+            Err(EditError::Layout(LayoutError::NoSuchFolder {
+                folder: FolderId(1)
+            }))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(open(launcher_dir.path()).layout().folders, Vec::new());
+}
+
+#[test]
+fn a_store_that_meets_the_stamp_of_a_newer_launcher_stops_editing_with_that_failure() {
+    let launcher_dir = written_at("0.5.1");
+    let mut older = open_as(launcher_dir.path(), "0.5.1");
+    let mut newer = open_as(launcher_dir.path(), "0.5.3");
+    edited(&mut newer, &[Edit::Pin(profile("p2"))]);
+
+    let refused = pin(&mut older, "p1");
+
+    assert!(
+        matches!(
+            &refused,
+            Err(EditError::Unavailable(failure)) if matches!(
+                &**failure,
+                StoreError::NewerVersion { written, running, .. }
+                    if written.to_string() == "0.5.3" && running.to_string() == "0.5.1"
+            )
+        ),
+        "{refused:?}"
+    );
+    assert!(older.stopped());
+    assert_every_edit_refused_with_the_failure(&mut older);
+    drop((older, newer));
+    assert_eq!(
+        open_as(launcher_dir.path(), "0.5.3").layout().pinned,
+        [profile("p2")]
+    );
+}
+
+#[test]
+fn reading_again_shows_the_layout_and_the_settings_another_store_wrote() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut one = open(launcher_dir.path());
+    let mut other = open(launcher_dir.path());
+    edited(
+        &mut other,
+        &[
+            create("Harbour", FolderIcon::Plane),
+            Edit::Pin(profile("p3")),
+        ],
+    );
+    other
+        .edit_settings(&SettingsEdit::ChooseTheme(Theme::Light))
+        .unwrap();
+
+    one.read_again();
+
+    assert_eq!(
+        (
+            one.layout().folders.len(),
+            one.layout().pinned.clone(),
+            one.settings().theme,
+            one.failure().is_none()
+        ),
+        (1, vec![profile("p3")], Theme::Light, true)
+    );
+}
+
+#[test]
+fn reading_again_a_database_a_newer_launcher_stamped_stops_editing_and_keeps_what_was_read() {
+    let launcher_dir = written_at("0.5.1");
+    let mut older = open_as(launcher_dir.path(), "0.5.1");
+    edited(
+        &mut open_as(launcher_dir.path(), "0.5.4"),
+        &[Edit::Pin(profile("p2"))],
+    );
+
+    older.read_again();
+
+    assert!(
+        matches!(
+            older.failure().map(AsRef::as_ref),
+            Some(StoreError::NewerVersion { written, .. }) if written.to_string() == "0.5.4"
+        ),
+        "{:?}",
+        older.failure()
+    );
+    assert_eq!(
+        (
+            older.stopped(),
+            older.layout().folders.len(),
+            older.layout().pinned.len()
+        ),
+        (true, 1, 0)
+    );
+    assert_every_edit_refused_with_the_failure(&mut older);
+}
+
+#[test]
+fn reading_again_writes_nothing() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    edited(
+        &mut open(launcher_dir.path()),
+        &[
+            create("Tidewater", FolderIcon::Heart),
+            Edit::Pin(profile("p1")),
+        ],
+    );
+    let database = fs::read(database_path(launcher_dir.path())).unwrap();
+
+    let read_again = after_a_session(&database, Store::read_again);
+
+    assert_eq!(read_again, after_a_session(&database, |_| ()));
+}
+
+#[test]
+fn a_migration_runs_on_the_file_another_store_holds_open_and_that_store_then_stops_editing() {
+    let launcher_dir = written_at("0.4.2");
+    let mut older = open_as(launcher_dir.path(), "0.4.2");
+
+    let migrated = open_migrating(
+        launcher_dir.path(),
+        "0.5.1",
+        &[Migration::new(Line::Minor(4), Line::Minor(5), darkening)],
+    );
+    let refused = older
+        .edit_settings(&SettingsEdit::ChooseTheme(Theme::Light))
+        .map(drop);
+
+    assert_eq!(
+        (migrated.failure().is_none(), migrated.settings().theme),
+        (true, Theme::Dark)
+    );
+    assert!(
+        matches!(
+            &refused,
+            Err(EditError::Unavailable(failure)) if matches!(&**failure, StoreError::NewerVersion { .. })
+        ),
+        "{refused:?}"
+    );
+    drop((older, migrated));
+    assert_eq!(stamp_of(launcher_dir.path()), Some("0.5.1".to_owned()));
+}
+
+static DARKENED_ONCE: AtomicUsize = AtomicUsize::new(0);
+
+fn darkening_on_the_copy_alone(transaction: &redb::WriteTransaction) -> Result<(), redb::Error> {
+    if DARKENED_ONCE.fetch_add(1, Ordering::SeqCst) == 0 {
+        darkening(transaction)
+    } else {
+        reading_folders_as_another_shape(transaction)
+    }
+}
+
+#[test]
+fn a_migration_that_passes_on_the_copy_and_fails_on_the_file_leaves_the_contents_as_they_were() {
+    let launcher_dir = written_at("0.3.0");
+
+    let store = open_migrating(
+        launcher_dir.path(),
+        "0.4.0",
+        &[Migration::new(
+            Line::Minor(3),
+            Line::Minor(4),
+            darkening_on_the_copy_alone,
+        )],
+    );
+
+    assert!(
+        matches!(
+            store.failure().map(AsRef::as_ref),
+            Some(StoreError::MigrationFailed { written, running, .. })
+                if written.to_string() == "0.3.0" && running.to_string() == "0.4.0"
+        ),
+        "{:?}",
+        store.failure()
+    );
+    drop(store);
+    let reopened = open_as(launcher_dir.path(), "0.3.0");
+    assert_eq!(
+        (reopened.settings().theme, reopened.layout().folders.clone()),
+        (
+            Theme::System,
+            vec![Folder {
+                id: FolderId(1),
+                name: "Tidewater".to_owned(),
+                icon: FolderIcon::Flask,
+            }]
+        )
+    );
+    drop(reopened);
+    assert_eq!(stamp_of(launcher_dir.path()), Some("0.3.0".to_owned()));
+}
+
+static UNKNOWN_ONCE: AtomicUsize = AtomicUsize::new(0);
+
+fn writing_an_unknown_theme_on_the_file_alone(
+    transaction: &redb::WriteTransaction,
+) -> Result<(), redb::Error> {
+    if UNKNOWN_ONCE.fetch_add(1, Ordering::SeqCst) == 0 {
+        darkening(transaction)
+    } else {
+        writing_a_theme_this_version_does_not_know(transaction)
+    }
+}
+
+#[test]
+fn a_migration_whose_result_on_the_file_this_version_cannot_read_leaves_the_contents_as_they_were()
+{
+    let launcher_dir = written_at("0.3.0");
+
+    let store = open_migrating(
+        launcher_dir.path(),
+        "0.4.0",
+        &[Migration::new(
+            Line::Minor(3),
+            Line::Minor(4),
+            writing_an_unknown_theme_on_the_file_alone,
+        )],
+    );
+
+    assert!(
+        matches!(
+            store.failure().map(AsRef::as_ref),
+            Some(StoreError::UnknownTheme { code: 99, .. })
+        ),
+        "{:?}",
+        store.failure()
+    );
+    drop(store);
+    let theme = open_as(launcher_dir.path(), "0.3.0").settings().theme;
+    assert_eq!(
+        (theme, stamp_of(launcher_dir.path())),
+        (Theme::System, Some("0.3.0".to_owned()))
+    );
+}
+
+#[test]
+fn two_launchers_starting_at_once_on_a_database_that_needs_a_migration_both_open_and_it_runs_once()
+{
+    let launcher_dir = written_at("0.4.2");
+    let together = Barrier::new(2);
+
+    let stores: Vec<Store> = thread::scope(|scope| {
+        let starting: Vec<_> = (0..2)
+            .map(|_| {
+                scope.spawn(|| {
+                    together.wait();
+                    open_migrating(
+                        launcher_dir.path(),
+                        "0.5.0",
+                        &[Migration::new(Line::Minor(4), Line::Minor(5), from_0_4)],
+                    )
+                })
+            })
+            .collect();
+        starting
+            .into_iter()
+            .map(|started| started.join().unwrap())
+            .collect()
+    });
+
+    let failures: Vec<Option<String>> = stores
+        .iter()
+        .map(|store| store.failure().map(ToString::to_string))
+        .collect();
+    drop(stores);
+    assert_eq!(
+        (failures, steps_ran(launcher_dir.path())),
+        (vec![None, None], vec!["0.4 to 0.5".to_owned()])
+    );
+}
+
+fn torn(copy: &Path) {
+    let mut bytes = fs::read(copy).unwrap();
+    bytes[4096..].fill(0xA5);
+    fs::write(copy, bytes).unwrap();
+}
+
+fn opened_copying(
+    launcher_dir: &Path,
+    copying: &mut dyn FnMut(&Path, &Path) -> io::Result<u64>,
+) -> Store {
+    Store::open_with(
+        &launcher_at(launcher_dir),
+        env!("CARGO_PKG_VERSION"),
+        MIGRATIONS,
+        copying,
+    )
+}
+
+#[test]
+fn a_copy_torn_by_another_stores_commit_is_taken_again_and_the_database_opens() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    edited(
+        &mut open(launcher_dir.path()),
+        &[create("Tidewater", FolderIcon::Leaf)],
+    );
+    let mut writer = open(launcher_dir.path());
+    let mut taken = 0;
+
+    let store = opened_copying(launcher_dir.path(), &mut |from: &Path, to: &Path| {
+        taken += 1;
+        let copied = fs::copy(from, to)?;
+        if taken == 1 {
+            pin(&mut writer, "p2").unwrap();
+            torn(to);
+        }
+        Ok(copied)
+    });
+
+    assert_eq!(
+        (
+            store.failure().map(ToString::to_string),
+            taken,
+            store.layout().pinned.clone()
+        ),
+        (None, 2, vec![profile("p2")])
+    );
+}
+
+#[test]
+fn a_damaged_database_no_other_store_is_writing_is_refused_at_its_first_copy() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    edited(
+        &mut open(launcher_dir.path()),
+        &[
+            create("Tidewater", FolderIcon::Leaf),
+            Edit::Pin(profile("p1")),
+        ],
+    );
+    torn(&database_path(launcher_dir.path()));
+    let before = fs::read(database_path(launcher_dir.path())).unwrap();
+    let mut taken = 0;
+
+    let store = opened_copying(launcher_dir.path(), &mut |from: &Path, to: &Path| {
+        taken += 1;
+        fs::copy(from, to)
+    });
+
+    assert!(
+        matches!(
+            store.failure().map(AsRef::as_ref),
+            Some(StoreError::Unreadable { .. })
+        ),
+        "{:?}",
+        store.failure()
+    );
+    drop(store);
+    assert_eq!(
+        (
+            taken,
+            fs::read(database_path(launcher_dir.path())).unwrap() == before
+        ),
+        (1, true)
+    );
+}
+
+#[test]
+fn a_copy_torn_at_every_attempt_while_another_store_keeps_committing_is_refused() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    edited(
+        &mut open(launcher_dir.path()),
+        &[create("Tidewater", FolderIcon::Leaf)],
+    );
+    let mut writer = open(launcher_dir.path());
+    let mut taken = 0;
+
+    let store = opened_copying(launcher_dir.path(), &mut |from: &Path, to: &Path| {
+        taken += 1;
+        let copied = fs::copy(from, to)?;
+        let edit = if taken % 2 == 1 {
+            Edit::Pin(profile("p1"))
+        } else {
+            Edit::Unpin(profile("p1"))
+        };
+        writer
+            .edit_layout(&edit, &the_catalog(), &BTreeSet::new())
+            .unwrap();
+        torn(to);
+        Ok(copied)
+    });
+
+    assert!(
+        matches!(
+            store.failure().map(AsRef::as_ref),
+            Some(StoreError::Unreadable { .. })
+        ),
+        "{:?}",
+        store.failure()
+    );
+    assert_eq!(taken, COPY_ATTEMPTS);
+}
+
+#[test]
+fn an_edit_keeps_a_pin_another_store_commits_between_its_reading_and_its_writing() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut one = open(launcher_dir.path());
+    let mut other = open(launcher_dir.path());
+
+    let pinned = one
+        .edit_layout_with(
+            &Edit::Pin(profile("p1")),
+            &the_catalog(),
+            &BTreeSet::new(),
+            &mut || {
+                pin(&mut other, "p3").unwrap();
+            },
+        )
+        .unwrap()
+        .pinned
+        .clone();
+    drop((one, other));
+
+    assert_eq!(
+        (pinned, open(launcher_dir.path()).layout().pinned.clone()),
+        (
+            vec![profile("p3"), profile("p1")],
+            vec![profile("p3"), profile("p1")]
+        )
+    );
+}
+
+#[test]
+fn a_settings_edit_keeps_a_setting_another_store_commits_between_its_reading_and_its_writing() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut one = open(launcher_dir.path());
+    let mut other = open(launcher_dir.path());
+
+    one.edit_settings_with(&SettingsEdit::ChooseSpacing(Spacing::Spacious), &mut || {
+        other
+            .edit_settings(&SettingsEdit::ChooseTheme(Theme::Dark))
+            .unwrap();
+    })
+    .unwrap();
+    drop((one, other));
+
+    let reopened = open(launcher_dir.path()).settings().clone();
+    assert_eq!(
+        (reopened.theme, reopened.spacing),
+        (Theme::Dark, Spacing::Spacious)
+    );
+}
+
+#[test]
+fn an_edit_another_store_makes_impossible_between_its_reading_and_its_writing_is_refused() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut one = open(launcher_dir.path());
+    edited(&mut one, &[create("Tidewater", FolderIcon::Leaf)]);
+    let mut other = open(launcher_dir.path());
+
+    let refused = one
+        .edit_layout_with(
+            &Edit::RenameFolder {
+                folder: FolderId(1),
+                name: "Kiln".to_owned(),
+            },
+            &the_catalog(),
+            &BTreeSet::new(),
+            &mut || {
+                edited(&mut other, &[Edit::DeleteFolder(FolderId(1))]);
+            },
+        )
+        .map(drop);
+    drop(one);
+
+    assert!(
+        matches!(
+            &refused,
+            Err(EditError::Layout(LayoutError::NoSuchFolder {
+                folder: FolderId(1)
+            }))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(open(launcher_dir.path()).layout().folders, Vec::new());
+}
+
+#[test]
+fn an_edit_keeps_a_key_another_store_wrote_for_a_profile_outside_its_catalog_and_reports_it() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut one = open(launcher_dir.path());
+    let mut other = open(launcher_dir.path());
+    other
+        .edit_layout(
+            &Edit::Pin(profile("p9")),
+            &catalog(&["p9"]),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+
+    one.edit_layout(
+        &create("Kiln", FolderIcon::Folder),
+        &the_catalog(),
+        &read_whole(&[QUILLMERE]),
+    )
+    .unwrap();
+    let unseen = one.take_unseen();
+    drop((one, other));
+
+    assert_eq!(
+        (unseen, open(launcher_dir.path()).layout().pinned.clone()),
+        (catalog(&["p9"]), vec![profile("p9")])
+    );
+}
+
+#[test]
+fn an_edit_drops_a_key_it_had_already_read_when_its_folder_is_read_whole_without_the_profile() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    open(launcher_dir.path())
+        .edit_layout(
+            &Edit::Pin(profile("p9")),
+            &catalog(&["p9"]),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+    let mut store = open(launcher_dir.path());
+
+    store
+        .edit_layout(
+            &create("Kiln", FolderIcon::Folder),
+            &the_catalog(),
+            &read_whole(&[QUILLMERE]),
+        )
+        .unwrap();
+    drop(store);
+
+    assert_eq!(open(launcher_dir.path()).layout().pinned, Vec::new());
+}
+
+#[test]
+fn reading_again_reports_once_the_profiles_another_store_wrote_keys_for() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let mut one = open(launcher_dir.path());
+    pin(&mut one, "p1").unwrap();
+    open(launcher_dir.path())
+        .edit_layout(
+            &Edit::Pin(profile("p9")),
+            &catalog(&["p9"]),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+
+    one.read_again();
+    let first = one.take_unseen();
+    one.read_again();
+
+    assert_eq!(
+        (first, one.take_unseen()),
+        (catalog(&["p9"]), BTreeSet::new())
     );
 }

@@ -285,7 +285,7 @@ impl Picker {
         cx.notify();
     }
 
-    fn menu_for(&self, id: ProfileId, at: Point<Pixels>, leftward: bool) -> TileMenu {
+    pub(super) fn menu_for(&self, id: ProfileId, at: Point<Pixels>, leftward: bool) -> TileMenu {
         let layout = self.session.layout();
         let renamed_from = self
             .session

@@ -2,12 +2,12 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 
-use redb::{ReadTransaction, ReadableTable, TableDefinition, WriteTransaction};
+use redb::{ReadableTable, TableDefinition, WriteTransaction};
 
 use crate::catalog::ProfileId;
 use crate::launch::Host;
 use crate::layout::{Folder, FolderIcon, FolderId, Layout, LocalName, Site, Use};
-use crate::store::{EditError, existing};
+use crate::store::{EditError, Tables};
 
 pub const FOLDERS: TableDefinition<u64, (u64, &str, u8)> = TableDefinition::new("folders");
 
@@ -131,9 +131,9 @@ pub fn write_folders(
     Ok(())
 }
 
-pub fn read(transaction: &ReadTransaction) -> Result<Result<Layout, Unknown>, redb::Error> {
+pub fn read(tables: &impl Tables) -> Result<Result<Layout, Unknown>, redb::Error> {
     let mut layout = Layout::default();
-    if let Some(table) = existing(transaction, FOLDERS)? {
+    if let Some(table) = tables.existing(FOLDERS)? {
         for entry in table.iter()? {
             let (_, folder) = entry?;
             let (id, name, code) = folder.value();
@@ -147,7 +147,7 @@ pub fn read(transaction: &ReadTransaction) -> Result<Result<Layout, Unknown>, re
             });
         }
     }
-    if let Some(table) = existing(transaction, FILED)? {
+    if let Some(table) = tables.existing(FILED)? {
         for entry in table.iter()? {
             let (profile, folder) = entry?;
             layout
@@ -155,12 +155,12 @@ pub fn read(transaction: &ReadTransaction) -> Result<Result<Layout, Unknown>, re
                 .insert(profile_id(profile.value()), FolderId(folder.value()));
         }
     }
-    if let Some(table) = existing(transaction, PINNED)? {
+    if let Some(table) = tables.existing(PINNED)? {
         for entry in table.iter()? {
             layout.pinned.push(profile_id(entry?.1.value()));
         }
     }
-    if let Some(table) = existing(transaction, USES)? {
+    if let Some(table) = tables.existing(USES)? {
         for entry in table.iter()? {
             let (profile, used) = entry?;
             let (seconds, nanoseconds, count) = used.value();
@@ -175,9 +175,9 @@ pub fn read(transaction: &ReadTransaction) -> Result<Result<Layout, Unknown>, re
                 .insert(profile_id(profile.value()), Use { last, count });
         }
     }
-    layout.rules = read_sites(transaction, RULES)?;
-    layout.last_opened = read_sites(transaction, LAST_OPENED)?;
-    if let Some(table) = existing(transaction, NAMES)? {
+    layout.rules = read_sites(tables, RULES)?;
+    layout.last_opened = read_sites(tables, LAST_OPENED)?;
+    if let Some(table) = tables.existing(NAMES)? {
         for entry in table.iter()? {
             let (_, named) = entry?;
             let (data_dir, selector, name) = named.value();
@@ -207,10 +207,10 @@ fn stored_sites(sites: &[Site]) -> Result<Vec<StoredSite<'_>>, EditError> {
 }
 
 fn read_sites(
-    transaction: &ReadTransaction,
+    tables: &impl Tables,
     definition: TableDefinition<u64, StoredSite>,
 ) -> Result<Vec<Site>, redb::Error> {
-    let Some(table) = existing(transaction, definition)? else {
+    let Some(table) = tables.existing(definition)? else {
         return Ok(Vec::new());
     };
     table

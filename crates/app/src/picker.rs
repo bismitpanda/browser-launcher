@@ -14,12 +14,12 @@ use std::{iter, mem};
 use browser_launcher_core::catalog::{Profile, ProfileId};
 use browser_launcher_core::instance::{ClaimError, Holder, Request, Requests};
 use browser_launcher_core::launch::Link;
-use browser_launcher_core::layout::{FolderIcon, Layout};
+use browser_launcher_core::layout::{FolderIcon, FolderId, Layout};
 use browser_launcher_core::session::{
     Answered, Asking, Delivered, Filter, Session, Shown, Ticket, View, default_selection, kept,
     numbered, view,
 };
-use browser_launcher_core::settings::{SettingsEdit, Spacing, Theme, WorkMark};
+use browser_launcher_core::settings::{BrowserId, SettingsEdit, Spacing, Theme, WorkMark};
 use browser_launcher_core::window::{Activations, Controls, Frame, SETTLING, Settle, settle};
 use browser_launcher_platform::{SystemBrowsers, SystemDirectories, SystemStarter, controls};
 use gpui_kit::assets::IconName;
@@ -53,11 +53,11 @@ use crate::filter_row::{
     pinned_away, revealed_at, room as filter_room, surviving,
 };
 use crate::first_run::{ADD_BY_HAND, Page as FirstRun, ReasonRow, first_run};
-use crate::focus::wholly_inside;
+use crate::focus::{after_removal, wholly_inside};
 use crate::folders::{Room, chooser_top, filed_count, profile_count};
 use crate::folders_view::{
-    self, Chooser, FolderForm, IconFor, Placed as ChooserPlace, Shelf, chooser_height,
-    chooser_layer, counter,
+    self, Chooser, FolderForm, IconFor, NEW_FOLDER_ICON, Placed as ChooserPlace, Shelf,
+    chooser_height, chooser_layer, counter, folder_icon_button, rename_button,
 };
 use crate::fonts::{FAMILY, FontError};
 use crate::footer::{ALWAYS, Detail, Hints, MORE, PRIVATE, footer};
@@ -96,8 +96,8 @@ use crate::progress::{
 };
 use crate::reading::{Reach, Unread, unread as unread_reason};
 use crate::settings_view::{
-    self, Added, Draw, Facts, Group, Named, PathField, Rule, Said, Sample, SettingsForm,
-    settings_view,
+    self, ADD_BROWSER, Added, Draw, Facts, Group, Named, PathField, Rule, Said, Sample,
+    SettingsForm, settings_view,
 };
 use crate::text::{clipped, label, shown as cleaned};
 use crate::tile::{Face, Handlers, Look, Name, TileSize, name_lines, name_room, tile};
@@ -370,6 +370,7 @@ impl Picker {
             }
             if picker.activations.refreshes(window.is_window_active()) {
                 picker.read(cx);
+                picker.read_store_again(window, cx);
             }
         });
         let closed = cx.on_release(|picker, _| {
@@ -484,6 +485,10 @@ impl Picker {
             Request::Refused(refusal) => {
                 self.events.refused = Some(handed_refusal(refusal));
                 Answer::Forward
+            }
+            Request::Changed => {
+                self.store_changed(cx);
+                return Answer::Quiet;
             }
         };
         if answer == Answer::Forward {
@@ -625,7 +630,7 @@ impl Picker {
         }
         let waiting = iter::from_fn(|| self.requests.take()).filter_map(|request| match request {
             Request::Open(link) => Some(link),
-            Request::Show | Request::Refused(_) => None,
+            Request::Show | Request::Refused(_) | Request::Changed => None,
         });
         let links: Vec<Link> = mem::take(&mut self.holding)
             .into_iter()
@@ -731,6 +736,104 @@ impl Picker {
     fn read(&mut self, cx: &Context<Self>) {
         self.session.reread();
         self.ask(cx);
+    }
+
+    fn store_changed(&self, cx: &Context<Self>) {
+        let window = self.window;
+        cx.spawn(async move |picker, cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    picker
+                        .update(cx, |picker, cx| picker.read_store_again(window, cx))
+                        .ok();
+                })
+                .ok();
+        })
+        .detach();
+    }
+
+    fn read_store_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let theme = self.session.settings().theme;
+        let folders: Vec<FolderId> = self
+            .session
+            .layout()
+            .folders
+            .iter()
+            .map(|folder| folder.id)
+            .collect();
+        let added: Vec<BrowserId> = self
+            .session
+            .settings()
+            .added
+            .iter()
+            .map(|added| added.id)
+            .collect();
+        let shown = self.session.read_store_again();
+        self.ask(cx);
+        if shown == Shown::Unchanged {
+            return;
+        }
+        let chosen = self.session.settings().theme;
+        if chosen != theme {
+            theme::apply(chosen, typeface(&self.setbacks), window, cx);
+        }
+        self.keep_what_remains(&folders, &added);
+        window.refresh();
+        cx.notify();
+    }
+
+    fn keep_what_remains(&mut self, folders_before: &[FolderId], added_before: &[BrowserId]) {
+        let layout = self.session.layout();
+        let gone = |folder: FolderId| layout.folder(folder).is_none();
+        let in_its_place = |folder: FolderId, control: fn(FolderId) -> String| {
+            let position = folders_before
+                .iter()
+                .position(|before| *before == folder)
+                .unwrap_or_default();
+            after_removal(position, layout.folders.len())
+                .and_then(|next| layout.folders.get(next))
+                .map_or_else(|| NEW_FOLDER_ICON.to_owned(), |next| control(next.id))
+        };
+        if let Some(folder) = self.folders.renaming.filter(|folder| gone(*folder)) {
+            self.folders.renaming = None;
+            self.folders.rename_refusal = None;
+            self.claim = Some(in_its_place(folder, rename_button));
+        }
+        if let Some(Chooser {
+            target: IconFor::Folder(folder),
+            ..
+        }) = self.chooser
+            && gone(folder)
+        {
+            self.chooser = None;
+            self.claim = Some(in_its_place(folder, folder_icon_button));
+        }
+        let added = &self.session.settings().added;
+        if let Some(browser) = self
+            .settings
+            .icon_menu
+            .filter(|browser| !added.iter().any(|kept| kept.id == *browser))
+        {
+            self.settings.icon_menu = None;
+            let position = added_before
+                .iter()
+                .position(|before| *before == browser)
+                .unwrap_or_default();
+            self.claim = Some(
+                after_removal(position, added.len())
+                    .and_then(|next| added.get(next))
+                    .map_or_else(
+                        || ADD_BROWSER.to_owned(),
+                        |next| settings_view::browser_icon_button(next.id),
+                    ),
+            );
+        }
+        if let Some(menu) = &self.menu {
+            let rebuilt = self.menu_for(menu.profile.clone(), menu.at, menu.leftward);
+            if rebuilt.lines != menu.lines {
+                self.menu = Some(rebuilt);
+            }
+        }
     }
 
     fn ask(&mut self, cx: &Context<Self>) {
@@ -2545,7 +2648,7 @@ impl Picker {
             unreadable: self
                 .session
                 .store_failure()
-                .map(|failure| unreadable(failure)),
+                .map(|failure| unreadable(failure, self.session.store_stopped())),
             reading: progress,
             slow,
             unread: failures

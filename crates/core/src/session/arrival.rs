@@ -75,10 +75,20 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
             held: false,
         })
     }
+}
 
+impl<D, I, S> Session<D, I, S>
+where
+    D: Directories + Send + Sync + 'static,
+    I: InstalledBrowsers,
+    S: Starter,
+{
     pub fn arrive(&mut self, opening: &mut Opening, request: Request, at: SystemTime) {
-        opening.arrived = true;
         match request {
+            Request::Changed => {
+                self.read_store_again();
+                return;
+            }
             Request::Show => opening.window = true,
             Request::Refused(refusal) => {
                 opening.window = true;
@@ -92,15 +102,9 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
                 }
             },
         }
+        opening.arrived = true;
     }
-}
 
-impl<D, I, S> Session<D, I, S>
-where
-    D: Directories + Send + Sync + 'static,
-    I: InstalledBrowsers,
-    S: Starter,
-{
     pub fn start_unasked(
         &mut self,
         link: &Link,

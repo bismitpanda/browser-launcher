@@ -175,7 +175,6 @@ fn store_path(error: &StoreError) -> Option<&Path> {
         | StoreError::NewerVersion { path, .. }
         | StoreError::NoMigration { path, .. }
         | StoreError::MigrationFailed { path, .. }
-        | StoreError::Unswappable { path, .. }
         | StoreError::UnknownVersion { path, .. }
         | StoreError::InUse { path }
         | StoreError::FileSystem { path, .. }

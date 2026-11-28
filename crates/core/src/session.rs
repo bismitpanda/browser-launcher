@@ -6,7 +6,7 @@ mod selection;
 mod tests;
 mod view;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -99,6 +99,7 @@ pub struct Session<D, I, S> {
     browsers: Vec<Browser>,
     described: Vec<Vec<String>>,
     read_whole: BTreeSet<PathBuf>,
+    unsettled: BTreeMap<PathBuf, Ticket>,
     dropped_rules: Vec<Site>,
     removed: Removed,
 }
@@ -138,6 +139,7 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
             browsers: Vec::new(),
             described: Vec::new(),
             read_whole: BTreeSet::new(),
+            unsettled: BTreeMap::new(),
             dropped_rules: Vec::new(),
             removed: Removed::default(),
         }
@@ -186,6 +188,11 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
     #[must_use]
     pub const fn store_failure(&self) -> Option<&Arc<StoreError>> {
         self.store.failure()
+    }
+
+    #[must_use]
+    pub const fn store_stopped(&self) -> bool {
+        self.store.stopped()
     }
 
     #[must_use]
@@ -278,7 +285,7 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
                     continue;
                 }
                 profiles.extend(folder.profiles.iter().cloned());
-                if folder.whole {
+                if folder.whole && !self.unsettled.contains_key(&folder.data_dir) {
                     read_whole.insert(folder.data_dir.clone());
                 }
             }
@@ -309,35 +316,74 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
         self.browsers = browsers;
         self.described = described;
         self.read_whole = read_whole;
+        self.reconcile_store();
+        shown
+    }
+
+    fn reconcile_store(&mut self) {
         let ruled = self.store.layout().rules.clone();
         self.store.reconcile(&self.catalog(), &self.read_whole);
         let kept = &self.store.layout().rules;
-        self.dropped_rules
-            .extend(ruled.into_iter().filter(|rule| !kept.contains(rule)));
-        shown
+        let dropped: Vec<Site> = ruled
+            .into_iter()
+            .filter(|rule| !kept.contains(rule) && !self.dropped_rules.contains(rule))
+            .collect();
+        self.dropped_rules.extend(dropped);
     }
 
     pub fn edit_layout(&mut self, edit: &Edit) -> Result<(), SessionError> {
         let catalog = self.catalog();
-        self.store.edit_layout(edit, &catalog, &self.read_whole)?;
+        let edited = self
+            .store
+            .edit_layout(edit, &catalog, &self.read_whole)
+            .map(drop);
+        self.unsettle_unseen();
+        edited?;
         self.show_names();
         Ok(())
+    }
+
+    fn unsettle_unseen(&mut self) {
+        let after = Ticket(self.tickets + 1);
+        let unread: Vec<PathBuf> = self
+            .store
+            .take_unseen()
+            .into_iter()
+            .filter(|profile| !self.positions.contains_key(profile))
+            .map(|profile| profile.data_dir)
+            .collect();
+        for data_dir in unread {
+            self.read_whole.remove(&data_dir);
+            self.unsettled.insert(data_dir, after);
+        }
+    }
+
+    fn unsettled_idle(&self) -> bool {
+        self.unsettled.keys().any(|data_dir| {
+            self.shelves
+                .iter()
+                .any(|held| held.asked.is_none() && held.holds(data_dir))
+        })
     }
 
     pub fn delete_folder(&mut self, folder: FolderId) -> Result<DeletedFolder, SessionError> {
         let catalog = self.catalog();
         let deleted =
             self.store
-                .delete_folder(folder, &self.removed.folders, &catalog, &self.read_whole)?;
+                .delete_folder(folder, &self.removed.folders, &catalog, &self.read_whole);
+        self.unsettle_unseen();
+        let deleted = deleted?;
         self.removed.folders = deleted.order().clone();
         Ok(deleted)
     }
 
     pub fn remove_rule(&mut self, host: &Host) -> Result<RemovedRule, SessionError> {
         let catalog = self.catalog();
-        let removed =
-            self.store
-                .remove_rule(host, &self.removed.rules, &catalog, &self.read_whole)?;
+        let removed = self
+            .store
+            .remove_rule(host, &self.removed.rules, &catalog, &self.read_whole);
+        self.unsettle_unseen();
+        let removed = removed?;
         self.removed.rules = removed.order().clone();
         Ok(removed)
     }
@@ -364,7 +410,9 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
             &self.removed.names,
             &catalog,
             &self.read_whole,
-        )?;
+        );
+        self.unsettle_unseen();
+        let naming = naming?;
         if let Naming::Cleared(dropped) | Naming::MatchesBrowser(dropped) = &naming {
             self.removed.names = dropped.order().clone();
         }
@@ -399,6 +447,7 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
             .edit_layout(&record, &catalog, &self.read_whole)
             .err()
             .filter(|error| !matches!(error, EditError::Unavailable(_)));
+        self.unsettle_unseen();
         Ok(Launched { unrecorded })
     }
 
@@ -460,6 +509,13 @@ where
                     return Shown::Unchanged;
                 };
                 held.asked = None;
+                self.unsettled.retain(|data_dir, after| {
+                    answered.ticket < *after
+                        || !got
+                            .folders
+                            .iter()
+                            .any(|folder| folder.data_dir == *data_dir)
+                });
                 held.answer = Some(got);
                 self.gather()
             }
@@ -535,6 +591,32 @@ where
         self.removed.browsers = removed.order().clone();
         self.shelve(Asked::New);
         Ok(removed)
+    }
+
+    pub fn read_store_again(&mut self) -> Shown {
+        let layout = self.store.layout().clone();
+        let settings = self.store.settings().clone();
+        let failure = self.store.failure().cloned();
+        self.store.read_again();
+        self.unsettle_unseen();
+        if self.unsettled_idle() {
+            self.shelve(Asked::Idle);
+        } else if self.store.settings().added == settings.added {
+            self.show_names();
+            self.reconcile_store();
+        } else {
+            self.shelve(Asked::New);
+        }
+        let same_failure = match (&failure, self.store.failure()) {
+            (None, None) => true,
+            (Some(before), Some(after)) => Arc::ptr_eq(before, after),
+            _ => false,
+        };
+        if same_failure && *self.store.layout() == layout && *self.store.settings() == settings {
+            Shown::Unchanged
+        } else {
+            Shown::Changed
+        }
     }
 }
 

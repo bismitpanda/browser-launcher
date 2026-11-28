@@ -1,13 +1,13 @@
 # Store
 
-The launcher's one database: what it holds, how it is opened without ever being written over, the version it is stamped with and how an older one is migrated, the failure it keeps, its tables, the layout and the settings with their edits, the record of use and of sites, and reconciling. Paths are relative to the repository root.
+The launcher's one database: what it holds, how two programs share it, how it is opened without ever being written over, the version it is stamped with and how an older one is migrated, the failure it keeps, its tables, the layout and the settings with their edits, the record of use and of sites, and reconciling. Paths are relative to the repository root.
 Where the launcher's folder is lies in [browsers.md](browsers.md), the other file in that folder in [instance.md](instance.md), how edits and launches reach the store in [session.md](session.md), what a link's host is in [launch.md](launch.md); see also [AGENTS.md](../AGENTS.md).
 
 ## Code map
 
 | Concern            | Where                                                                                                                                                                                                                                 |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Opening and saving | `crates/core/src/store.rs` → `Store`, `StoreError`, `EditError`, `open_database`, `check`, `upgrade`, `Upgrade`, `compatible`, `uncopyable`, `load`, `change_layout`, `name_profile`, `save`, `VERSION`, `DATABASE_FILE`                              |
+| Opening and saving | `crates/core/src/store.rs` → `Store`, `StoreError`, `EditError`, `open_database`, `checked_copy`, `header`, `check`, `migrate`, `upgrade`, `compatible`, `uncopyable`, `open_failure`, `load`, `judged_in`, `edit_in`, `written`, `Part`, `Tables`, `change_layout`, `named_in`, `Store::read_again`, `Store::take_unseen`, `Store::stopped`, `VERSION`, `DATABASE_FILE`, `COPY_ATTEMPTS` |
 | Migrations         | `crates/core/src/store/migration.rs` → `MIGRATIONS`, `Migration`, `Line`, `steps`                                                                                                                                                     |
 | Layout tables      | `crates/core/src/store/layout_tables.rs` → `FOLDERS`, `FILED`, `PINNED`, `USES`, `RULES`, `LAST_OPENED`, `NAMES`, `encode`, `write_folders`, `key`                                                                                             |
 | Settings tables    | `crates/core/src/store/settings_tables.rs` → `THEME`, `CLOSE_AFTER_LAUNCH`, `WINDOW`, `ADDED`, `ADDED_ICONS`, `WORK_MARK`, `SPACING`, `encode`                                                                                        |
@@ -23,22 +23,29 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
   - The arrangement: the folders and their icons, filings, pins, each profile's use, the site rules, the profile last used for each site and the names the person gave profiles.
   - The settings: the theme, closing after a start, the mark on managed profiles, the window's geometry and the browsers added by hand with the path of each one's icon.
   - No TOML or JSON file holds launcher state, and no configuration file is read; the only other file kept in that folder is the single-instance claim ([instance.md](instance.md)).
+- **The database is shared: every open of the real file is in redb's `ConcurrencyMode::MultiWriter`**, so the window and another program have it open at once.
+  - redb lets one write transaction be open at a time across every process, which is what makes an edit exact; every commit in this mode is two-phase, two flushes where the default makes one.
+  - A program holding the file in another mode, such as a launcher from before the file was shared, or one speaking another generation of redb's locking protocol, makes the open fail as `InUse` (`open_failure`).
 - **The real file is opened only after a copy of it is accepted**, which is how a database that fails to open stays untouched ([AGENTS.md](../AGENTS.md) invariants). Opening a `redb` file writes to it and can panic on damaged pages, so `open_database` checks a copy first:
   - the file is copied into a scratch folder named `.checking…` inside the launcher's own private folder ([instance.md](instance.md)), never the system's temporary folder, so the copy is as private as the file and lives only while the database is opened;
-  - the copy is opened with redb's integrity check, its version is judged once (`upgrade`), any migration runs on it, and it is read whole (`check`); the real file is opened only once its version and contents are accepted;
+  - the copy is opened with redb's integrity check, its version is judged (`upgrade`), any migration runs on it, and it is read whole (`check`); the real file is opened only once its version and contents are accepted;
   - a database left unclean by a crash is repaired by that real open, after it was accepted;
   - a launcher folder that cannot hold the scratch folder is its own failure (`Uncheckable`), and the scratch folder is removed whatever happens (`scratch_in`);
-  - a missing file is a fresh database; a file that cannot be copied is told apart as held open by another launcher (`InUse`) or as the file system's refusal (`uncopyable`).
+  - a missing file is a fresh database; a file that cannot be copied is told apart as held open by a program that does not share it (`InUse`) or as the file system's refusal (`uncopyable`).
+- **A copy taken while another program commits is taken again, and the check itself is never relaxed** (`checked_copy`).
+  - The copy is plain file reads that hold no redb lock, so a commit landing during it can leave the copy with the header of one commit and pages a later commit reused: a torn copy the integrity check refuses although the real file is sound.
+  - Every commit rewrites the header, the first `HEADER_BYTES` of the file, which hold both commit slots. A copy the check refuses is taken again, after `BETWEEN_COPIES`, only when those bytes differ before and after it, at most `COPY_ATTEMPTS` times; the last refusal stands.
+  - A file no program is writing keeps its header, so a damaged one is refused at its first copy. A copy the check accepts passed the full checksum walk of a commit slot, so it is a whole commit even when taken during others.
 - **The database's version follows semantic versioning** (`compatible`); each write stamps it with the running launcher's version, the workspace's.
+- **Every read of the database judges the stamp first** (`judged_in`): the open, each edit's transactions and each re-read.
   - A database with no stamp is one no edit ever wrote, and is read as the current layout.
 - **A database the version check refuses is migrated only when it is older than the running launcher** (`upgrade`): one written by a newer launcher is refused (`NewerVersion`), and which of two versions is older is the `semver` crate's order.
   - The walk (`steps`) starts at the database's `Line`, the part of its version the caret rule holds fixed, takes the migration whose `from` is that line, moves to its `to`, and stops at the running launcher's line; a migration before the database's line never runs.
   - A missing step, migrations that lead back to a line already walked, or a database on the running launcher's own line is refused (`NoMigration`): zero steps never turn the check's refusal into an open.
-- **A migration runs once, on the checked copy, and the migrated copy replaces the real file**: its steps and the new stamp run in one write transaction (`Upgrade::apply`), the copy is read whole and closed, then renamed over the real file, which is opened only after that.
-  - The scratch folder is inside the launcher's folder, so the rename is one atomic step on one file system: a launcher stopped at any point leaves the old file or the migrated one, never part of each.
-  - A step that fails (`MigrationFailed`), a result this version cannot read, or a rename that fails (`Unswappable`) leaves the real file's bytes as they were.
-  - The migrated file keeps the permissions `fs::copy` carried from the real file to the copy; the copy is closed before the rename, so the open that follows finds no lock held on the file.
-  - The swap relies on one launcher having the database, which the single-instance claim provides; [instance.md](instance.md) holds the two ways that can fail.
+- **A migration is rehearsed on the checked copy, then runs on the real file in one write transaction** (`migrate`, the same function for both).
+  - Inside that transaction the stamp is read again: one another program has brought up to date meanwhile is left alone, so two launchers starting at once on an old database migrate it once.
+  - The steps and the new stamp run, then the layout and the settings are read through the same transaction before it commits, so a step that fails (`MigrationFailed`) or a result this version cannot read leaves the file's contents as they were, on the copy and on the real file alike.
+  - A program that already has the file open meets the new stamp at its next read and stops, as below.
 - **A migration is a module under `crates/core/src/store/migration/` named for the line it starts from, such as `from_0_4`**, exporting one constant `MIGRATION` built with `Migration::new`.
   - It reads the old tables through table definitions of its own, since `layout_tables` and `settings_tables` describe the running version's tables only.
   - `MIGRATIONS` lists every such constant and is the record of them; it is empty, since no released version has broken the database.
@@ -46,9 +53,16 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
 - **Each way an open fails is its own case of `StoreError`**, because the person fixes each differently.
 - **A value this version does not know fails the open**: a stamp that is not a version, a folder icon or theme code with no case, or a time of use this system cannot hold is refused rather than read as a default and later written over.
 - **A failure is kept, and the launcher still runs**: the layout and settings read as their defaults, the window shows the failure, and every edit is refused with it (`EditError::Unavailable`).
-- **An edit is one pure step that yields the new value or a refusal, then one write transaction** (`change_layout`, `save`).
-  - An edit whose result equals what is kept writes nothing; a refusal or a failed write leaves the value in memory as it was.
+- **A program that finds, after it opened, a stamp its own start would refuse, or a value it does not know, stops editing** (`State::Stopped`, `Store::stopped`).
+  - It keeps that failure, `NewerVersion` for a database a newer launcher wrote, refuses every edit with it and keeps showing what it last read; the window says so and asks the person to close and reopen the launcher ([window.md](window.md)). It does not restart itself.
+- **An edit is one pure step applied to what the database holds, never to the copy in memory** (`edit_in`, `change_layout`); the copy in memory is for drawing, and is set from the edit's result.
+  - The step first runs on a read transaction. A refusal or a result equal to what is held ends the edit there, and nothing is written.
+  - A change opens a write transaction, reads and judges again, runs the step again on what it reads, writes and commits (`written`): no other program commits in between, so no edit of either is lost, and an edit another program has made impossible is refused with its own error.
+  - The read transaction comes first because an aborted write transaction leaves the library's own bookkeeping committed when the file closes, so an edit that changes nothing would still change the file; a program that only reads leaves it as it was.
+  - Tests reach the moment between the two transactions through `edit_layout_with` and `edit_settings_with`, which run a function there, as `Store::open_with` takes the copy.
+  - A failure of the database library while editing refuses that edit (`EditError::Write`); a refusal or a failed write leaves the value in memory as it was.
   - A write rewrites the whole tables it owns and stamps the running version; the tables are typed `redb` tables, never a serialised document.
+- **`Store::read_again` reads the layout and the settings again in one read transaction**, judged as above, and writes nothing.
 - **A profile is kept as the text pair of its `ProfileId`** (`key`): an edit naming a profile whose folder or key is not Unicode is refused (`ProfileNotUnicode`) and never stored lossily, and so is a hand-added browser's path (`PathNotUnicode`).
   - A time of use is kept as seconds and nanoseconds since 1970; a time before 1970 is refused (`BeforeEpoch`).
 - **A layout edit naming a profile is refused unless the catalog holds it** (`LayoutError::NoSuchProfile`).
@@ -73,7 +87,7 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
   - A name equal to the browser's own after trimming keeps no name (`Naming::MatchesBrowser`), a blank one drops the name the profile had (`Naming::Cleared`), and the name it already has changes nothing; the comparison keeps case.
   - Dropping gives back a `DroppedName` that restores the name at its place (`Edit::RestoreName`), refused while the profile has another name of its own (`RenamedSince`) or once it left the catalog (`NoSuchProfile`).
   - A database with no `NAMES` table holds no name of its own, so one written before the table existed opens as it was.
-  - A name that has come to equal the browser's own for a profile shown, by the browser renaming the profile or an Undo, is dropped in memory after every refresh and layout edit (`without_browsers_names`, `Store::forget_browsers_names`) and leaves the file with the next layout edit, as reconciling does.
+  - A name that has come to equal the browser's own for a profile shown, by the browser renaming the profile or an Undo, is dropped in memory after every refresh and layout edit (`without_browsers_names`, `Store::forget_browsers_names`) and leaves the file with the next layout edit, as reconciling does; the store keeps the profiles last shown for that.
 - **The profile last used for a host is kept for the `HOSTS_REMEMBERED` most recently opened hosts**, most recent first; a host opened again moves first, and the least recent beyond the bound is dropped.
   - It is a record of the hosts the person opened, so it lives only in the launcher's own database and nothing else reads it.
 - **Each refusal of a browser added by hand is its own case of `SettingsError`**, because the person fixes each differently; its data folder is judged by `data_dir_family` ([browsers.md](browsers.md)).
@@ -86,11 +100,16 @@ Where the launcher's folder is lies in [browsers.md](browsers.md), the other fil
 - **Reconciling keeps every key whose data folder was not read whole in this refresh** (the invariant is in [AGENTS.md](../AGENTS.md)), and drops a filed entry whose folder is gone (`reconcile`).
   - It covers every record that names a profile: pins, filings, uses, rules, the profile last used for each host and names of their own.
   - A profile list that could not be read, followed by any edit, would otherwise erase that browser's pins and folders. A key can outlive its browser in the database; the view shows only catalog profiles.
-  - Reconciling runs in memory on each refresh (`Store::reconcile`), and every layout edit reconciles before it applies (`change_layout`), so the dropped keys leave the file with the next layout edit that changes the layout.
+  - Reconciling runs in memory on each refresh (`Store::reconcile`), and every layout edit reconciles what the database holds before it applies (`change_layout`), so the dropped keys leave the file with the next layout edit that changes the layout.
+- **A layout edit never drops a key for a profile the store has not read in the database before**: another program may have written it for a profile made after this program last read its browser, so the store's catalog cannot judge it.
+  - The store keeps every profile its reads have named (`named_in`); a profile named in what an edit reads and not among them is kept whatever the catalog says, and is handed to the session once (`Store::take_unseen`), as is one a re-read finds.
+  - The session then holds that profile's data folder out of the folders read whole until an answer asked after it arrives ([session.md](session.md)), so a later edit keeps the key until a fresh read of the folder shows the profile or shows it gone.
 
 ## Deliberate limits
 
-- **No test makes a write or the rename of a migrated copy fail**, so a failed write or rename leaving the file as it was rests on reading `save`, the edit functions and `open_database`.
-- **Whether Windows copies a database another launcher holds open is unconfirmed, and only CI runs it.**
-  - The database library opens its file with the standard library's sharing and locks single bytes far past the data, so the copy may succeed there as on Linux.
-  - Where the copy fails, `uncopyable` reports `InUse`; where it succeeds, the open that follows does (`open_failure`).
+- **No test makes a write or a commit fail**, so a failed write leaving the file as it was rests on reading `edit_in` and `migrate`.
+- **A torn copy is tested through a copy function the test supplies** (`Store::open_with`); a copy torn by a commit of another process is not reproduced.
+- **How Windows copies a database another program holds open is unconfirmed, and only CI runs it.**
+  - redb's range locks are mandatory there, and a writer holds the header bytes exclusively while it writes them, so a copy taken then fails; the header read beside it fails too and the copy is taken again.
+  - A copy that fails under the brief exclusive hold a write transaction takes when it begins, with the header unchanged, is reported as the file system's refusal (`FileSystem`).
+- **An edit takes about twice as long as with one program alone**, from the two-phase commit: about 1 ms against 0.5 ms for a pin on an NVMe disk.

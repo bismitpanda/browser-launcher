@@ -12,7 +12,7 @@ use proptest::prelude::*;
 
 use super::{
     CLAIM_FILE, Claim, ClaimError, Holder, LONGEST_LINE, LONGEST_REQUEST, REPLY_WAIT, Refusal,
-    Request, Requests, claim,
+    Request, Requests, claim, tell_changed,
 };
 use crate::fixture::{Unguarded, launcher_at};
 use crate::installed::Identifier;
@@ -747,4 +747,89 @@ fn requests_pushed_before_the_window_waits_are_taken_one_at_a_time_without_waiti
         ]
     );
     assert_eq!(woken.0.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn the_request_telling_of_a_change_is_the_line_changed() {
+    assert_eq!(Request::Changed.line(), "changed");
+}
+
+#[test]
+fn the_line_changed_is_read_as_the_request_telling_of_a_change() {
+    assert_eq!(Request::read("changed"), Some(Request::Changed));
+}
+
+#[test]
+fn a_line_of_the_word_changed_and_more_is_no_request() {
+    assert_eq!(Request::read("changed theme"), None);
+}
+
+fn holding_into(launcher_dir: &Path) -> (Holder, Arc<Requests>) {
+    let requests = Arc::new(Requests::default());
+    let pushing = Arc::clone(&requests);
+    match claim(
+        &launcher_at(launcher_dir),
+        &Unguarded,
+        &Request::Show,
+        move |request| pushing.push(request),
+    ) {
+        Claim::Holding(holder) => (holder, requests),
+        other => panic!("the first claimant does not hold the role: {other:?}"),
+    }
+}
+
+fn queued_within(requests: &Requests, wait: Duration) -> Option<Request> {
+    let deadline = Instant::now() + wait;
+    loop {
+        if let Some(request) = requests.take() {
+            return Some(request);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn telling_of_a_change_reaches_the_queue_of_the_launcher_holding_the_window() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (_holder, requests) = holding_into(launcher_dir.path());
+
+    let told = tell_changed(&launcher_at(launcher_dir.path()));
+
+    assert_eq!(
+        (told, queued_within(&requests, REPLY_WAIT * 5)),
+        (true, Some(Request::Changed))
+    );
+}
+
+#[test]
+fn telling_of_a_change_with_no_launcher_holding_the_window_does_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let launcher_dir = root.path().join("wren").join("browser-launcher");
+
+    let told = tell_changed(&launcher_at(&launcher_dir));
+
+    assert_eq!((told, launcher_dir.exists()), (false, false));
+}
+
+#[test]
+fn a_change_line_without_the_claims_token_gets_no_reply_and_does_not_reach_the_queue() {
+    let launcher_dir = tempfile::tempdir().unwrap();
+    let (_holder, requests) = holding_into(launcher_dir.path());
+    let port = named_port(launcher_dir.path());
+
+    let replies: Vec<String> = [
+        format!("{INVENTED_TOKEN} changed\n"),
+        "changed\n".to_owned(),
+    ]
+    .iter()
+    .map(|line| said_back(port, line))
+    .collect();
+
+    assert_eq!(
+        (replies, queued_within(&requests, REPLY_WAIT)),
+        (vec![String::new(), String::new()], None)
+    );
 }

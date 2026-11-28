@@ -37,6 +37,12 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
   - `still_reading` lists the shelves waiting for an answer, with the browser, the ticket and whether an earlier answer shows; `finding` tells the browsers being found and whether they were found before; `nothing_answered` says no shelf has an answer yet.
   - `position` gives a profile's place among the profiles shown, kept with them, so the grid carries a tile's place rather than looking for it.
 - **A refresh writes nothing.** It reconciles the layout in memory after every answer and reports whether what is shown changed (`Shown`); a folder not yet answered is not read whole, so reconciling keeps its keys ([store.md](store.md)).
+- **Reading the store again takes what the database holds now** (`Session::read_store_again`, `Store::read_again`), for a database another program has written: it names the profiles and reconciles as after an answer, keeps the rules that reconciling dropped once each, and writes nothing.
+  - When the browsers added by hand changed, each new one is asked for as after an edit that adds one, and a removed one's profiles leave.
+  - It reports `Shown::Changed` when the layout, the settings or the store's failure differ from before.
+- **A data folder holding a key another program wrote for a profile the catalog lacks is not read whole until it is read again** (`unsettle_unseen`, `unsettled`), so no edit drops that key before the browser's own list has been read after it ([store.md](store.md)).
+  - After every layout edit and every reading of the store, the profiles the store has not read before and the catalog lacks mark their folders with the next ticket; only an answer with that ticket or a later one, holding the folder, clears the mark (`Session::take`), so a read already under way when the profile was learned of does not.
+  - Reading the store again asks for every browser not being read while any marked folder belongs to a browser that is not being read (`unsettled_idle`), whether the mark is new or an edit made it earlier; a browser already being read keeps its folder marked until a later read answers.
   - What is shown is the profiles, the browsers and the text of each failure (`described`), so a failure that keeps its wording is no change, and another icon for a browser is one.
 - **Every change goes through the session, and a refused change leaves it as it was.**
   - A layout edit is checked against the current catalog and the folders read whole.

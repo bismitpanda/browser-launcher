@@ -1,13 +1,13 @@
 # Single instance and links
 
-How one launcher holds the window while a second start hands its request over: the claim file, the request lines and the fixed reply, how requests reach the window, what closes it, and how a link arrives from the command line or from the system. Paths are relative to the repository root.
+How one launcher holds the window while a second start hands its request over: the claim file, the request lines and the fixed reply, telling the window its database changed, how requests reach the window, what closes it, and how a link arrives from the command line or from the system. Paths are relative to the repository root.
 What a link may be is in [launch.md](launch.md), the window that shows it in [window.md](window.md), how each system hands a link to the launcher in [packaging.md](packaging.md); see also [AGENTS.md](../AGENTS.md).
 
 ## Code map
 
 | Concern            | Where                                                                                                                                                                               |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claim and requests | `crates/core/src/instance.rs` → `claim`, `Claim`, `ClaimError`, `Holder`, `Token`, `Request`, `Refusal`, `Requests`, `CLAIM_FILE`, `REPLY`, `LONGEST_REQUEST`, `LONGEST_LINE`, `REPLY_WAIT` |
+| Claim and requests | `crates/core/src/instance.rs` → `claim`, `tell_changed`, `Claim`, `ClaimError`, `Holder`, `Token`, `Request`, `Refusal`, `Requests`, `CLAIM_FILE`, `REPLY`, `LONGEST_REQUEST`, `LONGEST_LINE`, `REPLY_WAIT` |
 | Private folder     | `crates/core/src/locate.rs` → `Privacy`; `crates/platform/src/unix.rs` → `UnixPrivacy`; `crates/platform/src/windows.rs` → `WindowsPrivacy`                                     |
 | Command line       | `crates/app/src/link.rs` → `Arguments`, `arrival`, `Arrival`, `handed_over`, `closes_after_start`; `crates/app/src/notice.rs` → `refused_link`, `handed_refusal`                    |
 | Arriving link      | `crates/core/src/session/selection.rs` → `arriving`, `Arriving`; `crates/core/src/session/arrival.rs` → `deliver`, `arrive`, `start_unasked`, `Delivered`, `Asking`, `Unruled`, `Opening` |
@@ -31,10 +31,13 @@ What a link may be is in [launch.md](launch.md), the window that shows it in [wi
 - **A second start sends one request line and must read the launcher's fixed reply** (`REPLY`) within `REPLY_WAIT`; only then does it exit, with status 0.
   - Anything else (no file, a number that is no port, nothing listening, a program that is not the launcher on a reused port, no reply) and it takes the claim over and opens its own window.
 - **The holder serves each connection on a thread of its own**, so one idle connection cannot make a live holder look stale.
-- **A request is `show`, `open <link>` or `refused <case>`** (`Request`); a refused one carries a fixed case (`Refusal`) and no text from the command line or the connection.
+- **A request is `show`, `open <link>`, `refused <case>` or `changed`** (`Request`); a refused one carries a fixed case (`Refusal`) and no text from the command line or the connection.
+  - `changed` carries no data: it tells the holder that another program committed to the launcher's database ([store.md](store.md)). It is token-checked and answered with `REPLY` like the others.
+  - `tell_changed` is the sending side, for a program that edits the database: it sends `changed` to the holder the claim names, and does nothing, creating no file or folder, when there is no claim or no holder answers. It reports whether a holder answered.
   - The holder parses an `open` line through `Link` again; a line it does not read gets no reply.
   - `LONGEST_REQUEST` is the word `open` and the longest link, so every request a second start makes fits; the holder reads a line up to `LONGEST_LINE` and drops a longer one unanswered, and a reply is read up to `LONGEST_REPLY`.
 - **Requests reach the window through `Requests`**, a queue under a `Mutex` with the waker of the app's `answer` loop; a request the window must show raises and activates it (`Picker::answer` says which).
+  - On `changed` the window reads the arrangement and the settings again and redraws, without coming forward or taking focus (`Picker::store_changed`, [window.md](window.md)); before any window opens, the session reads them again and no window opens for it (`Session::arrive`), and a `changed` waiting when the application quits is dropped.
   - The kit's own channel is `#[doc(hidden)]`, so the queue is plain `std` and polled with `future::poll_fn`.
 - **Closing the window drops no accepted link.** Before the window closes, whether the person closes it or a start closes it, the holder stops answering and answers each request already waiting (`may_close`); one the window must show keeps it open, and otherwise the claim is released before the window is removed.
   - `Holder::release` deletes the file only while it still names this launcher's port.

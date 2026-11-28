@@ -7,14 +7,16 @@ mod tests;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::error::Error;
+use std::fs::File;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
-use std::{fs, io};
+use std::time::{Duration, SystemTime};
+use std::{fs, io, mem, thread};
 
 use redb::{
-    Builder, Database, DatabaseError, Key, ReadOnlyTable, ReadTransaction, ReadableDatabase,
-    ReadableTable, StorageError, TableDefinition, TableError, Value, WriteTransaction,
+    Builder, ConcurrencyMode, Database, DatabaseError, Key, ReadTransaction, ReadableDatabase,
+    ReadableTable, StorageError, TableDefinition, TableError, TableHandle, Value, WriteTransaction,
 };
 use semver::{Comparator, Op, Version, VersionReq};
 use tempfile::TempDir;
@@ -39,6 +41,17 @@ const DATABASE_FILE: &str = "launcher.redb";
 const SCRATCH_PREFIX: &str = ".checking";
 
 const VERSION: TableDefinition<(), &str> = TableDefinition::new("version");
+
+// NOTE: redb keeps both commit slots in the file's first 320 bytes, which every commit rewrites.
+const HEADER_BYTES: u64 = 320;
+
+const COPY_ATTEMPTS: usize = 5;
+
+const BETWEEN_COPIES: Duration = Duration::from_millis(20);
+
+type Copying<'a> = &'a mut dyn FnMut(&Path, &Path) -> io::Result<u64>;
+
+type Meanwhile<'a> = &'a mut dyn FnMut();
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -91,15 +104,6 @@ pub enum StoreError {
         source: Box<redb::Error>,
     },
     #[error(
-        "{} could not be replaced by its copy brought up to date for this version, so it is left as it was",
-        path.display()
-    )]
-    Unswappable {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
-    #[error(
         "{} is marked as written by a launcher version “{stamp}”, which is not a version number",
         path.display()
     )]
@@ -115,7 +119,7 @@ pub enum StoreError {
         #[source]
         source: semver::Error,
     },
-    #[error("{} is held open by another running launcher", path.display())]
+    #[error("{} is held open by another running launcher that does not share it", path.display())]
     InUse { path: PathBuf },
     #[error("The file system refuses access to {}", path.display())]
     FileSystem {
@@ -189,6 +193,7 @@ pub enum EditError {
 enum State {
     Open(Opened),
     Failed(Arc<StoreError>),
+    Stopped(Arc<StoreError>),
 }
 
 #[derive(Debug)]
@@ -202,7 +207,9 @@ impl State {
     fn open(&self) -> Result<&Opened, EditError> {
         match self {
             Self::Open(opened) => Ok(opened),
-            Self::Failed(failure) => Err(EditError::Unavailable(Arc::clone(failure))),
+            Self::Failed(failure) | Self::Stopped(failure) => {
+                Err(EditError::Unavailable(Arc::clone(failure)))
+            }
         }
     }
 }
@@ -213,6 +220,9 @@ pub struct Store {
     layout: Layout,
     settings: Settings,
     launcher_dir: Option<PathBuf>,
+    shown: Vec<Profile>,
+    known: BTreeSet<ProfileId>,
+    unseen: BTreeSet<ProfileId>,
 }
 
 impl Store {
@@ -221,9 +231,20 @@ impl Store {
     }
 
     fn open_as(directories: &impl Directories, running: &str, migrations: &[Migration]) -> Self {
+        Self::open_with(directories, running, migrations, &mut |from, to| {
+            fs::copy(from, to)
+        })
+    }
+
+    fn open_with(
+        directories: &impl Directories,
+        running: &str,
+        migrations: &[Migration],
+        copying: Copying<'_>,
+    ) -> Self {
         let (launcher_dir, opened) = match directories.launcher_dir() {
             Ok(launcher_dir) => {
-                let opened = open_database(&launcher_dir, running, migrations);
+                let opened = open_database(&launcher_dir, running, migrations, copying);
                 (Some(launcher_dir), opened)
             }
             Err(source) => (
@@ -236,15 +257,21 @@ impl Store {
         match opened {
             Ok((opened, Kept { layout, settings })) => Self {
                 state: State::Open(opened),
+                known: named_in(&layout),
                 layout,
                 settings,
                 launcher_dir,
+                shown: Vec::new(),
+                unseen: BTreeSet::new(),
             },
             Err(failure) => Self {
                 state: State::Failed(Arc::new(failure)),
                 layout: Layout::default(),
                 settings: Settings::default(),
                 launcher_dir,
+                shown: Vec::new(),
+                known: BTreeSet::new(),
+                unseen: BTreeSet::new(),
             },
         }
     }
@@ -268,8 +295,36 @@ impl Store {
     pub const fn failure(&self) -> Option<&Arc<StoreError>> {
         match &self.state {
             State::Open(_) => None,
-            State::Failed(failure) => Some(failure),
+            State::Failed(failure) | State::Stopped(failure) => Some(failure),
         }
+    }
+
+    #[must_use]
+    pub const fn stopped(&self) -> bool {
+        matches!(self.state, State::Stopped(_))
+    }
+
+    pub fn read_again(&mut self) {
+        let State::Open(opened) = &self.state else {
+            return;
+        };
+        match load(&opened.database, &opened.path, &opened.running) {
+            Ok(Kept { layout, settings }) => {
+                self.learn(named_in(&layout));
+                self.layout = layout;
+                self.settings = settings;
+            }
+            Err(failure) => self.state = State::Stopped(Arc::new(failure)),
+        }
+    }
+
+    pub fn take_unseen(&mut self) -> BTreeSet<ProfileId> {
+        mem::take(&mut self.unseen)
+    }
+
+    fn learn(&mut self, named: BTreeSet<ProfileId>) {
+        self.unseen.extend(named.difference(&self.known).cloned());
+        self.known.extend(named);
     }
 
     pub fn reconcile(&mut self, catalog: &BTreeSet<ProfileId>, read_whole: &BTreeSet<PathBuf>) {
@@ -278,6 +333,7 @@ impl Store {
 
     pub fn forget_browsers_names(&mut self, profiles: &[Profile]) {
         self.layout = without_browsers_names(&self.layout, profiles);
+        profiles.clone_into(&mut self.shown);
     }
 
     pub fn edit_layout(
@@ -286,7 +342,17 @@ impl Store {
         catalog: &BTreeSet<ProfileId>,
         read_whole: &BTreeSet<PathBuf>,
     ) -> Result<&Layout, EditError> {
-        self.change_layout(catalog, read_whole, |layout| {
+        self.edit_layout_with(edit, catalog, read_whole, &mut || ())
+    }
+
+    fn edit_layout_with(
+        &mut self,
+        edit: &Edit,
+        catalog: &BTreeSet<ProfileId>,
+        read_whole: &BTreeSet<PathBuf>,
+        meanwhile: Meanwhile<'_>,
+    ) -> Result<&Layout, EditError> {
+        self.change_layout(catalog, read_whole, meanwhile, |layout| {
             if let Some(profile) = edit.profile() {
                 layout_tables::key(profile).ok_or_else(|| EditError::ProfileNotUnicode {
                     profile: profile.clone(),
@@ -304,7 +370,7 @@ impl Store {
         catalog: &BTreeSet<ProfileId>,
         read_whole: &BTreeSet<PathBuf>,
     ) -> Result<DeletedFolder, EditError> {
-        self.change_layout(catalog, read_whole, |layout| {
+        self.change_layout(catalog, read_whole, &mut || (), |layout| {
             Ok(layout.deleting_after(folder, remembered)?)
         })
     }
@@ -316,7 +382,7 @@ impl Store {
         catalog: &BTreeSet<ProfileId>,
         read_whole: &BTreeSet<PathBuf>,
     ) -> Result<RemovedRule, EditError> {
-        self.change_layout(catalog, read_whole, |layout| {
+        self.change_layout(catalog, read_whole, &mut || (), |layout| {
             Ok(layout.removing_rule_after(host, remembered)?)
         })
     }
@@ -329,7 +395,7 @@ impl Store {
         catalog: &BTreeSet<ProfileId>,
         read_whole: &BTreeSet<PathBuf>,
     ) -> Result<Naming, EditError> {
-        self.change_layout(catalog, read_whole, |layout| {
+        self.change_layout(catalog, read_whole, &mut || (), |layout| {
             Ok(layout.naming(profile, typed, catalog, remembered)?)
         })
     }
@@ -338,28 +404,52 @@ impl Store {
         &mut self,
         catalog: &BTreeSet<ProfileId>,
         read_whole: &BTreeSet<PathBuf>,
-        step: impl FnOnce(&Layout) -> Result<(Layout, T), EditError>,
+        meanwhile: Meanwhile<'_>,
+        step: impl Fn(&Layout) -> Result<(Layout, T), EditError>,
     ) -> Result<T, EditError> {
-        let opened = self.state.open()?;
-        let reconciled = reconcile(&self.layout, catalog, read_whole);
-        let (edited, made) = step(&reconciled)?;
-        if edited != reconciled {
-            let encoded = layout_tables::encode(&edited)?;
-            save_edit(opened, |transaction| {
-                layout_tables::write(transaction, &encoded)
-            })?;
-        }
+        let (shown, known) = (&self.shown, &self.known);
+        let (edited, (made, held)) = edit_in(
+            &mut self.state,
+            |held: &Layout| {
+                let named = named_in(held);
+                let kept: BTreeSet<ProfileId> = catalog
+                    .iter()
+                    .chain(named.difference(known))
+                    .cloned()
+                    .collect();
+                let reconciled = without_browsers_names(&reconcile(held, &kept, read_whole), shown);
+                let (edited, made) = step(&reconciled)?;
+                Ok(Edited {
+                    changed: edited != reconciled,
+                    value: edited,
+                    made: (made, named),
+                })
+            },
+            meanwhile,
+        )?;
+        self.learn(held);
+        self.known.extend(named_in(&edited));
         self.layout = edited;
         Ok(made)
     }
 
     pub fn edit_settings(&mut self, edit: &SettingsEdit) -> Result<&Settings, EditError> {
-        self.change_settings(|settings| Ok((settings.apply(edit)?, ())))?;
+        self.edit_settings_with(edit, &mut || ())
+    }
+
+    fn edit_settings_with(
+        &mut self,
+        edit: &SettingsEdit,
+        meanwhile: Meanwhile<'_>,
+    ) -> Result<&Settings, EditError> {
+        self.change_settings(meanwhile, |settings| Ok((settings.apply(edit)?, ())))?;
         Ok(&self.settings)
     }
 
-    pub fn add_checked(&mut self, browser: CheckedBrowser) -> Result<&Settings, EditError> {
-        self.change_settings(|settings| Ok((settings.with_checked(browser), ())))?;
+    pub fn add_checked(&mut self, browser: &CheckedBrowser) -> Result<&Settings, EditError> {
+        self.change_settings(&mut || (), |settings| {
+            Ok((settings.with_checked(browser.clone()), ()))
+        })?;
         Ok(&self.settings)
     }
 
@@ -368,24 +458,28 @@ impl Store {
         browser: BrowserId,
         remembered: &Order<PathBuf>,
     ) -> Result<RemovedBrowser, EditError> {
-        self.change_settings(|settings| Ok(settings.removing(browser, remembered)?))
+        self.change_settings(&mut || (), |settings| {
+            Ok(settings.removing(browser, remembered)?)
+        })
     }
 
     fn change_settings<T>(
         &mut self,
-        step: impl FnOnce(&Settings) -> Result<(Settings, T), EditError>,
+        meanwhile: Meanwhile<'_>,
+        step: impl Fn(&Settings) -> Result<(Settings, T), EditError>,
     ) -> Result<T, EditError> {
-        let opened = self.state.open()?;
-        let (edited, made) = step(&self.settings)?;
-        if edited != self.settings {
-            let encoded =
-                settings_tables::encode(&edited).map_err(|path| EditError::PathNotUnicode {
-                    path: path.to_path_buf(),
-                })?;
-            save_edit(opened, |transaction| {
-                settings_tables::write(transaction, &encoded)
-            })?;
-        }
+        let (edited, made) = edit_in(
+            &mut self.state,
+            |held: &Settings| {
+                let (edited, made) = step(held)?;
+                Ok(Edited {
+                    changed: edited != *held,
+                    value: edited,
+                    made,
+                })
+            },
+            meanwhile,
+        )?;
         self.settings = edited;
         Ok(made)
     }
@@ -401,32 +495,182 @@ struct Upgrade<'a> {
     steps: Vec<&'a Migration>,
 }
 
-impl Upgrade<'_> {
-    fn apply(&self, database: &Database, path: &Path, running: &Version) -> Result<(), StoreError> {
-        let migrate = || -> Result<(), redb::Error> {
-            let transaction = database.begin_write()?;
-            for step in &self.steps {
-                step.run(&transaction)?;
-            }
-            transaction
-                .open_table(VERSION)?
-                .insert((), running.to_string().as_str())?;
-            transaction.commit()?;
-            Ok(())
-        };
-        migrate().map_err(|source| StoreError::MigrationFailed {
-            path: path.to_path_buf(),
-            written: self.written.clone(),
-            running: running.clone(),
-            source: Box::new(source),
-        })
+enum Unread {
+    Library(redb::Error),
+    Refused(StoreError),
+}
+
+impl From<redb::Error> for Unread {
+    fn from(error: redb::Error) -> Self {
+        Self::Library(error)
     }
+}
+
+impl Unread {
+    fn at(self, path: &Path) -> StoreError {
+        match self {
+            Self::Library(source) => StoreError::Unreadable {
+                path: path.to_path_buf(),
+                source,
+            },
+            Self::Refused(failure) => failure,
+        }
+    }
+}
+
+enum Halt {
+    Refused(EditError),
+    Library(redb::Error),
+    Unusable(StoreError),
+}
+
+impl From<EditError> for Halt {
+    fn from(refusal: EditError) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl From<redb::Error> for Halt {
+    fn from(error: redb::Error) -> Self {
+        Self::Library(error)
+    }
+}
+
+impl From<Unread> for Halt {
+    fn from(unread: Unread) -> Self {
+        match unread {
+            Unread::Library(error) => Self::Library(error),
+            Unread::Refused(failure) => Self::Unusable(failure),
+        }
+    }
+}
+
+struct Edited<P, T> {
+    value: P,
+    made: T,
+    changed: bool,
+}
+
+trait Part: Sized {
+    fn read(tables: &impl Tables, path: &Path) -> Result<Self, Unread>;
+
+    fn write(&self, transaction: &WriteTransaction) -> Result<(), Halt>;
+}
+
+impl Part for Layout {
+    fn read(tables: &impl Tables, path: &Path) -> Result<Self, Unread> {
+        layout_in(tables, path)
+    }
+
+    fn write(&self, transaction: &WriteTransaction) -> Result<(), Halt> {
+        let encoded = layout_tables::encode(self)?;
+        Ok(layout_tables::write(transaction, &encoded)?)
+    }
+}
+
+impl Part for Settings {
+    fn read(tables: &impl Tables, path: &Path) -> Result<Self, Unread> {
+        settings_in(tables, path)
+    }
+
+    fn write(&self, transaction: &WriteTransaction) -> Result<(), Halt> {
+        let encoded = settings_tables::encode(self).map_err(|path| EditError::PathNotUnicode {
+            path: path.to_path_buf(),
+        })?;
+        Ok(settings_tables::write(transaction, &encoded)?)
+    }
+}
+
+fn edit_in<P: Part, T>(
+    state: &mut State,
+    step: impl Fn(&P) -> Result<Edited<P, T>, EditError>,
+    meanwhile: Meanwhile<'_>,
+) -> Result<(P, T), EditError> {
+    let opened = state.open()?;
+    let failed = |source: redb::Error| EditError::Write {
+        path: opened.path.clone(),
+        source,
+    };
+    let held = opened
+        .database
+        .begin_read()
+        .map_err(|error| Unread::Library(error.into()))
+        .and_then(|transaction| {
+            judged_in(&transaction, &opened.path, &opened.running)?;
+            P::read(&transaction, &opened.path)
+        });
+    let halted = match held.map_err(Halt::from).and_then(|held| Ok(step(&held)?)) {
+        Ok(Edited {
+            value,
+            made,
+            changed: false,
+        }) => return Ok((value, made)),
+        Ok(_) => {
+            meanwhile();
+            let transaction = opened
+                .database
+                .begin_write()
+                .map_err(|error| failed(error.into()))?;
+            match written(&transaction, opened, &step) {
+                Ok(Edited {
+                    value,
+                    made,
+                    changed,
+                }) => {
+                    let ended = if changed {
+                        stamp_with(&transaction, &opened.running)
+                            .and_then(|()| Ok(transaction.commit()?))
+                    } else {
+                        transaction.abort().map_err(redb::Error::from)
+                    };
+                    return ended.map(|()| (value, made)).map_err(failed);
+                }
+                Err(halted) => halted,
+            }
+        }
+        Err(halted) => halted,
+    };
+    let failure = match halted {
+        Halt::Refused(refusal) => return Err(refusal),
+        Halt::Library(error) => return Err(failed(error)),
+        Halt::Unusable(failure) => Arc::new(failure),
+    };
+    *state = State::Stopped(Arc::clone(&failure));
+    Err(EditError::Unavailable(failure))
+}
+
+fn written<P: Part, T>(
+    transaction: &WriteTransaction,
+    opened: &Opened,
+    step: impl Fn(&P) -> Result<Edited<P, T>, EditError>,
+) -> Result<Edited<P, T>, Halt> {
+    judged_in(transaction, &opened.path, &opened.running)?;
+    let held = P::read(transaction, &opened.path)?;
+    let edited = step(&held)?;
+    if edited.changed {
+        edited.value.write(transaction)?;
+    }
+    Ok(edited)
+}
+
+fn named_in(layout: &Layout) -> BTreeSet<ProfileId> {
+    layout
+        .pinned
+        .iter()
+        .chain(layout.filed.keys())
+        .chain(layout.uses.keys())
+        .chain(layout.rules.iter().map(|rule| &rule.profile))
+        .chain(layout.last_opened.iter().map(|site| &site.profile))
+        .chain(layout.names.iter().map(|named| &named.profile))
+        .cloned()
+        .collect()
 }
 
 fn open_database(
     launcher_dir: &Path,
     running: &str,
     migrations: &[Migration],
+    copying: Copying<'_>,
 ) -> Result<(Opened, Kept), StoreError> {
     let running = Version::parse(running).map_err(|source| StoreError::LauncherVersion {
         version: running.to_owned(),
@@ -438,21 +682,23 @@ fn open_database(
     })?;
     let path = launcher_dir.join(DATABASE_FILE);
     let scratch = scratch_in(launcher_dir)?;
-    let copy = scratch.path().join(DATABASE_FILE);
     // NOTE: An open writes to the file and can panic on damaged pages, so a checked copy goes first.
-    let migrated = match fs::copy(&path, &copy) {
-        Ok(_) => check(&copy, &path, &running, migrations)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-        Err(error) => return Err(uncopyable(&path, error)),
-    };
-    if migrated {
-        fs::rename(&copy, &path).map_err(|source| StoreError::Unswappable {
-            path: path.clone(),
-            source,
-        })?;
+    let migrating = checked_copy(
+        &path,
+        &scratch.path().join(DATABASE_FILE),
+        &running,
+        migrations,
+        copying,
+    )?;
+    drop(scratch);
+    let database = Builder::new()
+        .set_concurrency_mode(ConcurrencyMode::MultiWriter)
+        .create(&path)
+        .map_err(|error| open_failure(&path, error))?;
+    if migrating {
+        migrate(&database, &path, &running, migrations)?;
     }
-    let database = Database::create(&path).map_err(|error| open_failure(&path, error))?;
-    let kept = load(&database, &path)?;
+    let kept = load(&database, &path, &running)?;
     Ok((
         Opened {
             database,
@@ -473,6 +719,37 @@ fn scratch_in(launcher_dir: &Path) -> Result<TempDir, StoreError> {
         })
 }
 
+fn checked_copy(
+    path: &Path,
+    copy: &Path,
+    running: &Version,
+    migrations: &[Migration],
+    copying: Copying<'_>,
+) -> Result<bool, StoreError> {
+    let mut attempt = 1;
+    loop {
+        let before = header(path);
+        let checked = match copying(path, copy) {
+            Ok(_) => check(copy, path, running, migrations),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => Err(uncopyable(path, error)),
+        };
+        if checked.is_ok() || attempt == COPY_ATTEMPTS || header(path) == before {
+            return checked;
+        }
+        attempt += 1;
+        thread::sleep(BETWEEN_COPIES);
+    }
+}
+
+fn header(path: &Path) -> Result<Vec<u8>, io::ErrorKind> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(HEADER_BYTES).read_to_end(&mut bytes))
+        .map_err(|error| error.kind())?;
+    Ok(bytes)
+}
+
 fn check(
     copy: &Path,
     path: &Path,
@@ -483,20 +760,45 @@ fn check(
         .set_check_integrity_on_open(true)
         .open(copy)
         .map_err(|error| open_failure(path, error))?;
-    let stamp = database
-        .begin_read()
-        .map_err(redb::Error::from)
-        .and_then(|transaction| stamp(&transaction))
-        .map_err(|source| StoreError::Unreadable {
-            path: path.to_path_buf(),
-            source,
-        })?;
-    let upgrade = upgrade(stamp.as_deref(), path, running, migrations)?;
-    if let Some(upgrade) = &upgrade {
-        upgrade.apply(&database, path, running)?;
+    let migrated = migrate(&database, path, running, migrations)?;
+    load(&database, path, running)?;
+    Ok(migrated)
+}
+
+fn migrate(
+    database: &Database,
+    path: &Path,
+    running: &Version,
+    migrations: &[Migration],
+) -> Result<bool, StoreError> {
+    let unreadable = |source: redb::Error| StoreError::Unreadable {
+        path: path.to_path_buf(),
+        source,
+    };
+    let transaction = database
+        .begin_write()
+        .map_err(|error| unreadable(error.into()))?;
+    let stamp = stamp(&transaction).map_err(unreadable)?;
+    let Some(upgrade) = upgrade(stamp.as_deref(), path, running, migrations)? else {
+        transaction
+            .abort()
+            .map_err(|error| unreadable(error.into()))?;
+        return Ok(false);
+    };
+    let failed = |source: redb::Error| StoreError::MigrationFailed {
+        path: path.to_path_buf(),
+        written: upgrade.written.clone(),
+        running: running.clone(),
+        source: Box::new(source),
+    };
+    for step in &upgrade.steps {
+        step.run(&transaction).map_err(failed)?;
     }
-    load(&database, path)?;
-    Ok(upgrade.is_some())
+    stamp_with(&transaction, running).map_err(failed)?;
+    layout_in(&transaction, path).map_err(|unread| unread.at(path))?;
+    settings_in(&transaction, path).map_err(|unread| unread.at(path))?;
+    transaction.commit().map_err(|error| failed(error.into()))?;
+    Ok(true)
 }
 
 fn upgrade<'a>(
@@ -549,10 +851,15 @@ fn compatible(written: &Version, running: &Version) -> bool {
 }
 
 fn uncopyable(path: &Path, error: io::Error) -> StoreError {
-    match Builder::new().open_read_only(path) {
-        Err(DatabaseError::DatabaseAlreadyOpen) => StoreError::InUse {
-            path: path.to_path_buf(),
-        },
+    match Builder::new()
+        .set_concurrency_mode(ConcurrencyMode::MultiWriter)
+        .open_read_only(path)
+    {
+        Err(DatabaseError::DatabaseAlreadyOpen | DatabaseError::LockProtocolMismatch) => {
+            StoreError::InUse {
+                path: path.to_path_buf(),
+            }
+        }
         _ => StoreError::FileSystem {
             path: path.to_path_buf(),
             source: error,
@@ -563,7 +870,9 @@ fn uncopyable(path: &Path, error: io::Error) -> StoreError {
 fn open_failure(path: &Path, error: DatabaseError) -> StoreError {
     let path = path.to_path_buf();
     match error {
-        DatabaseError::DatabaseAlreadyOpen => StoreError::InUse { path },
+        DatabaseError::DatabaseAlreadyOpen | DatabaseError::LockProtocolMismatch => {
+            StoreError::InUse { path }
+        }
         DatabaseError::Storage(StorageError::Io(source))
             if source.kind() == io::ErrorKind::InvalidData =>
         {
@@ -577,17 +886,27 @@ fn open_failure(path: &Path, error: DatabaseError) -> StoreError {
     }
 }
 
-fn load(database: &Database, path: &Path) -> Result<Kept, StoreError> {
-    let unreadable = |source| StoreError::Unreadable {
-        path: path.to_path_buf(),
-        source,
+fn load(database: &Database, path: &Path, running: &Version) -> Result<Kept, StoreError> {
+    let read = || -> Result<Kept, Unread> {
+        let transaction = database.begin_read().map_err(redb::Error::from)?;
+        judged_in(&transaction, path, running)?;
+        Ok(Kept {
+            layout: layout_in(&transaction, path)?,
+            settings: settings_in(&transaction, path)?,
+        })
     };
-    let transaction = database
-        .begin_read()
-        .map_err(|error| unreadable(error.into()))?;
-    let layout = layout_tables::read(&transaction)
-        .map_err(unreadable)?
-        .map_err(|unknown| match unknown {
+    read().map_err(|unread| unread.at(path))
+}
+
+fn judged_in(tables: &impl Tables, path: &Path, running: &Version) -> Result<(), Unread> {
+    let stamp = stamp(tables)?;
+    upgrade(stamp.as_deref(), path, running, &[]).map_err(Unread::Refused)?;
+    Ok(())
+}
+
+fn layout_in(tables: &impl Tables, path: &Path) -> Result<Layout, Unread> {
+    layout_tables::read(tables)?.map_err(|unknown| {
+        Unread::Refused(match unknown {
             Unknown::FolderIcon(code) => StoreError::UnknownFolderIcon {
                 path: path.to_path_buf(),
                 code,
@@ -596,10 +915,13 @@ fn load(database: &Database, path: &Path) -> Result<Kept, StoreError> {
                 path: path.to_path_buf(),
                 seconds,
             },
-        })?;
-    let settings = settings_tables::read(&transaction)
-        .map_err(unreadable)?
-        .map_err(|unknown| match unknown {
+        })
+    })
+}
+
+fn settings_in(tables: &impl Tables, path: &Path) -> Result<Settings, Unread> {
+    settings_tables::read(tables)?.map_err(|unknown| {
+        Unread::Refused(match unknown {
             UnknownSetting::Theme(code) => StoreError::UnknownTheme {
                 path: path.to_path_buf(),
                 code,
@@ -612,47 +934,56 @@ fn load(database: &Database, path: &Path) -> Result<Kept, StoreError> {
                 path: path.to_path_buf(),
                 code,
             },
-        })?;
-    Ok(Kept { layout, settings })
+        })
+    })
 }
 
-fn stamp(transaction: &ReadTransaction) -> Result<Option<String>, redb::Error> {
-    let Some(table) = existing(transaction, VERSION)? else {
+fn stamp(tables: &impl Tables) -> Result<Option<String>, redb::Error> {
+    let Some(table) = tables.existing(VERSION)? else {
         return Ok(None);
     };
     Ok(table.get(())?.map(|stamp| stamp.value().to_owned()))
 }
 
-fn existing<K: Key + 'static, V: Value + 'static>(
-    transaction: &ReadTransaction,
-    definition: TableDefinition<K, V>,
-) -> Result<Option<ReadOnlyTable<K, V>>, redb::Error> {
-    match transaction.open_table(definition) {
-        Ok(table) => Ok(Some(table)),
-        Err(TableError::TableDoesNotExist(_)) => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn save(
-    opened: &Opened,
-    write: impl FnOnce(&WriteTransaction) -> Result<(), redb::Error>,
-) -> Result<(), redb::Error> {
-    let transaction = opened.database.begin_write()?;
+fn stamp_with(transaction: &WriteTransaction, running: &Version) -> Result<(), redb::Error> {
     transaction
         .open_table(VERSION)?
-        .insert((), opened.running.to_string().as_str())?;
-    write(&transaction)?;
-    transaction.commit()?;
+        .insert((), running.to_string().as_str())?;
     Ok(())
 }
 
-fn save_edit(
-    opened: &Opened,
-    write: impl FnOnce(&WriteTransaction) -> Result<(), redb::Error>,
-) -> Result<(), EditError> {
-    save(opened, write).map_err(|source| EditError::Write {
-        path: opened.path.clone(),
-        source,
-    })
+trait Tables {
+    fn existing<K: Key + 'static, V: Value + 'static>(
+        &self,
+        definition: TableDefinition<K, V>,
+    ) -> Result<Option<impl ReadableTable<K, V>>, redb::Error>;
+}
+
+impl Tables for ReadTransaction {
+    fn existing<K: Key + 'static, V: Value + 'static>(
+        &self,
+        definition: TableDefinition<K, V>,
+    ) -> Result<Option<impl ReadableTable<K, V>>, redb::Error> {
+        match self.open_table(definition) {
+            Ok(table) => Ok(Some(table)),
+            Err(TableError::TableDoesNotExist(_)) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+impl Tables for WriteTransaction {
+    fn existing<K: Key + 'static, V: Value + 'static>(
+        &self,
+        definition: TableDefinition<K, V>,
+    ) -> Result<Option<impl ReadableTable<K, V>>, redb::Error> {
+        if self
+            .list_tables()?
+            .any(|table| table.name() == definition.name())
+        {
+            Ok(Some(self.open_table(definition)?))
+        } else {
+            Ok(None)
+        }
+    }
 }

@@ -219,7 +219,8 @@ fn an_addition_refused_by_an_unavailable_database_says_the_change_was_not_kept_a
             failure
         )))),
         "The change was not kept. The launcher’s database is unavailable. \
-         /srv/wren/.local/share/browser-launcher/launcher.redb is held open by another running launcher."
+         /srv/wren/.local/share/browser-launcher/launcher.redb is held open by another running \
+         launcher that does not share it."
     );
 }
 
@@ -309,14 +310,14 @@ fn a_refusal_from_an_unavailable_database_drops_folder_names_from_the_database_p
         },
     ))));
     assert_eq!(
-        refusal_lines(&refusal, slash, px(70.), one_per_letter),
+        refusal_lines(&refusal, slash, px(92.), one_per_letter),
         Some(RefusalLines {
             above: Some(
                 "The change was not kept. The launcher’s database is unavailable.".to_owned()
             ),
             before: String::new(),
             path: "/srv/wren/…/launcher.redb".to_owned(),
-            after: " is held open by another running launcher.".to_owned(),
+            after: " is held open by another running launcher that does not share it.".to_owned(),
             below: None,
             cut: true,
         })

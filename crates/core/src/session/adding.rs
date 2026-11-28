@@ -134,7 +134,7 @@ where
                 browser.icon.as_deref(),
             ))));
         }
-        self.store.add_checked(verdict?)?;
+        self.store.add_checked(&verdict?)?;
         self.shelve(Asked::New);
         Ok(Adding::Added)
     }
