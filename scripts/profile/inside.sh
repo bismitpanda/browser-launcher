@@ -113,6 +113,29 @@ cpu_ns() {
   CPU=$total
 }
 
+process_ticks() {
+  local stat
+  read -ra stat <"/proc/$1/stat"
+  TICKS=$((stat[13] + stat[14]))
+}
+
+duration_us() {
+  local text="${1%s}" whole fraction
+  whole=${text#*m}
+  fraction=${whole#*.}000000
+  DURATION=$(((10#${text%%m*} * 60 + 10#${whole%%.*}) * 1000000 + 10#${fraction:0:6}))
+}
+
+children_us() {
+  local user system
+  times >"$out/times"
+  { read -r _ _ && read -r user system; } <"$out/times"
+  duration_us "$user"
+  CHILDREN=$DURATION
+  duration_us "$system"
+  CHILDREN=$((CHILDREN + DURATION))
+}
+
 app_pid() {
   local found
   for _ in $(seq 200); do
@@ -381,17 +404,45 @@ session() {
   close_launcher
 }
 
+idle() {
+  local i seconds="${IDLE_SECONDS:-60}" rounds="${IDLE_ROUNDS:-3}" ticks before t0
+  start_window idle-session 1 || return 1
+  sleep 2
+  for ((i = 1; i <= rounds; i++)); do
+    process_ticks "$PID"
+    ticks=$TICKS
+    cpu_ns "$PID"
+    before=$CPU
+    now
+    t0=$NOW
+    sleep "$seconds"
+    cpu_ns "$PID"
+    now
+    process_ticks "$PID"
+    record idle seconds "$i" "$(ms $(((NOW - t0) / 1000)))"
+    record idle cpu "$i" "$(ms $(((CPU - before) / 1000)))"
+    record idle cpu-from-ticks "$i" "$(((TICKS - ticks) * 10))"
+    record idle percent-of-one-core "$i" "$(ms $(((CPU - before) * 100 / (NOW - t0))))"
+  done
+  save_memory idle
+  close_launcher
+}
+
 cli_once() {
   local name="$1" i="$2"
   shift 2
   local times="$out/cli-time"
   rm -f "$machine/launches.log"
+  children_us
+  local before=$CHILDREN
   now
   T0=$NOW
   /usr/bin/time -f '%M %U %S' -o "$times" "${run_env[@]}" "${PREFIX[@]}" "$cli_bin" "$@" >"$out/cli-out" 2>>"$out/cli-$size.err"
   local status=$?
   now
+  children_us
   record "cli $name" wall "$i" "$(ms $((NOW - T0)))"
+  record "cli $name" cpu "$i" "$(ms $((CHILDREN - before)))"
   local rss user system
   read -r rss user system <"$times"
   record "cli $name" max-rss-kb "$i" "$rss"
@@ -460,6 +511,17 @@ profiled() {
         detach_profiler
         close_launcher
         ;;
+      idle)
+        local wrapping="$profiler"
+        profiler=none
+        start_window idle-session 1
+        profiler="$wrapping"
+        sleep 2
+        attach_profiler idle
+        sleep "${IDLE_SECONDS:-20}"
+        detach_profiler
+        close_launcher
+        ;;
       cli-list)
         profiler_prefix cli-list
         cli_once "profile list" 1 profile list
@@ -489,6 +551,7 @@ for size in "${sizes[@]}"; do
       starts) starts ;;
       ruled) ruled_alone ;;
       session) session ;;
+      idle) idle ;;
       cli) cli_all ;;
     esac
   done

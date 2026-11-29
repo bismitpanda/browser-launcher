@@ -34,8 +34,8 @@ while (($#)); do
 done
 
 case "$profiler" in
-  none) default_sizes="30 600 3000"; default_scenarios="floors starts ruled session cli" ;;
-  perf | samply) default_sizes="3000"; default_scenarios="start search scroll settings pin cli-list" ;;
+  none) default_sizes="30 600 3000"; default_scenarios="floors starts ruled session idle cli" ;;
+  perf | samply) default_sizes="3000"; default_scenarios="start search scroll settings pin idle cli-list" ;;
   heaptrack) default_sizes="3000"; default_scenarios="start" ;;
   *) echo "--profiler is one of none, perf, samply, heaptrack" >&2; exit 2 ;;
 esac

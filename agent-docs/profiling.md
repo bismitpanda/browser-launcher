@@ -40,13 +40,15 @@ The release settings are in [packaging.md](packaging.md), running the launcher o
   - `starts`: a plain start, and a start with a link that has no rule, each to its first drawn frame and to its settled screen, with the process's CPU and threads at that moment.
   - `ruled`: a link with a rule and no launcher running, to the stand-in's start and to the program's exit.
   - `session`: in one running launcher, a ruled link from a second start, an unruled link handed over by a second start, typing three letters and clearing them, opening and leaving the settings, a pin toggled with Primary+P, and the mouse wheel from the grid's top to its end.
-  - `cli`: every reading and writing command of [cli.md](cli.md), in pairs that leave the database as they found it, each timed with its peak resident memory, and `profile open` also to the stand-in's start.
+  - `idle`: a launcher left open and untouched after its start settles, its processor time over `IDLE_SECONDS` (60) in `IDLE_ROUNDS` (3) windows, as milliseconds and as a share of one core, from `schedstat` and from the process's own counters in `/proc/<pid>/stat`.
+  - `cli`: every reading and writing command of [cli.md](cli.md), in pairs that leave the database as they found it, each timed with its processor time and its peak resident memory, and `profile open` also to the stand-in's start.
+  - A command's processor time is the shell's own `times` for its children, before and after, so it holds `blauncher` and the `/usr/bin/time` around it, to the millisecond.
 - **The screen is read from Xvfb's framebuffer file (`-fbdir`), with `cmp`, about once a millisecond while waiting for a change and every 10 ms while waiting for quiet.**
   - The first drawn frame is the first moment a band of the row at y 300 is neither the black root (`-br`) nor the black the window is mapped with, which differs from the root only in each pixel's fourth byte.
   - A step is settled once nothing below the top 60 rows changed for 600 ms, and it is timed at its last change; the top rows are left out because the search field's caret blinks there.
   - The window covers the whole 796 by 580 screen, `-nocursor` keeps the pointer out of the picture, and the pointer rests in the bottom right corner between steps.
   - A step's CPU is the sum of `/proc/<pid>/task/*/schedstat` over the launcher's threads, before and after.
-- **`--profiler perf` or `--profiler samply` profiles at 3,000 profiles**: a start wrapped from exec to close, ten rounds each of the session's search, scroll, settings and pin steps with the profiler attached by pid after the start, and `blauncher profile list` wrapped.
+- **`--profiler perf` or `--profiler samply` profiles at 3,000 profiles**: a start wrapped from exec to close, ten rounds each of the session's search, scroll, settings and pin steps and 20 idle seconds with the profiler attached by pid after the start, and `blauncher profile list` wrapped.
   - perf records at 499 Hz with DWARF stacks of 65528 bytes, the most it copies, since Rust keeps no frame pointers; samply at 499 Hz with `--unstable-presymbolicate`, which writes `.syms.json` beside the profile.
   - **Time including callees comes from samply**: perf's unwinding of this build stops a few frames above most of the launcher's own functions, so its numbers are own time, by library and by thread.
   - `digest.sh` writes each perf recording's hottest functions by own time, by library and by thread, for every thread and for the main thread (`-main-self.txt`), and its folded stacks.
@@ -70,6 +72,7 @@ The release settings are in [packaging.md](packaging.md), running the launcher o
 ## Deliberate limits
 
 - **The launcher draws in software in the container, on Mesa's lavapipe**: a number that includes drawing (a frame, a settled screen, a step's CPU) is indicative only and larger than on a graphics card; the work before drawing is what `blauncher`'s timings and the profilers' split by library show.
+- **An untouched launcher still draws: its window is redrawn while the search field's caret blinks, so most of the `idle` step's processor time is lavapipe drawing those frames**, and the share the launcher's own code takes there is what the profilers' 20 idle seconds show.
 - **Every start finds the machine's files in the page cache**: dropping the cache needs root on the host, so no start is cold.
 - **Xvfb has no window manager or compositor**, so the window draws no frame of its own and focus is set with `xdotool windowfocus`.
 - **While wheel notches arrive 4 ms apart, no new frame reaches Xvfb's screen until they stop**, so the scroll step measures the work of a burst and the frame after it, not a frame rate.
