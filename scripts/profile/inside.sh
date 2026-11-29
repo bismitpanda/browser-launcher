@@ -476,7 +476,11 @@ cli_all() {
     "${run_env[@]}" "$cli_bin" settings --set spacing=comfortable >/dev/null
     cli_once "browser add" "$i" browser add --program "$machine/hand/Thornbury" --data-dir "$machine/hand/data"
     read -r reference _ <"$out/cli-out"
-    cli_once "browser edit" "$i" browser edit "$reference" --icon "$machine/icons/zen.png"
+    cli_once "browser edit --program" "$i" browser edit "$reference" --program "$machine/hand/Wrenfold"
+    cli_once "browser edit --data-dir" "$i" browser edit "$reference" --data-dir "$machine/hand/moved" --stored carry
+    cli_once "browser icon set" "$i" browser icon set "$reference" --path "$machine/icons/zen.png"
+    cli_once "browser icon remove" "$i" browser icon remove "$reference"
+    cli_once "browser edit --icon" "$i" browser edit "$reference" --icon "$machine/icons/zen.png"
     cli_once "browser remove" "$i" browser remove "$reference"
     cli_once "profile open --url" "$i" profile open "$p" --url "$ruled_link"
     browser_started && record "cli profile open --url" browser-started "$i" "$(ms $((STARTED_AT - T0)))"

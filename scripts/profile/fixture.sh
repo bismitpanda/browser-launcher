@@ -17,7 +17,7 @@ bin="$dir/bin"
 icons="$dir/icons"
 rm -rf "$dir"
 mkdir -p "$home/.config/google-chrome" "$home/.mozilla/firefox" "$home/.zen" "$home/.local/share" \
-  "$share/applications" "$bin" "$icons" "$dir/hand/data"
+  "$share/applications" "$bin" "$icons" "$dir/hand/data" "$dir/hand/moved"
 
 adjectives=(Amber Brisk Cobalt Dusky Ember Fallow Gilded Hollow Ivory Jasper Kindled Lunar Mossy Nimble Opal Pewter
   Quiet Russet Silver Tawny Umber Velvet Willow Xenial Yonder Zephyr Łąkowy Öländsk Søndre Žlutý Ветреный Ήπιος)
@@ -66,6 +66,8 @@ EOF
 done
 cp "$bin/zen-standin" "$dir/hand/Thornbury"
 sed -i 's/ zen/ thornbury/' "$dir/hand/Thornbury"
+cp "$bin/zen-standin" "$dir/hand/Wrenfold"
+sed -i 's/ zen/ wrenfold/' "$dir/hand/Wrenfold"
 
 entry() {
   cat >"$share/applications/$1" <<EOF
@@ -135,9 +137,11 @@ firefox_family() {
 firefox_family "$home/.mozilla/firefox" "$firefox_count" "$chrome_count"
 firefox_family "$home/.zen" "$zen_count" $((chrome_count + firefox_count))
 
-mkdir -p "$dir/hand/data/0000.kept"
-printf '[Profile0]\nName=Kept by hand\nIsRelative=1\nPath=0000.kept\nDefault=1\n\n[General]\nStartWithLastProfile=1\nVersion=2\n' \
-  >"$dir/hand/data/profiles.ini"
+for hand in data moved; do
+  mkdir -p "$dir/hand/$hand/0000.kept"
+  printf '[Profile0]\nName=Kept by hand\nIsRelative=1\nPath=0000.kept\nDefault=1\n\n[General]\nStartWithLastProfile=1\nVersion=2\n' \
+    >"$dir/hand/$hand/profiles.ini"
+done
 
 cat >"$dir/env.sh" <<EOF
 launcher_env=(env -i HOME="$home" XDG_DATA_HOME="$home/.local/share" XDG_CONFIG_HOME="$home/.config"

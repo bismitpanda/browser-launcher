@@ -210,10 +210,13 @@ pub enum BrowserVerb {
     List,
     #[doc = "Add a browser the launcher does not find"]
     Add(BrowserAdd),
-    #[doc = "Change the icon of a browser added by hand"]
+    #[doc = "Change the program, the data folder or the picture of a browser added by hand"]
     Edit(BrowserEdit),
+    #[command(subcommand)]
+    #[doc = "Set or remove the picture of a browser added by hand"]
+    Icon(IconVerb),
     #[doc = "Remove a browser added by hand"]
-    Remove(BrowserRemove),
+    Remove(HandAdded),
 }
 
 #[derive(Debug, Args)]
@@ -230,20 +233,54 @@ pub struct BrowserAdd {
 }
 
 #[derive(Debug, Args)]
-#[command(group(ArgGroup::new("change").required(true).args(["icon", "no_icon"])))]
+#[command(group(
+    ArgGroup::new("change")
+        .required(true)
+        .multiple(true)
+        .args(["program", "data_dir", "icon"])
+))]
 pub struct BrowserEdit {
     #[doc = "The browser added by hand, as browser list shows it"]
     pub browser: String,
+    #[arg(long, value_name = "PATH")]
+    #[doc = "The browser's new program"]
+    pub program: Option<PathBuf>,
+    #[arg(long, value_name = "PATH")]
+    #[doc = "The new folder holding the browser's profiles"]
+    pub data_dir: Option<PathBuf>,
     #[arg(long, value_name = "FILE")]
     #[doc = "A PNG, SVG or ICO picture to show for the browser"]
     pub icon: Option<PathBuf>,
-    #[arg(long)]
-    #[doc = "Show the browser without a picture of its own"]
-    pub no_icon: bool,
+    #[arg(long, value_name = "CHOICE", value_enum)]
+    #[doc = "When the data folder changes, carry what the launcher keeps for each profile to the same profile in the new folder, or drop it all; asked at a terminal when not given"]
+    pub stored: Option<StoredChoice>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum StoredChoice {
+    Carry,
+    Drop,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum IconVerb {
+    #[doc = "Show a browser added by hand with the picture at a path"]
+    Set(IconSet),
+    #[doc = "Show a browser added by hand without a picture of its own"]
+    Remove(HandAdded),
 }
 
 #[derive(Debug, Args)]
-pub struct BrowserRemove {
+pub struct IconSet {
+    #[doc = "The browser added by hand, as browser list shows it"]
+    pub browser: String,
+    #[arg(long, value_name = "PATH")]
+    #[doc = "A PNG, SVG or ICO picture to show for the browser"]
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct HandAdded {
     #[doc = "The browser added by hand, as browser list shows it"]
     pub browser: String,
 }

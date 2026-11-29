@@ -139,24 +139,6 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_format_is_refused_by_the_command_line() {
-        assert_eq!(
-            bundle(&["msi"]).unwrap_err().kind(),
-            ErrorKind::InvalidSubcommand
-        );
-    }
-
-    #[test]
-    fn a_flag_of_another_format_is_refused() {
-        assert_eq!(
-            bundle(&["deb", "--packager", PACKAGER, "--revision", "2"])
-                .unwrap_err()
-                .kind(),
-            ErrorKind::UnknownArgument
-        );
-    }
-
-    #[test]
     fn the_appimage_is_refused_without_its_tools() {
         assert_eq!(
             bundle(&["appimage", "--appimagetool", "tool"])

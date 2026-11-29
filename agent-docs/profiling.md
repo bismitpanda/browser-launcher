@@ -41,7 +41,8 @@ The release settings are in [packaging.md](packaging.md), running the launcher o
   - `ruled`: a link with a rule and no launcher running, to the stand-in's start and to the program's exit.
   - `session`: in one running launcher, a ruled link from a second start, an unruled link handed over by a second start, typing three letters and clearing them, opening and leaving the settings, a pin toggled with Primary+P, and the mouse wheel from the grid's top to its end.
   - `idle`: a launcher left open and untouched after its start settles, its processor time over `IDLE_SECONDS` (60) in `IDLE_ROUNDS` (3) windows, as milliseconds and as a share of one core, from `schedstat` and from the process's own counters in `/proc/<pid>/stat`.
-  - `cli`: every reading and writing command of [cli.md](cli.md), in pairs that leave the database as they found it, each timed with its processor time and its peak resident memory, and `profile open` also to the stand-in's start.
+  - `cli`: every reading and writing command of [cli.md](cli.md), in pairs, or from `browser add` to `browser remove` for a browser added by hand, that leave the database as they found it, each timed with its processor time and its peak resident memory, and `profile open` also to the stand-in's start.
+  - `browser edit --data-dir` in the `cli` pass moves that browser between two made-up folders with `--stored carry`, so nothing is asked.
   - A command's processor time is the shell's own `times` for its children, before and after, so it holds `blauncher` and the `/usr/bin/time` around it, to the millisecond.
 - **The screen is read from Xvfb's framebuffer file (`-fbdir`), with `cmp`, about once a millisecond while waiting for a change and every 10 ms while waiting for quiet.**
   - The first drawn frame is the first moment a band of the row at y 300 is neither the black root (`-br`) nor the black the window is mapped with, which differs from the root only in each pixel's fourth byte.

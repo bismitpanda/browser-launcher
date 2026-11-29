@@ -4,7 +4,7 @@ mod tests;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use crate::catalog::{Origin, Profile, ProfileId, Source};
+use crate::catalog::{FoundFolder, Origin, Profile, ProfileId, Source};
 use crate::launch::printable;
 use crate::settings::BrowserId;
 use crate::table::{Sandbox, browser};
@@ -13,10 +13,36 @@ const ADDED: &str = "added";
 
 const SEPARATOR: char = '/';
 
+pub trait BrowserFolder {
+    fn origin(&self) -> Origin;
+
+    fn browser(&self) -> &str;
+}
+
+impl BrowserFolder for Source {
+    fn origin(&self) -> Origin {
+        self.origin
+    }
+
+    fn browser(&self) -> &str {
+        &self.browser
+    }
+}
+
+impl BrowserFolder for FoundFolder {
+    fn origin(&self) -> Origin {
+        self.origin
+    }
+
+    fn browser(&self) -> &str {
+        &self.browser
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Named<'a> {
+pub struct Named<'a, F = Source> {
     pub reference: String,
-    pub source: &'a Source,
+    pub source: &'a F,
     accepted: Vec<String>,
     shared: Vec<String>,
 }
@@ -34,23 +60,23 @@ pub enum ReferenceError {
 }
 
 #[must_use]
-pub fn named<'a>(sources: &[&'a Source]) -> Vec<Named<'a>> {
+pub fn named<'a, F: BrowserFolder>(sources: &[&'a F]) -> Vec<Named<'a, F>> {
     let mut ids: HashMap<&str, usize> = HashMap::new();
     let mut kinds: HashMap<(&str, Option<Sandbox>), usize> = HashMap::new();
     let mut slugs: HashMap<String, usize> = HashMap::new();
     for source in sources {
-        match source.origin {
+        match source.origin() {
             Origin::Listed { id, sandbox, .. } => {
                 *ids.entry(id).or_default() += 1;
                 *kinds.entry((id, sandbox)).or_default() += 1;
             }
-            Origin::Unlisted => *slugs.entry(slug(&source.browser)).or_default() += 1,
+            Origin::Unlisted => *slugs.entry(slug(source.browser())).or_default() += 1,
             Origin::Added(_) => {}
         }
     }
     let mut accepted: Vec<Vec<String>> = sources
         .iter()
-        .map(|source| match source.origin {
+        .map(|source| match source.origin() {
             Origin::Listed { id, sandbox, place } => {
                 let kind = format!("{id}.{}", kind(sandbox));
                 let placed = format!("{kind}.{}", place + 1);
@@ -69,17 +95,17 @@ pub fn named<'a>(sources: &[&'a Source]) -> Vec<Named<'a>> {
         .collect();
     let mut taken: HashSet<String> = accepted.iter().flatten().cloned().collect();
     let unlisted: Vec<usize> = (0..sources.len())
-        .filter(|at| sources[*at].origin == Origin::Unlisted)
+        .filter(|at| sources[*at].origin() == Origin::Unlisted)
         .collect();
     for at in &unlisted {
-        let plain = slug(&sources[*at].browser);
+        let plain = slug(sources[*at].browser());
         if slugs[&plain] == 1 && !reserved(&plain) && taken.insert(plain.clone()) {
             accepted[*at] = vec![plain];
         }
     }
     for at in unlisted {
         if accepted[at].is_empty() {
-            let plain = slug(&sources[at].browser);
+            let plain = slug(sources[at].browser());
             let numbered = (1..=taken.len() + 1)
                 .map(|count: usize| format!("{plain}-{count}"))
                 .find(|each| !taken.contains(each))
@@ -90,11 +116,12 @@ pub fn named<'a>(sources: &[&'a Source]) -> Vec<Named<'a>> {
     }
     sources
         .iter()
+        .copied()
         .zip(accepted)
         .map(|(source, accepted)| Named {
             reference: accepted[0].clone(),
             source,
-            shared: match source.origin {
+            shared: match source.origin() {
                 Origin::Listed { id, sandbox, .. } => {
                     vec![id.to_owned(), format!("{id}.{}", kind(sandbox))]
                 }
@@ -123,19 +150,19 @@ pub fn added_browser(text: &str) -> Option<BrowserId> {
         .filter(|browser| added_reference(*browser).eq_ignore_ascii_case(text))
 }
 
-pub fn browser_named<'n, 'a>(
+pub fn browser_named<'n, 'a, F>(
     text: &str,
-    named: &'n [Named<'a>],
-) -> Result<&'n Named<'a>, ReferenceError> {
+    named: &'n [Named<'a, F>],
+) -> Result<&'n Named<'a, F>, ReferenceError> {
     let folded = text.to_lowercase();
-    let several = |matching: Vec<&Named<'a>>| ReferenceError::SeveralBrowsers {
+    let several = |matching: Vec<&Named<'a, F>>| ReferenceError::SeveralBrowsers {
         text: text.to_owned(),
         matches: matching
             .into_iter()
             .map(|each| each.reference.clone())
             .collect(),
     };
-    let matching: Vec<&Named<'a>> = named
+    let matching: Vec<&Named<'a, F>> = named
         .iter()
         .filter(|each| each.accepted.contains(&folded))
         .collect();
@@ -144,7 +171,7 @@ pub fn browser_named<'n, 'a>(
         [] => {}
         _ => return Err(several(matching)),
     }
-    let sharing: Vec<&Named<'a>> = named
+    let sharing: Vec<&Named<'a, F>> = named
         .iter()
         .filter(|each| each.shared.contains(&folded))
         .collect();

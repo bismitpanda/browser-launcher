@@ -25,13 +25,13 @@ use tempfile::TempDir;
 use crate::catalog::{Profile, ProfileId};
 use crate::launch::Host;
 use crate::layout::{
-    DeletedFolder, Edit, FolderId, Layout, LayoutError, Naming, RemovedRule, reconcile,
-    without_browsers_names,
+    DeletedFolder, Edit, FolderId, Layout, LayoutError, Move, Naming, RemovedRule, Stored,
+    reconcile, without_browsers_names,
 };
 use crate::locate::Directories;
 use crate::order::Order;
 use crate::settings::{
-    BrowserId, CheckedBrowser, RemovedBrowser, Settings, SettingsEdit, SettingsError,
+    BrowserId, CheckedBrowser, CheckedChange, RemovedBrowser, Settings, SettingsEdit, SettingsError,
 };
 use crate::store::layout_tables::Unknown;
 use crate::store::migration::{Line, MIGRATIONS, Migration, steps};
@@ -586,6 +586,50 @@ impl Store {
         })
     }
 
+    pub fn change_browser(&mut self, change: &CheckedChange) -> Result<&Settings, EditError> {
+        self.change_settings(&mut || (), |settings| {
+            Ok((settings.with_change(change)?, ()))
+        })?;
+        Ok(&self.settings)
+    }
+
+    pub fn move_browser(
+        &mut self,
+        change: &CheckedChange,
+        moving: &Move,
+        stored: Stored,
+        catalog: &BTreeSet<ProfileId>,
+        read_whole: &BTreeSet<PathBuf>,
+    ) -> Result<(), EditError> {
+        let (shown, known) = (&self.shown, &self.known);
+        let ((layout, settings), held) = edit_in(
+            &mut self.state,
+            |(held_layout, held_settings): &(Layout, Settings)| {
+                let named = named_in(held_layout);
+                let kept: BTreeSet<ProfileId> = catalog
+                    .iter()
+                    .chain(named.difference(known))
+                    .cloned()
+                    .collect();
+                let reconciled =
+                    without_browsers_names(&reconcile(held_layout, &kept, read_whole), shown);
+                let layout = moving.applied(&reconciled, stored);
+                let settings = held_settings.with_change(change)?;
+                Ok(Edited {
+                    changed: layout != reconciled || settings != *held_settings,
+                    value: (layout, settings),
+                    made: named,
+                })
+            },
+            &mut || (),
+        )?;
+        self.learn(held);
+        self.known.extend(named_in(&layout));
+        self.layout = layout;
+        self.settings = settings;
+        Ok(())
+    }
+
     fn change_settings<T>(
         &mut self,
         meanwhile: Meanwhile<'_>,
@@ -701,6 +745,17 @@ impl Part for Settings {
             path: path.to_path_buf(),
         })?;
         Ok(settings_tables::write(transaction, &encoded)?)
+    }
+}
+
+impl Part for (Layout, Settings) {
+    fn read(tables: &impl Tables, path: &Path) -> Result<Self, Unread> {
+        Ok((layout_in(tables, path)?, settings_in(tables, path)?))
+    }
+
+    fn write(&self, transaction: &WriteTransaction) -> Result<(), Halt> {
+        self.0.write(transaction)?;
+        self.1.write(transaction)
     }
 }
 

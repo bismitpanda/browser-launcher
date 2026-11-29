@@ -166,6 +166,28 @@ impl Settings {
         settings
     }
 
+    pub fn with_change(&self, change: &CheckedChange) -> Result<Self, SettingsError> {
+        let at = self.place(change.browser)?;
+        if let Some(data_dir) = &change.data_dir {
+            data_dir_free(&others(&self.added, change.browser), data_dir)?;
+        }
+        let mut settings = self.clone();
+        let held = &mut settings.added[at];
+        if let Some(name) = &change.name {
+            held.name.clone_from(name);
+        }
+        if let Some(executable) = &change.executable {
+            held.executable.clone_from(executable);
+        }
+        if let Some(data_dir) = &change.data_dir {
+            held.data_dir.clone_from(data_dir);
+        }
+        if let Some(icon) = &change.icon {
+            held.icon = Some(icon.clone());
+        }
+        Ok(settings)
+    }
+
     fn restore(&mut self, removed: &RemovedBrowser) -> Result<(), SettingsError> {
         let mut browser = removed.browser.clone();
         data_dir_free(&self.added, &browser.data_dir)?;
@@ -208,29 +230,78 @@ pub struct CheckedBrowser {
     icon: Option<PathBuf>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedChange {
+    browser: BrowserId,
+    name: Option<String>,
+    executable: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
+    icon: Option<PathBuf>,
+}
+
 pub fn checked_browser(
     added: &[AddedBrowser],
     executable: &Path,
     data_dir: &Path,
     icon: Option<&Path>,
 ) -> Result<CheckedBrowser, SettingsError> {
-    let name = executable
-        .file_stem()
-        .filter(|_| is_an_absolute_file(executable))
-        .ok_or_else(|| SettingsError::NotAnExecutable {
-            executable: executable.to_path_buf(),
-        })?;
+    let name = program_name(executable)?;
     data_dir_family(data_dir)?;
     data_dir_free(added, data_dir)?;
     if let Some(icon) = icon {
         image_at(icon)?;
     }
     Ok(CheckedBrowser {
-        name: name.to_string_lossy().into_owned(),
+        name,
         executable: executable.to_path_buf(),
         data_dir: data_dir.to_path_buf(),
         icon: icon.map(Path::to_path_buf),
     })
+}
+
+pub fn checked_change(
+    added: &[AddedBrowser],
+    browser: BrowserId,
+    executable: Option<&Path>,
+    data_dir: Option<&Path>,
+    icon: Option<&Path>,
+) -> Result<CheckedChange, SettingsError> {
+    if added.iter().all(|held| held.id != browser) {
+        return Err(SettingsError::NoSuchBrowser { browser });
+    }
+    let name = executable.map(program_name).transpose()?;
+    if let Some(data_dir) = data_dir {
+        data_dir_family(data_dir)?;
+        data_dir_free(&others(added, browser), data_dir)?;
+    }
+    if let Some(icon) = icon {
+        image_at(icon)?;
+    }
+    Ok(CheckedChange {
+        browser,
+        name,
+        executable: executable.map(Path::to_path_buf),
+        data_dir: data_dir.map(Path::to_path_buf),
+        icon: icon.map(Path::to_path_buf),
+    })
+}
+
+fn program_name(executable: &Path) -> Result<String, SettingsError> {
+    executable
+        .file_stem()
+        .filter(|_| is_an_absolute_file(executable))
+        .map(|name| name.to_string_lossy().into_owned())
+        .ok_or_else(|| SettingsError::NotAnExecutable {
+            executable: executable.to_path_buf(),
+        })
+}
+
+fn others(added: &[AddedBrowser], browser: BrowserId) -> Vec<AddedBrowser> {
+    added
+        .iter()
+        .filter(|held| held.id != browser)
+        .cloned()
+        .collect()
 }
 
 fn data_dir_free(added: &[AddedBrowser], data_dir: &Path) -> Result<(), SettingsError> {

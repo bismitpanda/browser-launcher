@@ -1,9 +1,14 @@
+use std::path::PathBuf;
+
 use browser_launcher_core::layout::FolderIcon;
 use browser_launcher_core::settings::{SettingsEdit, SortBy, Spacing, Theme, WorkMark};
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 
-use crate::arguments::{Arguments, ChoiceError, FolderVerb, Key, Noun, ProfileVerb, choice};
+use crate::arguments::{
+    Arguments, BrowserVerb, ChoiceError, FolderVerb, IconVerb, Key, Noun, ProfileVerb,
+    StoredChoice, choice,
+};
 
 fn parsed(line: &[&str]) -> Result<Arguments, clap::Error> {
     Arguments::try_parse_from(std::iter::once("blauncher").chain(line.iter().copied()))
@@ -107,17 +112,52 @@ fn opposite_changes_of_a_profile_are_refused_together() {
             refusal(&["profile", "edit", "Kiln", "--pin", "--unpin"]),
             refusal(&["profile", "edit", "Kiln", "--name", "Heron", "--no-name"]),
             refusal(&["profile", "edit", "Kiln", "--folder", "Tide", "--no-folder"]),
-            refusal(&[
-                "browser",
-                "edit",
-                "added.2",
-                "--icon",
-                "/srv/heron.png",
-                "--no-icon"
-            ]),
         ],
-        [ErrorKind::ArgumentConflict; 4]
+        [ErrorKind::ArgumentConflict; 3]
     );
+}
+
+#[test]
+fn a_browsers_picture_is_set_from_the_path_given() {
+    let Noun::Browser(BrowserVerb::Icon(IconVerb::Set(set))) = parsed(&[
+        "browser",
+        "icon",
+        "set",
+        "added.2",
+        "--path",
+        "/srv/heron.png",
+    ])
+    .unwrap()
+    .noun
+    else {
+        panic!("not a picture set");
+    };
+
+    assert_eq!(
+        (set.browser.as_str(), set.path),
+        ("added.2", PathBuf::from("/srv/heron.png"))
+    );
+}
+
+#[test]
+fn setting_a_browsers_picture_without_a_path_is_refused() {
+    assert_eq!(
+        refusal(&["browser", "icon", "set", "added.2"]),
+        ErrorKind::MissingRequiredArgument
+    );
+}
+
+#[test]
+fn a_browsers_picture_is_removed_by_the_browser_alone() {
+    let Noun::Browser(BrowserVerb::Icon(IconVerb::Remove(remove))) =
+        parsed(&["browser", "icon", "remove", "added.2"])
+            .unwrap()
+            .noun
+    else {
+        panic!("not a picture removed");
+    };
+
+    assert_eq!(remove.browser, "added.2");
 }
 
 #[test]
@@ -172,4 +212,54 @@ fn the_json_flag_is_taken_after_the_noun_as_well() {
     let arguments = parsed(&["profile", "list", "--json"]).unwrap();
 
     assert!(arguments.json && matches!(arguments.noun, Noun::Profile(ProfileVerb::List(_))));
+}
+
+#[test]
+fn a_browser_edit_naming_no_change_is_refused() {
+    assert_eq!(
+        [
+            refusal(&["browser", "edit", "added.2"]),
+            refusal(&["browser", "edit", "added.2", "--stored", "carry"]),
+        ],
+        [ErrorKind::MissingRequiredArgument; 2]
+    );
+}
+
+#[test]
+fn a_browser_edit_takes_each_change_and_what_becomes_of_what_is_kept() {
+    let Noun::Browser(BrowserVerb::Edit(edit)) = parsed(&[
+        "browser",
+        "edit",
+        "added.2",
+        "--program",
+        "/srv/heronwick",
+        "--data-dir",
+        "/srv/heron-moved",
+        "--icon",
+        "/srv/heron.png",
+        "--stored",
+        "drop",
+    ])
+    .unwrap()
+    .noun
+    else {
+        panic!("not a browser edit");
+    };
+
+    assert_eq!(
+        (
+            edit.browser.as_str(),
+            edit.program,
+            edit.data_dir,
+            edit.icon,
+            edit.stored
+        ),
+        (
+            "added.2",
+            Some(PathBuf::from("/srv/heronwick")),
+            Some(PathBuf::from("/srv/heron-moved")),
+            Some(PathBuf::from("/srv/heron.png")),
+            Some(StoredChoice::Drop)
+        )
+    );
 }

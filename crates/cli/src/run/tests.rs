@@ -9,22 +9,24 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use std::{fs, thread};
 
+use browser_launcher_core::catalog::ProfileId;
 use browser_launcher_core::installed::{
-    Command, Identifier, Installation, InstalledBrowsers, Listing,
+    Command, Identifier, Installation, InstalledBrowsers, Listing, Match, Registration,
 };
 use browser_launcher_core::launch::{StartError, Starter};
-use browser_launcher_core::layout::{Edit, FolderId, LayoutError};
+use browser_launcher_core::layout::{Edit, FolderId, Layout, LayoutError, LocalName, Site, Use};
 use browser_launcher_core::limits::{Limits, SystemLimits};
 use browser_launcher_core::locate::{Directories, Privacy};
 use browser_launcher_core::reference::ReferenceError;
 use browser_launcher_core::session::SessionError;
 use browser_launcher_core::store::{EditError, Store, StoreError};
-use browser_launcher_core::table::BrowserEntry;
+use browser_launcher_core::table::{BrowserEntry, browser};
 use clap::Parser;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::arguments::Arguments;
+use crate::ask::Terminal;
 use crate::run::{Done, Refusal, System, run};
 
 const NATIVE: Identifier = Identifier::DesktopId("google-chrome.desktop");
@@ -61,12 +63,33 @@ impl Directories for Folders {
     }
 }
 
-struct Listed(Vec<Installation>, Arc<AtomicUsize>);
+struct Listed(Vec<Installation>, Arc<AtomicUsize>, Vec<Registration>);
 
 impl InstalledBrowsers for Listed {
     fn list(&self) -> Vec<Installation> {
         self.1.fetch_add(1, Ordering::SeqCst);
         self.0.clone()
+    }
+
+    fn registrations(&self) -> Vec<Registration> {
+        self.list()
+            .into_iter()
+            .filter_map(|installation| {
+                let Listing::Known { id, through } = installation.listing else {
+                    return None;
+                };
+                Some(Registration {
+                    name: installation.name,
+                    command: installation.command,
+                    matched: Match::Entry {
+                        entry: browser(id)?,
+                        through,
+                    },
+                    icon: installation.icon,
+                })
+            })
+            .chain(self.2.iter().cloned())
+            .collect()
     }
 }
 
@@ -114,6 +137,21 @@ struct Desk {
     root: TempDir,
     started: Recording,
     listings: Arc<AtomicUsize>,
+    more: Vec<Registration>,
+}
+
+#[derive(Clone, Default)]
+struct Screen(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Screen {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 fn local_state(dir: &Path, profiles: &Value) {
@@ -150,6 +188,7 @@ fn desk() -> Desk {
         root,
         started: Recording::default(),
         listings: Arc::default(),
+        more: Vec::new(),
     }
 }
 
@@ -174,7 +213,11 @@ impl Desk {
         self.path("launcher")
     }
 
-    fn system(&self, meddling: Option<Meddling>) -> System<Folders, Listed, Recording, Unguarded> {
+    fn system(
+        &self,
+        meddling: Option<Meddling>,
+        terminal: Option<Terminal>,
+    ) -> System<Folders, Listed, Recording, Unguarded> {
         System {
             directories: Folders {
                 launcher_dir: self.launcher_dir(),
@@ -197,9 +240,11 @@ impl Desk {
                     installation("Firefox", "firefox", FIREFOX, "/usr/lib/firefox/firefox"),
                 ],
                 Arc::clone(&self.listings),
+                self.more.clone(),
             ),
             starter: self.started.clone(),
             privacy: Unguarded,
+            terminal,
         }
     }
 
@@ -208,14 +253,120 @@ impl Desk {
     }
 
     fn run_meddled(&self, line: &[&str], meddling: Option<Meddling>) -> Result<Done, Refusal> {
+        self.run_with(line, meddling, None)
+    }
+
+    fn run_with(
+        &self,
+        line: &[&str],
+        meddling: Option<Meddling>,
+        terminal: Option<Terminal>,
+    ) -> Result<Done, Refusal> {
         let arguments =
             Arguments::try_parse_from(std::iter::once("blauncher").chain(line.iter().copied()))
                 .unwrap();
         run(
             &arguments,
-            self.system(meddling),
+            self.system(meddling, terminal),
             UNIX_EPOCH + Duration::from_hours(500_000),
         )
+    }
+
+    fn run_asked(&self, line: &[&str], typed: &str) -> (Result<Done, Refusal>, String) {
+        let screen = Screen::default();
+        let terminal = Terminal {
+            input: Box::new(io::Cursor::new(typed.as_bytes().to_vec())),
+            output: Box::new(screen.clone()),
+        };
+        let done = self.run_with(line, None, Some(terminal));
+        let shown = String::from_utf8(screen.0.lock().unwrap().clone()).unwrap();
+        (done, shown)
+    }
+
+    fn layout(&self) -> Layout {
+        Store::open(&self.system(None, None).directories)
+            .layout()
+            .clone()
+    }
+
+    fn added_heron(&self) -> (String, String, String) {
+        let (program, data_dir, icon) = self.heron();
+        local_state(
+            &self.path("heron-data"),
+            &json!({
+                "Default": { "name": "Brackenfold" },
+                "Profile 3": { "name": "Fernhollow" },
+            }),
+        );
+        self.out(&[
+            "browser",
+            "add",
+            "--program",
+            &program,
+            "--data-dir",
+            &data_dir,
+        ]);
+        (program, data_dir, icon)
+    }
+
+    fn heron_arranged(&self) -> String {
+        self.added_heron();
+        local_state(
+            &self.path("heron-moved"),
+            &json!({
+                "Default": { "name": "Brackenfold" },
+                "Profile 9": { "name": "Sedgewick" },
+            }),
+        );
+        self.out(&["folder", "add", "--name", "Kiln"]);
+        self.out(&[
+            "profile",
+            "edit",
+            "added.1/Default",
+            "--pin",
+            "--folder",
+            "Kiln",
+            "--name",
+            "Night shift",
+        ]);
+        self.out(&[
+            "profile",
+            "edit",
+            "added.1/Profile 3",
+            "--pin",
+            "--name",
+            "Moorland",
+        ]);
+        self.out(&[
+            "rule",
+            "set",
+            "heron.larchmere.example",
+            "--profile",
+            "added.1/Default",
+        ]);
+        self.out(&[
+            "rule",
+            "set",
+            "fern.larchmere.example",
+            "--profile",
+            "added.1/Profile 3",
+        ]);
+        self.out(&[
+            "profile",
+            "open",
+            "added.1/Default",
+            "--url",
+            "https://heron.larchmere.example/",
+        ]);
+        self.out(&["profile", "edit", "Ledger", "--pin"]);
+        self.path("heron-moved").to_string_lossy().into_owned()
+    }
+
+    fn profile_in(&self, data_dir: &str, key: &str) -> ProfileId {
+        ProfileId {
+            data_dir: self.path(data_dir),
+            selector: OsString::from(key),
+        }
     }
 
     fn out(&self, line: &[&str]) -> String {
@@ -226,6 +377,51 @@ impl Desk {
         let mut line = line.to_vec();
         line.insert(0, "--json");
         serde_json::from_str(&self.out(&line)).unwrap()
+    }
+
+    fn heron(&self) -> (String, String, String) {
+        local_state(
+            &self.path("heron-data"),
+            &json!({ "Default": { "name": "Brackenfold" } }),
+        );
+        fs::write(self.path("heron"), "").unwrap();
+        fs::write(self.path("heron.png"), b"\x89PNG\r\n\x1a\nHeron").unwrap();
+        (
+            self.path("heron").to_string_lossy().into_owned(),
+            self.path("heron-data").to_string_lossy().into_owned(),
+            self.path("heron.png").to_string_lossy().into_owned(),
+        )
+    }
+
+    fn listings(&self) -> usize {
+        self.listings.load(Ordering::SeqCst)
+    }
+
+    fn kept(&self) -> (Vec<ProfileId>, Vec<Site>) {
+        let store = Store::open(&self.system(None, None).directories);
+        (store.layout().pinned.clone(), store.layout().rules.clone())
+    }
+
+    fn saltmarsh(&self) -> ProfileId {
+        ProfileId {
+            data_dir: self.path("chrome"),
+            selector: OsString::from("Profile 2"),
+        }
+    }
+
+    fn saltmarsh_gone(&self) {
+        self.out(&["profile", "edit", "Saltmarsh", "--pin"]);
+        self.out(&[
+            "rule",
+            "set",
+            "saltmarsh.larchmere.example",
+            "--profile",
+            "Saltmarsh",
+        ]);
+        local_state(
+            &self.path("chrome"),
+            &json!({ "Default": { "name": "Ledger" } }),
+        );
     }
 
     fn started(&self) -> Vec<(PathBuf, Vec<String>)> {
@@ -521,14 +717,7 @@ fn removing_a_rule_a_site_does_not_have_is_refused() {
 #[test]
 fn a_browser_added_by_hand_is_listed_given_an_icon_and_removed_by_its_reference() {
     let desk = desk();
-    local_state(
-        &desk.path("heron-data"),
-        &json!({ "Default": { "name": "Brackenfold" } }),
-    );
-    fs::write(desk.path("heron"), "").unwrap();
-    fs::write(desk.path("heron.png"), b"\x89PNG\r\n\x1a\nHeron").unwrap();
-    let program = desk.path("heron").to_string_lossy().into_owned();
-    let data_dir = desk.path("heron-data").to_string_lossy().into_owned();
+    let (program, data_dir, icon) = desk.heron();
 
     let added = desk.out(&[
         "browser",
@@ -538,8 +727,7 @@ fn a_browser_added_by_hand_is_listed_given_an_icon_and_removed_by_its_reference(
         "--data-dir",
         &data_dir,
     ]);
-    let icon = desk.path("heron.png").to_string_lossy().into_owned();
-    desk.out(&["browser", "edit", "added.1", "--icon", &icon]);
+    desk.out(&["browser", "icon", "set", "added.1", "--path", &icon]);
     let listed = desk.json(&["browser", "list"])[3].clone();
     let profiles = references(&desk.json(&["profile", "list", "brackenfold"]));
     desk.out(&["browser", "remove", "added.1"]);
@@ -569,6 +757,61 @@ fn a_browser_added_by_hand_is_listed_given_an_icon_and_removed_by_its_reference(
 }
 
 #[test]
+fn a_browser_added_with_a_picture_is_listed_with_it_until_the_picture_is_removed() {
+    let desk = desk();
+    let (program, data_dir, icon) = desk.heron();
+    desk.out(&[
+        "browser",
+        "add",
+        "--program",
+        &program,
+        "--data-dir",
+        &data_dir,
+        "--icon",
+        &icon,
+    ]);
+    let pictured = desk.json(&["browser", "list"])[3]["icon"].clone();
+
+    desk.out(&["browser", "icon", "remove", "added.1"]);
+
+    assert_eq!(
+        (pictured, desk.json(&["browser", "list"])[3]["icon"].clone()),
+        (json!(icon), Value::Null)
+    );
+}
+
+#[test]
+fn a_file_that_is_not_a_picture_is_refused_as_a_browsers_icon_and_the_old_one_stays() {
+    let desk = desk();
+    let (program, data_dir, icon) = desk.heron();
+    desk.out(&[
+        "browser",
+        "add",
+        "--program",
+        &program,
+        "--data-dir",
+        &data_dir,
+        "--icon",
+        &icon,
+    ]);
+    fs::write(desk.path("heron.txt"), "Ossian's notes").unwrap();
+    let notes = desk.path("heron.txt").to_string_lossy().into_owned();
+
+    let refused = desk.run(&["browser", "icon", "set", "added.1", "--path", &notes]);
+
+    assert_eq!(
+        (
+            refused.map(drop).unwrap_err().to_string(),
+            desk.json(&["browser", "list"])[3]["icon"].clone()
+        ),
+        (
+            format!("{notes} is not an image the launcher can show"),
+            json!(icon)
+        )
+    );
+}
+
+#[test]
 fn every_data_folder_is_listed_once_with_its_browser() {
     let desk = desk();
 
@@ -589,12 +832,28 @@ fn every_data_folder_is_listed_once_with_its_browser() {
 #[test]
 fn a_browser_the_launcher_finds_is_neither_changed_nor_removed() {
     let desk = desk();
+    let picture = desk.path("heron.png").to_string_lossy().into_owned();
 
-    let refused = desk.run(&["browser", "remove", "firefox"]);
+    let refused: Vec<String> = [
+        vec!["browser", "remove", "firefox"],
+        vec!["browser", "icon", "set", "firefox", "--path", &picture],
+        vec!["browser", "icon", "remove", "Firefox"],
+        vec!["browser", "edit", "firefox", "--icon", &picture],
+        vec!["browser", "remove", "chrome"],
+    ]
+    .iter()
+    .map(|line| desk.run(line).map(drop).unwrap_err().to_string())
+    .collect();
 
-    assert!(
-        matches!(&refused, Err(Refusal::FoundBrowser { reference }) if reference == "firefox"),
-        "{refused:?}"
+    assert_eq!(
+        refused,
+        [
+            "firefox is a browser the launcher finds by itself; only a browser added by hand is changed or removed",
+            "firefox is a browser the launcher finds by itself; only a browser added by hand is changed or removed",
+            "firefox is a browser the launcher finds by itself; only a browser added by hand is changed or removed",
+            "firefox is a browser the launcher finds by itself; only a browser added by hand is changed or removed",
+            "“chrome” names several browsers: chrome.native, chrome.flatpak",
+        ]
     );
 }
 
@@ -797,4 +1056,671 @@ fn reading_the_settings_lists_no_browser_while_listing_profiles_does() {
         (after_settings, desk.listings.load(Ordering::SeqCst) > 0),
         (0, true)
     );
+}
+
+#[test]
+fn only_a_command_that_reads_profiles_lists_the_browsers() {
+    let desk = desk();
+    let (program, data_dir, icon) = desk.heron();
+    let commands: [&[&str]; 21] = [
+        &["profile", "list"],
+        &["profile", "open", "Ledger"],
+        &["profile", "edit", "Ledger", "--pin"],
+        &[
+            "rule",
+            "set",
+            "ledger.larchmere.example",
+            "--profile",
+            "Ledger",
+        ],
+        &["rule", "list"],
+        &["folder", "list"],
+        &["browser", "list"],
+        &[
+            "browser",
+            "add",
+            "--program",
+            &program,
+            "--data-dir",
+            &data_dir,
+        ],
+        &["settings", "--get"],
+        &["settings", "--set", "theme=dark"],
+        &["folder", "add", "--name", "Brine"],
+        &["folder", "edit", "Brine", "--name", "Brine Yard"],
+        &["folder", "remove", "Brine Yard"],
+        &["rule", "remove", "ledger.larchmere.example"],
+        &["browser", "icon", "set", "added.1", "--path", &icon],
+        &["browser", "icon", "remove", "added.1"],
+        &["browser", "edit", "added.1", "--program", &program],
+        &["browser", "edit", "added.1", "--icon", &icon],
+        &["browser", "edit", "added.1", "--data-dir", &data_dir],
+        &["browser", "remove", "added.1"],
+        &["settings", "--get", "theme"],
+    ];
+
+    let listed: Vec<(String, usize)> = commands
+        .iter()
+        .map(|line| {
+            let before = desk.listings();
+            desk.out(line);
+            (line[..2].join(" "), desk.listings() - before)
+        })
+        .collect();
+
+    assert_eq!(
+        listed,
+        [
+            ("profile list", 1),
+            ("profile open", 1),
+            ("profile edit", 1),
+            ("rule set", 1),
+            ("rule list", 1),
+            ("folder list", 1),
+            ("browser list", 1),
+            ("browser add", 1),
+            ("settings --get", 0),
+            ("settings --set", 0),
+            ("folder add", 0),
+            ("folder edit", 0),
+            ("folder remove", 0),
+            ("rule remove", 0),
+            ("browser icon", 0),
+            ("browser icon", 0),
+            ("browser edit", 0),
+            ("browser edit", 0),
+            ("browser edit", 1),
+            ("browser remove", 0),
+            ("settings --get", 0),
+        ]
+        .map(|(command, count)| (command.to_owned(), count))
+    );
+}
+
+#[test]
+fn a_key_of_a_profile_gone_from_its_browser_stays_through_every_command_that_reads_no_profile() {
+    let desk = desk();
+    let (program, data_dir, icon) = desk.heron();
+    desk.out(&[
+        "browser",
+        "add",
+        "--program",
+        &program,
+        "--data-dir",
+        &data_dir,
+    ]);
+    desk.out(&[
+        "rule",
+        "set",
+        "ledger.larchmere.example",
+        "--profile",
+        "Ledger",
+    ]);
+    desk.saltmarsh_gone();
+
+    for line in [
+        vec!["settings", "--set", "theme=dark"],
+        vec!["folder", "add", "--name", "Brine"],
+        vec!["folder", "edit", "Brine", "--name", "Brine Yard"],
+        vec!["folder", "remove", "Brine Yard"],
+        vec!["rule", "remove", "ledger.larchmere.example"],
+        vec!["browser", "icon", "set", "added.1", "--path", &icon],
+        vec!["browser", "icon", "remove", "added.1"],
+        vec!["browser", "remove", "added.1"],
+    ] {
+        desk.out(&line);
+    }
+
+    assert_eq!(
+        desk.kept(),
+        (
+            vec![desk.saltmarsh()],
+            vec![Site {
+                host: "saltmarsh.larchmere.example".parse().unwrap(),
+                profile: desk.saltmarsh(),
+            }]
+        )
+    );
+}
+
+#[test]
+fn the_next_command_that_reads_drops_the_key_of_a_profile_gone_from_its_browser() {
+    let desk = desk();
+    desk.saltmarsh_gone();
+    desk.out(&["folder", "add", "--name", "Brine"]);
+
+    desk.out(&["profile", "edit", "Ledger", "--pin"]);
+
+    assert_eq!(
+        desk.kept(),
+        (
+            vec![ProfileId {
+                data_dir: desk.path("chrome"),
+                selector: OsString::from("Default"),
+            }],
+            Vec::new()
+        )
+    );
+}
+
+#[test]
+fn a_rule_is_removed_with_the_database_holding_the_others() {
+    let desk = desk();
+    desk.out(&[
+        "rule",
+        "set",
+        "ledger.larchmere.example",
+        "--profile",
+        "Ledger",
+    ]);
+    desk.out(&[
+        "rule",
+        "set",
+        "tidewater.larchmere.example",
+        "--profile",
+        "Tidewater",
+    ]);
+
+    desk.out(&["rule", "remove", "ledger.larchmere.example"]);
+
+    assert_eq!(
+        desk.kept().1,
+        [Site {
+            host: "tidewater.larchmere.example".parse().unwrap(),
+            profile: ProfileId {
+                data_dir: desk.path("chrome-flatpak"),
+                selector: OsString::from("Default"),
+            },
+        }]
+    );
+}
+
+fn removing_osprey(folders: &[&str], files: &[&str]) -> String {
+    let mut desk = desk();
+    for folder in folders {
+        fs::create_dir_all(desk.path(folder)).unwrap();
+    }
+    for file in files {
+        fs::write(desk.path(file), "Ossian's notes, not a profile list").unwrap();
+    }
+    desk.more.push(Registration {
+        name: "Osprey".to_owned(),
+        command: Command {
+            program: PathBuf::from("/opt/osprey/osprey"),
+            leading_arguments: Vec::new(),
+        },
+        matched: Match::Unlisted {
+            candidate_data_dirs: vec![desk.path("config/osprey"), desk.path("home/.osprey")],
+        },
+        icon: None,
+    });
+    desk.run(&["browser", "remove", "osprey"])
+        .map(drop)
+        .unwrap_err()
+        .to_string()
+}
+
+#[test]
+fn an_unlisted_browser_is_found_by_the_first_of_its_folders_holding_a_profile_list() {
+    let found = "osprey is a browser the launcher finds by itself; only a browser added by hand is changed or removed";
+    let unknown = "No browser is called “osprey”";
+
+    assert_eq!(
+        [
+            removing_osprey(&["config/osprey"], &["config/osprey/Local State"]),
+            removing_osprey(&[], &[]),
+            removing_osprey(&["config/osprey"], &[]),
+            removing_osprey(
+                &["config/osprey", "home/.osprey"],
+                &["home/.osprey/profiles.ini"]
+            ),
+        ],
+        [found, unknown, unknown, found]
+    );
+}
+
+#[test]
+fn a_browsers_program_alone_is_changed_keeping_its_reference_place_folder_and_picture() {
+    let desk = desk();
+    let (_, data_dir, icon) = desk.added_heron();
+    desk.out(&["browser", "icon", "set", "added.1", "--path", &icon]);
+    local_state(
+        &desk.path("wren-data"),
+        &json!({ "Default": { "name": "Wrenfield" } }),
+    );
+    fs::write(desk.path("wren"), "").unwrap();
+    let wren = desk.path("wren").to_string_lossy().into_owned();
+    let wren_data = desk.path("wren-data").to_string_lossy().into_owned();
+    desk.out(&[
+        "browser",
+        "add",
+        "--program",
+        &wren,
+        "--data-dir",
+        &wren_data,
+    ]);
+    fs::write(desk.path("heronwick"), "").unwrap();
+    let heronwick = desk.path("heronwick").to_string_lossy().into_owned();
+
+    desk.out(&["browser", "edit", "added.1", "--program", &heronwick]);
+
+    let listed = desk.json(&["browser", "list"]);
+    assert_eq!(
+        (listed[3].clone(), listed[4]["reference"].clone()),
+        (
+            json!({
+                "reference": "added.1",
+                "name": "heronwick",
+                "family": "chromium",
+                "data_dir": data_dir,
+                "program": heronwick,
+                "added": true,
+                "icon": icon,
+            }),
+            json!("added.2")
+        )
+    );
+}
+
+#[test]
+fn a_browsers_picture_alone_is_changed_by_editing_it() {
+    let desk = desk();
+    let (program, data_dir, icon) = desk.added_heron();
+
+    desk.out(&["browser", "edit", "added.1", "--icon", &icon]);
+
+    assert_eq!(
+        desk.json(&["browser", "list"])[3],
+        json!({
+            "reference": "added.1",
+            "name": "heron",
+            "family": "chromium",
+            "data_dir": data_dir,
+            "program": program,
+            "added": true,
+            "icon": icon,
+        })
+    );
+}
+
+#[test]
+fn a_browsers_program_folder_and_picture_change_together_and_nothing_is_asked_when_nothing_is_kept()
+{
+    let desk = desk();
+    desk.added_heron();
+    local_state(
+        &desk.path("heron-moved"),
+        &json!({ "Profile 9": { "name": "Sedgewick" } }),
+    );
+    fs::write(desk.path("heronwick"), "").unwrap();
+    let heronwick = desk.path("heronwick").to_string_lossy().into_owned();
+    let moved = desk.path("heron-moved").to_string_lossy().into_owned();
+    let icon = desk.path("heron.png").to_string_lossy().into_owned();
+
+    let (done, shown) = desk.run_asked(
+        &[
+            "browser",
+            "edit",
+            "added.1",
+            "--program",
+            &heronwick,
+            "--data-dir",
+            &moved,
+            "--icon",
+            &icon,
+        ],
+        "",
+    );
+
+    assert_eq!(
+        (
+            done.unwrap(),
+            shown,
+            desk.json(&["browser", "list"])[3].clone(),
+            references(&desk.json(&["profile", "list", "--browser", "added.1"]))
+        ),
+        (
+            Done::default(),
+            String::new(),
+            json!({
+                "reference": "added.1",
+                "name": "heronwick",
+                "family": "chromium",
+                "data_dir": moved,
+                "program": heronwick,
+                "added": true,
+                "icon": icon,
+            }),
+            vec!["added.1/Profile 9".to_owned()]
+        )
+    );
+}
+
+#[test]
+fn a_browser_edit_the_checks_of_adding_refuse_changes_nothing() {
+    let desk = desk();
+    let (_, _, icon) = desk.added_heron();
+    desk.out(&["browser", "icon", "set", "added.1", "--path", &icon]);
+    let before = desk.json(&["browser", "list"]);
+    local_state(
+        &desk.path("wren-data"),
+        &json!({ "Default": { "name": "Wrenfield" } }),
+    );
+    fs::write(desk.path("wren"), "").unwrap();
+    let wren = desk.path("wren").to_string_lossy().into_owned();
+    let wren_data = desk.path("wren-data").to_string_lossy().into_owned();
+    desk.out(&[
+        "browser",
+        "add",
+        "--program",
+        &wren,
+        "--data-dir",
+        &wren_data,
+    ]);
+    fs::create_dir_all(desk.path("empty")).unwrap();
+    fs::write(desk.path("heron.txt"), "Ossian's notes").unwrap();
+    let text = |name: &str| desk.path(name).to_string_lossy().into_owned();
+
+    let refused: Vec<String> = [
+        vec!["--program", &text("missing")],
+        vec!["--data-dir", &text("empty")],
+        vec!["--data-dir", &wren_data],
+        vec!["--data-dir", &text("firefox")],
+        vec!["--icon", &text("heron.txt")],
+        vec!["--program", &wren, "--icon", &text("heron.txt")],
+    ]
+    .iter()
+    .map(|options| {
+        let mut line = vec!["browser", "edit", "added.1"];
+        line.extend(options.iter().copied());
+        desk.run(&line).map(drop).unwrap_err().to_string()
+    })
+    .collect();
+
+    assert_eq!(
+        (refused, desk.json(&["browser", "list"])[3].clone()),
+        (
+            vec![
+                format!(
+                    "{} is not a full path to a file that exists",
+                    text("missing")
+                ),
+                format!("The folder {} holds no browser profile file", text("empty")),
+                format!("The data folder {wren_data} is already added for wren"),
+                format!(
+                    "The data folder {} is already read for Firefox",
+                    text("firefox")
+                ),
+                format!(
+                    "{} is not an image the launcher can show",
+                    text("heron.txt")
+                ),
+                format!(
+                    "{} is not an image the launcher can show",
+                    text("heron.txt")
+                ),
+            ],
+            before[3].clone()
+        )
+    );
+}
+
+#[test]
+fn carrying_moves_what_is_kept_to_the_same_profiles_in_the_new_folder_and_drops_the_rest() {
+    let desk = desk();
+    let moved = desk.heron_arranged();
+
+    desk.out(&[
+        "browser",
+        "edit",
+        "added.1",
+        "--data-dir",
+        &moved,
+        "--stored",
+        "carry",
+    ]);
+
+    let layout = desk.layout();
+    let landed = desk.profile_in("heron-moved", "Default");
+    assert_eq!(
+        (
+            layout.pinned,
+            layout.names,
+            layout.filed.into_iter().collect::<Vec<_>>(),
+            layout.rules,
+            layout.uses.into_iter().collect::<Vec<_>>(),
+            layout.last_opened,
+        ),
+        (
+            vec![landed.clone(), desk.profile_in("chrome", "Default")],
+            vec![LocalName {
+                profile: landed.clone(),
+                name: "Night shift".to_owned(),
+            }],
+            vec![(landed.clone(), FolderId(1))],
+            vec![Site {
+                host: "heron.larchmere.example".parse().unwrap(),
+                profile: landed.clone(),
+            }],
+            vec![(
+                landed.clone(),
+                Use {
+                    last: UNIX_EPOCH + Duration::from_hours(500_000),
+                    count: 1,
+                }
+            )],
+            vec![Site {
+                host: "heron.larchmere.example".parse().unwrap(),
+                profile: landed,
+            }],
+        )
+    );
+}
+
+#[test]
+fn dropping_removes_everything_kept_for_the_browsers_profiles_and_nothing_else() {
+    let desk = desk();
+    let moved = desk.heron_arranged();
+
+    desk.out(&[
+        "browser",
+        "edit",
+        "added.1",
+        "--data-dir",
+        &moved,
+        "--stored",
+        "drop",
+    ]);
+
+    let layout = desk.layout();
+    assert_eq!(
+        (
+            layout.pinned,
+            layout.names,
+            layout.filed.len(),
+            layout.rules,
+            layout.uses.len(),
+            layout.last_opened,
+            layout.folders.len(),
+        ),
+        (
+            vec![desk.profile_in("chrome", "Default")],
+            Vec::new(),
+            0,
+            Vec::new(),
+            0,
+            Vec::new(),
+            1,
+        )
+    );
+}
+
+fn the_question(desk: &Desk) -> String {
+    format!(
+        "The data folder of added.1 changes from {} to {}. The launcher keeps, for this browser's profiles:\n\
+         \x20 2 pins, 1 with the same profile in the new folder\n\
+         \x20 2 names of your own, 1 with the same profile in the new folder\n\
+         \x20 1 profile filed in a folder, 1 with the same profile in the new folder\n\
+         \x20 2 site rules, 1 with the same profile in the new folder\n\
+         \x20 1 count of uses, 1 with the same profile in the new folder\n\
+         \x20 1 profile last used for a site, 1 with the same profile in the new folder\n\
+         6 of these 9 can be carried over to the new folder; the other 3 are lost either way.\n\
+         Carry them over? Yes carries them over; no drops them all. [yes/no] ",
+        desk.path("heron-data").display(),
+        desk.path("heron-moved").display()
+    )
+}
+
+#[test]
+fn a_move_with_things_kept_asks_with_the_counts_and_yes_carries_them_over() {
+    let desk = desk();
+    let moved = desk.heron_arranged();
+
+    let (done, shown) = desk.run_asked(
+        &["browser", "edit", "added.1", "--data-dir", &moved],
+        "yes\n",
+    );
+
+    assert_eq!(
+        (done.map(drop).is_ok(), shown, desk.layout().pinned),
+        (
+            true,
+            the_question(&desk),
+            vec![
+                desk.profile_in("heron-moved", "Default"),
+                desk.profile_in("chrome", "Default")
+            ]
+        )
+    );
+}
+
+#[test]
+fn answering_no_drops_everything_kept_for_the_browsers_profiles() {
+    let desk = desk();
+    let moved = desk.heron_arranged();
+
+    let (done, _) = desk.run_asked(&["browser", "edit", "added.1", "--data-dir", &moved], "n\n");
+
+    assert_eq!(
+        (done.map(drop).is_ok(), desk.layout().pinned),
+        (true, vec![desk.profile_in("chrome", "Default")])
+    );
+}
+
+#[test]
+fn an_answer_that_is_neither_yes_nor_no_is_asked_again() {
+    let desk = desk();
+    let moved = desk.heron_arranged();
+
+    let (done, shown) = desk.run_asked(
+        &["browser", "edit", "added.1", "--data-dir", &moved],
+        "perhaps\nY\n",
+    );
+
+    assert_eq!(
+        (done.map(drop).is_ok(), shown, desk.layout().rules.len()),
+        (
+            true,
+            format!("{}Answer yes or no. [yes/no] ", the_question(&desk)),
+            1
+        )
+    );
+}
+
+#[test]
+fn the_end_of_input_before_an_answer_changes_nothing_and_is_refused() {
+    let desk = desk();
+    let moved = desk.heron_arranged();
+    let before = (desk.layout(), desk.json(&["browser", "list"]));
+
+    let (done, shown) = desk.run_asked(&["browser", "edit", "added.1", "--data-dir", &moved], "");
+
+    assert_eq!(
+        (
+            done.map(drop).unwrap_err().to_string(),
+            shown,
+            (desk.layout(), desk.json(&["browser", "list"]))
+        ),
+        (
+            "No answer was given, so nothing is changed".to_owned(),
+            format!("{}\n", the_question(&desk)),
+            before
+        )
+    );
+}
+
+#[test]
+fn a_move_with_things_kept_and_no_terminal_to_ask_is_refused_naming_stored() {
+    let desk = desk();
+    let moved = desk.heron_arranged();
+    let before = (desk.layout(), desk.json(&["browser", "list"]));
+
+    let refused = desk.run(&["browser", "edit", "added.1", "--data-dir", &moved]);
+
+    assert_eq!(
+        (
+            refused.map(drop).unwrap_err().to_string(),
+            (desk.layout(), desk.json(&["browser", "list"]))
+        ),
+        (
+            "The data folder changes and the launcher keeps things for this browser's profiles; with no terminal to ask, say what becomes of them with --stored carry or --stored drop".to_owned(),
+            before
+        )
+    );
+}
+
+#[test]
+fn naming_the_same_data_folder_again_asks_nothing_and_keeps_everything() {
+    let desk = desk();
+    desk.heron_arranged();
+    let before = desk.layout();
+    let same = desk.path("heron-data").to_string_lossy().into_owned();
+
+    desk.out(&["browser", "edit", "added.1", "--data-dir", &same]);
+
+    assert_eq!(desk.layout(), before);
+}
+
+#[test]
+fn a_browser_edit_tells_the_open_window_its_database_changed() {
+    let desk = desk();
+    let (_, _, icon) = desk.added_heron();
+    let ran = Arc::new(AtomicBool::new(false));
+    let serving = told(holder(&desk.launcher_dir()), &ran);
+
+    desk.out(&["browser", "edit", "added.1", "--icon", &icon]);
+    ran.store(true, Ordering::SeqCst);
+
+    assert_eq!(serving.join().unwrap(), Some(format!("{TOKEN} changed\n")));
+}
+
+#[test]
+fn a_key_of_a_profile_gone_from_the_old_folder_is_not_carried_to_the_same_key_in_the_new_one() {
+    let desk = desk();
+    desk.added_heron();
+    desk.out(&["profile", "edit", "added.1/Profile 3", "--pin"]);
+    local_state(
+        &desk.path("heron-data"),
+        &json!({ "Default": { "name": "Brackenfold" } }),
+    );
+    local_state(
+        &desk.path("heron-moved"),
+        &json!({
+            "Default": { "name": "Brackenfold" },
+            "Profile 3": { "name": "Fernhollow" },
+        }),
+    );
+    let moved = desk.path("heron-moved").to_string_lossy().into_owned();
+
+    desk.out(&[
+        "browser",
+        "edit",
+        "added.1",
+        "--data-dir",
+        &moved,
+        "--stored",
+        "carry",
+    ]);
+
+    assert_eq!(desk.layout().pinned, []);
 }

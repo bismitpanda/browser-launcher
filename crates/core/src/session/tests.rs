@@ -24,14 +24,14 @@ use crate::installed::{
 use crate::instance::{Claim, Holder, Refusal, Request, claim};
 use crate::launch::{LaunchRequest, Link, StartError, Starter};
 use crate::layout::{
-    Edit, Folder, FolderIcon, FolderId, Layout, LayoutError, LocalName, Naming, Site, Use,
+    Edit, Folder, FolderIcon, FolderId, Layout, LayoutError, LocalName, Naming, Site, Stored, Use,
 };
 use crate::limits::{Limits, PathError, SystemLimits};
 use crate::locate::Directories;
 use crate::order::Order;
 use crate::session::{
-    Adding, Answered, Arriving, Asking, Browser, Delivered, Opening, Read, RefreshFailure, Session,
-    SessionError, Shown,
+    Adding, Answered, Arriving, Asking, Browser, BrowserChange, Delivered, Opening, Read,
+    RefreshFailure, Session, SessionError, Shown,
 };
 use crate::settings::{BrowserId, SettingsEdit, SettingsError, Theme};
 use crate::store::{EditError, Store, StoreError};
@@ -3208,4 +3208,176 @@ fn a_browser_added_among_settings_edits_is_refused_for_a_found_browsers_folder_a
         (reopened.settings().theme, reopened.settings().added.len()),
         (Theme::System, 0)
     );
+}
+
+#[test]
+fn the_browsers_found_are_given_their_folders_once_without_reading_a_profile() {
+    let desk = desk();
+    let listed = Listed(RefCell::new(vec![
+        installation("Kestrel", "brave"),
+        installation("Kestrel Again", "brave"),
+        installation("Wolfsbane", "firefox"),
+    ]));
+    let recording = Recording::default();
+    start(&desk, &listed, &recording)
+        .edit_settings(&add(&desk.heronwick, &desk.added_dir()))
+        .unwrap();
+    let session = Session::open(desk.folders(), &listed, &recording);
+
+    let found: Vec<(String, PathBuf, Origin)> = session
+        .found_folders()
+        .into_iter()
+        .map(|folder| (folder.browser, folder.data_dir, folder.origin))
+        .collect();
+
+    assert_eq!(
+        (found, session.profiles().len(), session.sources().len()),
+        (
+            vec![
+                (
+                    "Kestrel".to_owned(),
+                    desk.kestrel.clone(),
+                    Origin::Listed {
+                        id: "brave",
+                        sandbox: None,
+                        place: 0
+                    }
+                ),
+                (
+                    "Wolfsbane".to_owned(),
+                    desk.wolfsbane,
+                    Origin::Listed {
+                        id: "firefox",
+                        sandbox: None,
+                        place: 0
+                    }
+                ),
+            ],
+            0,
+            0
+        )
+    );
+}
+
+struct Candidates {
+    program: PathBuf,
+    data_dirs: Vec<PathBuf>,
+}
+
+impl InstalledBrowsers for Candidates {
+    fn list(&self) -> Vec<Installation> {
+        installations(self.registrations())
+    }
+
+    fn registrations(&self) -> Vec<Registration> {
+        vec![Registration {
+            name: "Osprey".to_owned(),
+            command: Command {
+                program: self.program.clone(),
+                leading_arguments: Vec::new(),
+            },
+            matched: Match::Unlisted {
+                candidate_data_dirs: self.data_dirs.clone(),
+            },
+            icon: None,
+        }]
+    }
+}
+
+fn found_osprey(desk: &Desk, data_dirs: Vec<PathBuf>) -> Vec<(String, PathBuf, Origin)> {
+    let candidates = Candidates {
+        program: desk.heronwick.clone(),
+        data_dirs,
+    };
+    Session::open(desk.folders(), candidates, NoProgram)
+        .found_folders()
+        .into_iter()
+        .map(|folder| (folder.browser, folder.data_dir, folder.origin))
+        .collect()
+}
+
+#[test]
+fn an_unlisted_browser_is_found_in_the_first_of_its_folders_holding_a_profile_list_left_unread() {
+    let desk = desk();
+    let empty = desk.root.path().join("Osprey Empty");
+    fs::create_dir_all(&empty).unwrap();
+    let unread = desk.root.path().join("Osprey Unread");
+    fs::create_dir_all(&unread).unwrap();
+    fs::write(
+        unread.join("Local State"),
+        "Ossian's notes, not a profile list",
+    )
+    .unwrap();
+
+    let found = found_osprey(
+        &desk,
+        vec![
+            desk.root.path().join("Osprey Never Run"),
+            empty,
+            unread.clone(),
+            desk.added_dir(),
+        ],
+    );
+
+    assert_eq!(found, [("Osprey".to_owned(), unread, Origin::Unlisted)]);
+}
+
+#[test]
+fn an_unlisted_browser_none_of_whose_folders_holds_a_profile_list_is_not_found() {
+    let desk = desk();
+    let empty = desk.root.path().join("Osprey Empty");
+    fs::create_dir_all(empty.join("Default")).unwrap();
+
+    let found = found_osprey(
+        &desk,
+        vec![desk.root.path().join("Osprey Never Run"), empty],
+    );
+
+    assert_eq!(found, []);
+}
+
+#[test]
+fn a_move_whose_browser_another_program_removed_meanwhile_keeps_the_arrangement_as_it_was() {
+    let (desk, recording) = (desk(), Recording::default());
+    let listed = installed();
+    let mut session = start(&desk, &listed, &recording);
+    session
+        .edit_settings(&add(&desk.heronwick, &desk.added_dir()))
+        .unwrap();
+    for read in session.reads() {
+        session.take(read.answer());
+    }
+    let kept = ProfileId {
+        data_dir: desk.added_dir(),
+        selector: OsString::from("Profile 4"),
+    };
+    session.edit_layout(&Edit::Pin(kept.clone())).unwrap();
+    let moved = chromium_dir(desk.root.path(), "Heronwick Moved");
+    let changing = session
+        .check_change(
+            BrowserId(1),
+            &BrowserChange {
+                data_dir: Some(moved),
+                ..BrowserChange::default()
+            },
+        )
+        .unwrap();
+    Store::open(&launcher_at(&desk.launcher_dir()))
+        .remove_browser(BrowserId(1), &Order::default())
+        .unwrap();
+
+    let refused = session.change_browser(&changing, Stored::Carry);
+
+    assert!(
+        matches!(
+            refused,
+            Err(SessionError::Edit(EditError::Settings(
+                SettingsError::NoSuchBrowser {
+                    browser: BrowserId(1)
+                }
+            )))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(desk.reopened().layout().pinned, [kept]);
 }

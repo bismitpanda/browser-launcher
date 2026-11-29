@@ -7,20 +7,21 @@ use browser_launcher_core::catalog::{Origin, Profile, search, sort_by_name};
 use browser_launcher_core::installed::InstalledBrowsers;
 use browser_launcher_core::instance::{ClaimError, keep_launcher_dir_private, tell_changed};
 use browser_launcher_core::launch::{LaunchRequest, Starter, printable};
-use browser_launcher_core::layout::{Edit, FolderIcon, FolderId, Site};
+use browser_launcher_core::layout::{Edit, FolderIcon, FolderId, Site, Stored};
 use browser_launcher_core::locate::{Directories, Privacy};
 use browser_launcher_core::reference::{
     Named, ReferenceError, added_browser, added_reference, browser_named, named, profile_named,
 };
-use browser_launcher_core::session::{Session, SessionError};
+use browser_launcher_core::session::{BrowserChange, Session, SessionError};
 use browser_launcher_core::settings::{BrowserId, SettingsEdit};
 use browser_launcher_core::store::StoreError;
 
 use crate::arguments::{
-    Arguments, BrowserAdd, BrowserEdit, BrowserVerb, FolderAdd, FolderEdit, FolderVerb, Key, MARKS,
-    Noun, ORDERS, ProfileEdit, ProfileList, ProfileOpen, ProfileVerb, RuleSet, RuleVerb, SPACINGS,
-    SWITCHES, SettingsArgs, THEMES, name_of,
+    Arguments, BrowserAdd, BrowserEdit, BrowserVerb, FolderAdd, FolderEdit, FolderVerb, IconVerb,
+    Key, MARKS, Noun, ORDERS, ProfileEdit, ProfileList, ProfileOpen, ProfileVerb, RuleSet,
+    RuleVerb, SPACINGS, SWITCHES, SettingsArgs, StoredChoice, THEMES, name_of,
 };
+use crate::ask::{Terminal, asked, question};
 use crate::show::{Shown, browser_rows, folder_rows, profile_rows, rule_rows, settings_shown};
 
 #[derive(Debug, thiserror::Error)]
@@ -39,6 +40,14 @@ pub enum Refusal {
         "{reference} is a browser the launcher finds by itself; only a browser added by hand is changed or removed"
     )]
     FoundBrowser { reference: String },
+    #[error(
+        "The data folder changes and the launcher keeps things for this browser's profiles; with no terminal to ask, say what becomes of them with --stored carry or --stored drop"
+    )]
+    StoredUnsaid,
+    #[error("No answer was given, so nothing is changed")]
+    Unanswered,
+    #[error("The question about what the launcher keeps cannot be asked")]
+    Asking(#[source] io::Error),
     #[error("{} cannot be made a full path", path.display())]
     NotAbsolute {
         path: PathBuf,
@@ -58,6 +67,7 @@ pub struct System<D, I, S, P> {
     pub installed: I,
     pub starter: S,
     pub privacy: P,
+    pub terminal: Option<Terminal>,
 }
 
 type Held<D, I, S> = Session<D, I, S>;
@@ -78,9 +88,10 @@ where
         installed,
         starter,
         privacy,
+        mut terminal,
     } = system;
     keep_launcher_dir_private(&directories, &privacy)?;
-    let mut session = if reads_browsers(&arguments.noun) {
+    let mut session = if reads_profiles(&arguments.noun) {
         Session::start(directories, installed, starter)
     } else {
         Session::open(directories, installed, starter)
@@ -117,7 +128,16 @@ where
         }
         Noun::Browser(BrowserVerb::List) => (list_browsers(&session), false),
         Noun::Browser(BrowserVerb::Add(add)) => (add_browser(&mut session, add)?, true),
-        Noun::Browser(BrowserVerb::Edit(edit)) => (edit_browser(&mut session, edit)?, true),
+        Noun::Browser(BrowserVerb::Edit(edit)) => {
+            (edit_browser(&mut session, edit, terminal.as_mut())?, true)
+        }
+        Noun::Browser(BrowserVerb::Icon(IconVerb::Set(set))) => (
+            picture_browser(&mut session, &set.browser, Some(&set.path))?,
+            true,
+        ),
+        Noun::Browser(BrowserVerb::Icon(IconVerb::Remove(remove))) => {
+            (picture_browser(&mut session, &remove.browser, None)?, true)
+        }
         Noun::Browser(BrowserVerb::Remove(remove)) => {
             let browser = added_id(&session, &remove.browser)?;
             session.remove_browser(browser)?;
@@ -131,8 +151,18 @@ where
     Ok(shown.done(json))
 }
 
-const fn reads_browsers(noun: &Noun) -> bool {
-    !matches!(noun, Noun::Settings(SettingsArgs { set: None, .. }))
+const fn reads_profiles(noun: &Noun) -> bool {
+    !matches!(
+        noun,
+        Noun::Settings(_)
+            | Noun::Folder(FolderVerb::Add(_) | FolderVerb::Edit(_) | FolderVerb::Remove(_))
+            | Noun::Rule(RuleVerb::Remove(_))
+            | Noun::Browser(
+                BrowserVerb::Icon(_)
+                    | BrowserVerb::Remove(_)
+                    | BrowserVerb::Edit(BrowserEdit { data_dir: None, .. })
+            )
+    )
 }
 
 fn sources_named<D, I, S>(session: &Held<D, I, S>) -> Vec<Named<'_>>
@@ -333,15 +363,57 @@ where
     })
 }
 
-fn edit_browser<D, I, S>(session: &mut Held<D, I, S>, edit: &BrowserEdit) -> Result<Shown, Refusal>
+fn picture_browser<D, I, S>(
+    session: &mut Held<D, I, S>,
+    browser: &str,
+    icon: Option<&Path>,
+) -> Result<Shown, Refusal>
+where
+    D: Directories + Send + Sync + 'static,
+    I: InstalledBrowsers,
+    S: Starter,
+{
+    let browser = added_id(session, browser)?;
+    let icon = icon.map(absolute).transpose()?;
+    session.edit_settings(&SettingsEdit::SetBrowserIcon { browser, icon })?;
+    Ok(Shown::default())
+}
+
+fn edit_browser<D, I, S>(
+    session: &mut Held<D, I, S>,
+    edit: &BrowserEdit,
+    terminal: Option<&mut Terminal>,
+) -> Result<Shown, Refusal>
 where
     D: Directories + Send + Sync + 'static,
     I: InstalledBrowsers,
     S: Starter,
 {
     let browser = added_id(session, &edit.browser)?;
-    let icon = edit.icon.as_deref().map(absolute).transpose()?;
-    session.edit_settings(&SettingsEdit::SetBrowserIcon { browser, icon })?;
+    let change = BrowserChange {
+        executable: edit.program.as_deref().map(absolute).transpose()?,
+        data_dir: edit.data_dir.as_deref().map(absolute).transpose()?,
+        icon: edit.icon.as_deref().map(absolute).transpose()?,
+    };
+    let changing = session.check_change(browser, &change)?;
+    let counts = changing
+        .moving()
+        .map(|moving| (moving, moving.counts(session.layout())))
+        .filter(|(_, counts)| !counts.is_empty());
+    let stored = match (counts, edit.stored) {
+        (None, _) | (Some(_), Some(StoredChoice::Drop)) => Stored::Drop,
+        (Some(_), Some(StoredChoice::Carry)) => Stored::Carry,
+        (Some((moving, counts)), None) => {
+            let terminal = terminal.ok_or(Refusal::StoredUnsaid)?;
+            let text = question(&added_reference(browser), moving, &counts);
+            match asked(terminal, &text).map_err(Refusal::Asking)? {
+                Some(true) => Stored::Carry,
+                Some(false) => Stored::Drop,
+                None => return Err(Refusal::Unanswered),
+            }
+        }
+    };
+    session.change_browser(&changing, stored)?;
     Ok(Shown::default())
 }
 
@@ -406,7 +478,8 @@ where
     if let Some(browser) = added_browser(text) {
         return Ok(browser);
     }
-    let named = sources_named(session);
+    let found = session.found_folders();
+    let named = named(&found.iter().collect::<Vec<_>>());
     let found = browser_named(text, &named)?;
     match found.source.origin {
         Origin::Added(browser) => Ok(browser),

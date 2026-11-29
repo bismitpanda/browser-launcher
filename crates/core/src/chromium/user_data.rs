@@ -4,7 +4,7 @@ use std::{fs, io};
 use crate::chromium::local_state::{LocalState, LocalStateError, parse_local_state};
 use crate::directory::{DirectoryError, ReadFailure, check_directory, file_read_failure};
 
-const LOCAL_STATE_FILE: &str = "Local State";
+pub const LOCAL_STATE_FILE: &str = "Local State";
 
 #[derive(Debug, thiserror::Error)]
 pub enum UserDataError {

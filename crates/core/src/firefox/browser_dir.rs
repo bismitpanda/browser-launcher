@@ -6,7 +6,7 @@ use crate::firefox::profile::{FirefoxProfiles, ListedProfiles};
 use crate::firefox::profile_groups::read_profile_groups;
 use crate::firefox::profiles_ini::{ProfilesIniError, parse_profiles_ini};
 
-const PROFILES_INI_FILE: &str = "profiles.ini";
+pub const PROFILES_INI_FILE: &str = "profiles.ini";
 
 #[derive(Debug, thiserror::Error)]
 pub enum BrowserDirError {

@@ -17,6 +17,23 @@ pub struct Source {
     pub origin: Origin,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundFolder {
+    pub browser: String,
+    pub data_dir: PathBuf,
+    pub origin: Origin,
+}
+
+impl From<Source> for FoundFolder {
+    fn from(source: Source) -> Self {
+        Self {
+            browser: source.browser,
+            data_dir: source.data_dir,
+            origin: source.origin,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Origin {
     Listed {

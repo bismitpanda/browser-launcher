@@ -6,4 +6,4 @@ mod user_data;
 pub use local_state::{LocalState, LocalStateError, parse_local_state};
 pub use picture::{resolve_picture, stock_avatar_file};
 pub use profile::{ChromiumProfile, PictureFields, ProfileKey};
-pub use user_data::{UserDataError, read_user_data_dir};
+pub use user_data::{LOCAL_STATE_FILE, UserDataError, read_user_data_dir};

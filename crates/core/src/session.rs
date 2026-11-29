@@ -13,17 +13,18 @@ use std::sync::Arc;
 use std::time::SystemTime;
 use std::{iter, mem, slice};
 
-pub use self::adding::{Adding, Check, Checked};
+pub use self::adding::{Adding, BrowserChange, Changing, Check, Checked};
 pub use self::arrival::{Asking, Delivered, Opening};
-use self::reading::{Answer, Got, Listed, Shelf, Wanted};
+use self::reading::{Answer, Got, Listed, Shelf, Wanted, unlisted_folder};
 pub use self::reading::{Answered, Finding, Read, Ticket, Waiting};
 pub use self::selection::{
     Arriving, NUMBERED, Step, arriving, default_selection, kept, moved, numbered,
 };
 pub use self::view::{Filter, View, view};
-use crate::catalog::{CatalogError, Profile, ProfileId, Source};
+use crate::catalog::{CatalogError, FoundFolder, Profile, ProfileId, Source, sources};
+use crate::directory::folder_identity;
 use crate::icon::Icon;
-use crate::installed::{Installation, InstalledBrowsers, Listing};
+use crate::installed::{Found, Installation, InstalledBrowsers, Listing, found};
 use crate::launch::{Host, LaunchRequest, Link, StartError, Starter, launch};
 use crate::layout::{
     DeletedFolder, Edit, FolderId, Layout, LayoutError, Naming, RemovedRule, Site,
@@ -176,6 +177,26 @@ impl<D: Directories, I: InstalledBrowsers, S: Starter> Session<D, I, S> {
             .filter_map(|held| held.answer.as_ref())
             .flat_map(|got| got.folders.iter().filter(|folder| folder.counted))
             .map(|folder| &folder.source)
+            .collect()
+    }
+
+    #[must_use]
+    pub fn found_folders(&self) -> Vec<FoundFolder> {
+        let mut seen = HashSet::new();
+        found(self.installed.registrations())
+            .into_iter()
+            .flat_map(|found| -> Vec<FoundFolder> {
+                match found {
+                    Found::Known(installation) => sources([installation], &*self.directories)
+                        .into_iter()
+                        .map(FoundFolder::from)
+                        .collect(),
+                    Found::Unlisted(registration) => {
+                        unlisted_folder(&registration).into_iter().collect()
+                    }
+                }
+            })
+            .filter(|folder| seen.insert(folder_identity(&folder.data_dir)))
             .collect()
     }
 

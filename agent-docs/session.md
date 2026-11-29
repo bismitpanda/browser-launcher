@@ -7,9 +7,9 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 
 | Concern           | Where                                                                                                                                      |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Session           | `crates/core/src/session.rs` → `Session`, `Session::name_profile`, `Session::edit_layout_all`, `Session::edit_settings_all`, `Session::sources`, `Launched`, `Shown`, `Browser`, `RefreshFailure`, `SessionError`, `browsers`, `described`, `named` |
+| Session           | `crates/core/src/session.rs` → `Session`, `Session::name_profile`, `Session::edit_layout_all`, `Session::edit_settings_all`, `Session::sources`, `Session::found_folders`, `Launched`, `Shown`, `Browser`, `RefreshFailure`, `SessionError`, `browsers`, `described`, `named` |
 | Reading           | `crates/core/src/session/reading.rs` → `Read`, `Answered`, `Ticket`, `Waiting`, `Shelf`; `crates/app/src/main.rs` → `answering`             |
-| Adding by hand    | `crates/core/src/session/adding.rs` → `Session::check_added`, `Check`, `Checked`, `Session::add_checked`, `Adding`; `crates/core/src/settings/edit.rs` → `checked_browser`, `CheckedBrowser`, `Settings::with_checked` |
+| Adding by hand    | `crates/core/src/session/adding.rs` → `Session::check_added`, `Check`, `Checked`, `Session::add_checked`, `Adding`, `Session::check_change`, `BrowserChange`, `Changing`, `Session::change_browser`; `crates/core/src/settings/edit.rs` → `checked_browser`, `CheckedBrowser`, `Settings::with_checked` |
 | View              | `crates/core/src/session/view.rs` → `view`, `View`, `Filter`                                                                               |
 | Selection         | `crates/core/src/session/selection.rs` → `default_selection`, `kept`, `moved`, `Step`, `numbered`, `NUMBERED`, `arriving`, `Arriving`       |
 | Arriving links    | `crates/core/src/session/arrival.rs` → `Session::receive`, `Session::deliver`, `Session::arrive`, `Opening` ([instance.md](instance.md)) |
@@ -25,7 +25,7 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
 - **The window's session reads each browser as a task of its own on the UI library's background executor, so a browser whose folder is slow or not connected holds back no frame** (`Session::reread`, `Session::reads`, `answering` in `app`).
   - `core` holds no thread, queue or waker for reading: a `Read` is plain work, and the window runs it and hands its answer back through `Session::take`.
   - Finding the browsers touches no browser's folder: it takes the system's registrations (`InstalledBrowsers::registrations`) and sorts them into browsers (`installed::found`), without the family of an unlisted one or whether a data folder is there.
-  - Everything that touches one browser's folders is that browser's own read (`Wanted::read`): which of its data folders are there (`sources`, through `Directories::data_dirs`), the family of an unlisted one (`family_of`) or one added by hand (`added_source`), and its profiles.
+  - Everything the window's session touches in one browser's folders is that browser's own read (`Wanted::read`): which of its data folders are there (`sources`, through `Directories::data_dirs`), the family of an unlisted one (`family_of`) or one added by hand (`added_source`), and its profiles.
   - `reread` asks for the browsers to be found unless they already are being (`finding`), and asks again at once for each browser found before that is not being read, so a slow listing holds back no re-read.
   - When the browsers are found, each found browser and each one added by hand is one shelf, and each shelf not already being read is asked for (`shelve`).
   - A `Read` carries its work and a `Ticket`; the window runs each as a background task, and `Session::take` accepts an answer only while its ticket is the one waited for, so an answer a later refresh replaced changes nothing.
@@ -37,6 +37,8 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
   - `still_reading` lists the shelves waiting for an answer, with the browser, the ticket and whether an earlier answer shows; `finding` tells the browsers being found and whether they were found before; `nothing_answered` says no shelf has an answer yet.
   - `position` gives a profile's place among the profiles shown, kept with them, so the grid carries a tile's place rather than looking for it.
   - `sources` gives the source of each folder shown, each counted once, which `blauncher` names browsers and profiles from ([cli.md](cli.md)).
+  - `found_folders` finds the browsers anew and gives each data folder of a browser found, counted once, opening no profile list ([cli.md](cli.md)): a listed browser's through `Directories::data_dirs`.
+  - An unlisted browser's is the first of its candidate folders holding a file named as a profile list (`LOCAL_STATE_FILE`, `PROFILES_INI_FILE`), checked for being there and never opened.
 - **A refresh writes nothing.** It reconciles the layout in memory after every answer and reports whether what is shown changed (`Shown`); a folder not yet answered is not read whole, so reconciling keeps its keys ([store.md](store.md)).
 - **Reading the store again takes what the database holds now** (`Session::read_store_again`, `Store::read_again`), for a database another program has written: it names the profiles and reconciles as after an answer, keeps the rules that reconciling dropped once each, and writes nothing.
   - When the browsers added by hand changed, each new one is asked for as after an edit that adds one, and a removed one's profiles leave.
@@ -56,6 +58,9 @@ The catalog it reads is in [catalog.md](catalog.md), the store it edits in [stor
   - The addition refuses what the check refused; when the browsers added by hand changed while the check ran, it adds nothing and gives a new check instead (`Adding::Again`).
   - `edit_settings` adding a browser runs the same check in place.
   - A settings edit naming a path is checked against the system's limits first, through the starter (`path_fits`, `SessionError::Path`, [launch.md](launch.md)).
+- **Changing a browser added by hand is a check, then one edit** (`Session::check_change`, `Changing`, `Session::change_browser`), which `blauncher` runs in place ([cli.md](cli.md)).
+  - The check makes the addition's checks on what is given, in the same order, with the browser itself left out of the folders compared, and reads the new data folder's profiles when the folder changes, for the `Move` it gives back.
+  - The edit writes the browser's change, and with a move what becomes of its profiles' keys, in one write transaction ([store.md](store.md)); a browser another program removed meanwhile is refused and nothing is written.
 - **Each profile the session shows carries its name of its own, set from the layout after every answer and every layout edit** (`named`, `Profile::local_name`), so everything that names a profile uses `Profile::shown_name` and `Profile::name` stays the browser's.
   - Before that, a name equal to the browser's own name for the profile is dropped (`show_names`, [store.md](store.md)), so no profile keeps a name of its own that names the same thing twice.
   - `Session::name_profile` takes the typed text for a profile the catalog holds and hands the browser's name to `Layout::naming` ([store.md](store.md)).

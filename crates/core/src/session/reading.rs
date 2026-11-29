@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use crate::catalog::{Origin, Profile, Source, read_folder, sources};
+use crate::catalog::{FoundFolder, Origin, Profile, Source, read_folder, sources};
+use crate::chromium::LOCAL_STATE_FILE;
 use crate::directory::folder_identity;
+use crate::firefox::PROFILES_INI_FILE;
 use crate::installed::{
     Found, Installation, InstalledBrowsers, Match, Registration, family_of, found,
 };
@@ -237,6 +239,25 @@ fn unlisted(registration: &Registration) -> Got {
         source: Some(source),
         failures: Vec::new(),
     }
+}
+
+pub(super) fn unlisted_folder(registration: &Registration) -> Option<FoundFolder> {
+    let Match::Unlisted {
+        candidate_data_dirs,
+    } = &registration.matched
+    else {
+        return None;
+    };
+    let data_dir = candidate_data_dirs.iter().find(|data_dir| {
+        [LOCAL_STATE_FILE, PROFILES_INI_FILE]
+            .iter()
+            .any(|list| data_dir.join(list).is_file())
+    })?;
+    Some(FoundFolder {
+        browser: registration.name.clone(),
+        data_dir: data_dir.clone(),
+        origin: Origin::Unlisted,
+    })
 }
 
 fn folder(source: &Source) -> Folder {
