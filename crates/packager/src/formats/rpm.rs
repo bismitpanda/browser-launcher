@@ -10,10 +10,10 @@ use crate::launcher::{
     DESCRIPTION, LauncherFiles, PUBLISHER, Packager, ProjectUrl, SUMMARY, URL, VERSION, licences,
 };
 use crate::linux::deps::{glibc_needed, rpm_requires};
-use crate::linux::layout::{DIR_MODE, Item, licence_dir, linux_tree};
+use crate::linux::layout::{Item, licence_dir, linux_tree};
 use crate::tarball::ZSTD_LEVEL;
 use crate::target::{Os, Target};
-use crate::tools::build_into;
+use crate::tools::{DIR_MODE, build_into};
 
 pub const FORMAT: Format = Format {
     kind: Kind::Rpm,

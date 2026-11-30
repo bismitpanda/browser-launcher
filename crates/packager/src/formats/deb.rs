@@ -6,10 +6,10 @@ use crate::clock::build_time;
 use crate::formats::{Format, Kind, PackagerError};
 use crate::launcher::{DESCRIPTION, LauncherFiles, Packager, ProjectUrl, SUMMARY, URL, VERSION};
 use crate::linux::deps::{deb_depends, glibc_needed};
-use crate::linux::layout::{DIR_MODE, Item, Node, installed_size, linux_tree, walk};
+use crate::linux::layout::{Item, Node, installed_size, linux_tree, walk};
 use crate::tarball::{Style, Tarball, TarballError, zstd_encoder};
 use crate::target::{Os, Target};
-use crate::tools::{FILE_MODE, build_into, write};
+use crate::tools::{DIR_MODE, FILE_MODE, build_into, write};
 
 pub mod ar;
 

@@ -24,7 +24,7 @@ jobs:
       matrix:
         include:
           - name: Linux
-            os: ubuntu-24.04
+            os: ubuntu-26.04
           - name: macOS
             os: macos-latest
           - name: Windows
@@ -39,7 +39,7 @@ jobs:
         if: ${{ runner.os == 'Linux' }}
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends gcc g++ clang libfontconfig-dev libwayland-dev libwebkit2gtk-4.1-dev libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libasound2-dev vulkan-validationlayers libvulkan1 rpm pacman-package-manager libarchive-tools
+          sudo apt-get install --yes --no-install-recommends gcc g++ clang libfontconfig-dev libwayland-dev libwebkit2gtk-4.1-dev libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libasound2-dev vulkan-validationlayers libvulkan1 rpm pacman-package-manager libarchive-tools patchelf unzip
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: nightly-2026-10-29
@@ -48,6 +48,12 @@ jobs:
         with:
           shared-key: ${{ runner.os }}-${{ runner.arch }}
           cache-on-failure: true
+      - uses: ./.github/actions/packaging-tools
+      - name: Put makeappx from the Windows SDK on the PATH
+        if: ${{ runner.os == 'Windows' }}
+        run: |
+          makeappx=$(ls "/c/Program Files (x86)/Windows Kits/10/bin/"10.*/x64/makeappx.exe | sort -V | tail -n 1)
+          cygpath -w "$(dirname "$makeappx")" >> "$GITHUB_PATH"
       - name: Check the formatting
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: cargo fmt --all -- --check
@@ -61,8 +67,8 @@ jobs:
       - name: Test
         if: ${{ !cancelled() }}
         run: cargo test --workspace --no-fail-fast
-      - name: Test the rpm and pacman packages
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
+      - name: Build each package and read it back
+        if: ${{ !cancelled() }}
         run: cargo test -p browser-launcher-packager --no-fail-fast -- --ignored
       - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2
         if: ${{ !cancelled() && runner.os == 'Linux' }}

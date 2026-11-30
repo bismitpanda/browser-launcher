@@ -35,7 +35,9 @@ Where a profile's command and arguments come from is in [browsers.md](browsers.m
 - **A folder is opened by starting the system's own opener detached, with the folder as its one argument** (`FolderOpener`): `xdg-open` found on `PATH` on Linux, `/usr/bin/open` on macOS, `explorer.exe` in the Windows folder on Windows.
   - A Linux with no `xdg-open` on `PATH` is refused as `NoOpener`, naming the program, and the window shows the reason in place.
 - **A missing program and a refused start are told apart** (`StartError`): no file, or a folder where the program should be, is `NoProgram`; anything the system refuses, a folder that cannot be searched included, is `Refused` with the system's reason.
-- **Tests start a stand-in that records its arguments, never a browser**: `/bin/sh -c` on Linux and macOS, PowerShell on Windows.
+- **Tests start a stand-in that records its arguments, never a browser**: `/bin/sh -c` on Linux and macOS; on Windows the test program itself, started again with `--exact` and the name of the test that started it, which then acts as the stand-in (`started_as_stand_in`).
+  - PowerShell is no stand-in on Windows: started without a console, as every program the starter starts is, it fails to open the console and quits with code 0 before it runs anything.
+  - The console check opens `\\.\CONOUT$`, which opens only in a program that has a console; a test starting the stand-in with a hidden console shows the check finds one.
 
 ## Deliberate limits
 

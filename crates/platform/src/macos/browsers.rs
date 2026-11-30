@@ -291,11 +291,11 @@ mod tests {
             .collect()
     }
 
-    fn wrenfield_icon() -> Option<Icon> {
-        Some(Icon {
+    fn wrenfield_icon() -> Icon {
+        Icon {
             kind: IconKind::Png,
             bytes: WRENFIELD_PNG.into(),
-        })
+        }
     }
 
     #[test]
@@ -315,7 +315,7 @@ mod tests {
 
         let found = on(root.path()).list();
 
-        assert_eq!(icons(found), [wrenfield_icon()]);
+        assert_eq!(icons(found), [Some(wrenfield_icon())]);
     }
 
     #[test]
@@ -335,7 +335,7 @@ mod tests {
 
         let found = on(root.path()).list();
 
-        assert_eq!(icons(found), [wrenfield_icon()]);
+        assert_eq!(icons(found), [Some(wrenfield_icon())]);
     }
 
     #[test]

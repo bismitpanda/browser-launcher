@@ -3,6 +3,7 @@ use std::process::Command;
 
 pub const PROGRAM_MODE: u32 = 0o755;
 pub const FILE_MODE: u32 = 0o644;
+pub const DIR_MODE: u32 = 0o755;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ToolError {
@@ -127,6 +128,17 @@ pub const fn set_mode(_path: &Path, _mode: u32) -> Result<(), ToolError> {
     Ok(())
 }
 
+pub fn set_dir_modes(dir: &Path) -> Result<(), ToolError> {
+    set_mode(dir, DIR_MODE)?;
+    for entry in std::fs::read_dir(dir).map_err(io_error(dir))? {
+        let entry = entry.map_err(io_error(dir))?;
+        if entry.file_type().map_err(io_error(entry.path()))?.is_dir() {
+            set_dir_modes(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 pub fn copy(from: &Path, to: &Path, mode: u32) -> Result<(), ToolError> {
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent).map_err(io_error(parent))?;
@@ -181,6 +193,41 @@ mod tests {
 
         assert!(matches!(failed, Err(ToolError::NoLinks(_))));
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_modes_are_set_through_the_tree_and_never_through_a_link_to_a_folder_outside_it() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let tree = dir.path().join("tree");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(tree.join("Contents/MacOS")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        for folder in [
+            &tree,
+            &tree.join("Contents"),
+            &tree.join("Contents/MacOS"),
+            &outside,
+        ] {
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        std::os::unix::fs::symlink(&outside, tree.join("Applications")).unwrap();
+
+        set_dir_modes(&tree).unwrap();
+
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(
+            [
+                &tree,
+                &tree.join("Contents"),
+                &tree.join("Contents/MacOS"),
+                &outside
+            ]
+            .map(|path| mode(path)),
+            [0o755, 0o755, 0o755, 0o700]
+        );
     }
 
     #[cfg(unix)]

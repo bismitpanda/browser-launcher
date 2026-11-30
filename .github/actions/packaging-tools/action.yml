@@ -1,0 +1,33 @@
+name: Packaging tools
+description: Downloads the pinned NSIS on Windows and the pinned AppImage tools on Linux, each checked by its SHA-256
+
+runs:
+  using: composite
+  steps:
+    - name: Install NSIS
+      if: ${{ runner.os == 'Windows' }}
+      shell: bash
+      env:
+        NSIS_URL: https://downloads.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11.zip
+        NSIS_SHA256: c7d27f780ddb6cffb4730138cd1591e841f4b7edb155856901cdf5f214394fa1
+      run: |
+        curl -fsSL -o "$RUNNER_TEMP/nsis.zip" "$NSIS_URL"
+        echo "$NSIS_SHA256  $RUNNER_TEMP/nsis.zip" | sha256sum --check
+        7z x -y -o"$RUNNER_TEMP" "$RUNNER_TEMP/nsis.zip" > /dev/null
+        cygpath -w "$RUNNER_TEMP/nsis-3.11" >> "$GITHUB_PATH"
+    - name: Download the AppImage tools
+      if: ${{ runner.os == 'Linux' }}
+      shell: bash
+      env:
+        APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+        APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+        APPIMAGE_RUNTIME_URL: https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+        APPIMAGE_RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+      run: |
+        curl -fsSL -o "$RUNNER_TEMP/appimagetool" "$APPIMAGETOOL_URL"
+        curl -fsSL -o "$RUNNER_TEMP/appimage-runtime" "$APPIMAGE_RUNTIME_URL"
+        echo "$APPIMAGETOOL_SHA256  $RUNNER_TEMP/appimagetool" | sha256sum --check
+        echo "$APPIMAGE_RUNTIME_SHA256  $RUNNER_TEMP/appimage-runtime" | sha256sum --check
+        chmod +x "$RUNNER_TEMP/appimagetool"
+        echo "APPIMAGETOOL=$RUNNER_TEMP/appimagetool" >> "$GITHUB_ENV"
+        echo "APPIMAGE_RUNTIME=$RUNNER_TEMP/appimage-runtime" >> "$GITHUB_ENV"

@@ -397,7 +397,9 @@ fn an_executable_at_a_resolved_table_location_finds_that_entry() {
 #[test]
 fn an_executable_in_other_capitals_finds_its_entry_under_a_case_blind_comparison() {
     let found = browser_at(
-        Path::new("/SRV/APPS/ZEN.APP/CONTENTS/MACOS/ZEN"),
+        &["/SRV/APPS", "ZEN.APP", "CONTENTS", "MACOS", "ZEN"]
+            .iter()
+            .collect::<PathBuf>(),
         |entry| entry.macos.executables,
         under_srv,
         |left, right| left.as_os_str().eq_ignore_ascii_case(right),

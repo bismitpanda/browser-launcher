@@ -9,7 +9,7 @@ use crate::macos::MacosError;
 use crate::macos::bundle::{self, bundle, bundle_name};
 use crate::macos::plist::component_plist;
 use crate::target::{Os, Target};
-use crate::tools::{ToolError, build_into, fresh_dir, run, set_mode, write};
+use crate::tools::{DIR_MODE, ToolError, build_into, fresh_dir, run, set_mode, write};
 
 pub const FORMAT: Format = Format {
     kind: Kind::Pkg,
@@ -100,6 +100,7 @@ pub fn build(
         let root = payload_root(&work)?;
         bundle(launcher, &options.bundle, &root, &work)?;
         let scripts = fresh_dir(&work.join("scripts"))?;
+        set_mode(&scripts, DIR_MODE)?;
         let postinstall = scripts.join(POSTINSTALL);
         write(&postinstall, postinstall_script())?;
         set_mode(&postinstall, SCRIPT_MODE)?;

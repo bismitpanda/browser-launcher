@@ -3,8 +3,8 @@
 A picker for browser profiles, for Linux, macOS and Windows.
 
 > **Status: early.** The interface is complete: it works by keyboard alone, holds its contrast in both themes and names every control for screen readers.
-> What it is built to do is written. On Linux it is built and tested; the deb, the rpm and the pacman package are built and read back with each format's own tools, and the plain archives and the MSIX are built and checked.
-> The macOS and Windows code is checked only by CI, and the AppImage, the macOS disk image, zipped app and installer package and the Windows installer are built only by the release workflow; neither workflow has run, and no package has been installed on a machine.
+> What it is built to do is written. On Linux it is built and tested; the deb, the rpm, the pacman package and the AppImage are built and read back with each format's own tools, and the plain archives and the MSIX are built and checked.
+> The macOS and Windows code is checked only by CI, which builds every package from stand-in programs and reads it back on its own system; CI runs on all three systems, the release workflow has not run, and no package has been installed on a machine.
 
 Each browser shows its own profiles in its own picker, in a fixed order, with no search and no grouping, and no picker knows about another browser's profiles. browser-launcher reads the profiles of every browser on the machine and shows them as one grid.
 
@@ -115,7 +115,7 @@ Each run builds one format: what every format takes comes after `bundle`, then t
 - The MSIX needs `--publisher`, the subject of the certificate that will sign it, such as `"CN=Name, O=Company, C=US"`; `--identity-name` and `--publisher-display-name` override its package name and the publisher's shown name, and `--sign-command` signs it with a command that takes the file as `%1`.
 - No signing flag has been tried with a real identity or certificate.
 
-The packager writes the deb, the rpm, the pacman package, the archive and the MSIX itself, so they build on any system. The other formats run tools that must be on the `PATH`, and build only on their own system: `ldd`, `patchelf` and the appimagetool and AppImage runtime named by `--appimagetool` and `--runtime` on Linux; `iconutil`, `codesign`, `otool`, which reads the oldest macOS the program runs on, `hdiutil` and `pkgbuild` on macOS; `makensis` on Windows. The release workflow, `.github/workflows/release.yml`, installs `patchelf` from Ubuntu's packages and downloads NSIS and the AppImage tools at the versions it pins; it takes the packager from the repository variable `PACKAGER` and the MSIX's publisher from `MSIX_PUBLISHER`.
+The packager writes the deb, the rpm, the pacman package, the archive and the MSIX itself, so they build on any system. The other formats run tools that must be on the `PATH`, and build only on their own system: `ldd`, `patchelf` and the appimagetool and AppImage runtime named by `--appimagetool` and `--runtime` on Linux; `iconutil`, `codesign`, `otool`, which reads the oldest macOS the program runs on, `hdiutil` and `pkgbuild` on macOS; `makensis` on Windows. The release workflow, `.github/workflows/release.yml`, installs `patchelf` from Ubuntu's packages and downloads NSIS and the AppImage tools at the versions `.github/actions/packaging-tools/action.yml` pins; it takes the packager from the repository variable `PACKAGER` and the MSIX's publisher from `MSIX_PUBLISHER`.
 
 The icon's one source is `brand/logo.svg`, and `brand/icons/` holds it rendered through librsvg at each size `ICON_SIZES` in `crates/packager/src/launcher.rs` lists. Render them all again with:
 

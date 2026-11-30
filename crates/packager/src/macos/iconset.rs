@@ -4,7 +4,7 @@ use std::process::Command;
 use browser_launcher_core::identity::PROGRAM;
 
 use crate::launcher::LauncherFiles;
-use crate::tools::{FILE_MODE, ToolError, copy, fresh_dir, run};
+use crate::tools::{FILE_MODE, ToolError, copy, fresh_dir, run, set_mode};
 
 pub const ICONSET: [(&str, u32); 9] = [
     ("icon_16x16.png", 16),
@@ -26,7 +26,8 @@ pub fn icns(launcher: &LauncherFiles, work: &Path, into: &Path) -> Result<(), To
     run(Command::new("iconutil")
         .args(["-c", "icns", "-o"])
         .arg(into)
-        .arg(&iconset))
+        .arg(&iconset))?;
+    set_mode(into, FILE_MODE)
 }
 
 #[cfg(test)]

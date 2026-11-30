@@ -590,7 +590,7 @@ where
                             .iter()
                             .any(|folder| folder.data_dir == *data_dir)
                 });
-                held.answer = Some(got);
+                held.answer = Some(*got);
                 self.gather()
             }
         }
@@ -600,7 +600,7 @@ where
         let (wanted, directories) = (wanted.clone(), Arc::clone(&self.directories));
         Read {
             ticket,
-            work: Box::new(move || Answer::Browser(wanted.read(&*directories))),
+            work: Box::new(move || Answer::Browser(Box::new(wanted.read(&*directories)))),
             finds: false,
         }
     }

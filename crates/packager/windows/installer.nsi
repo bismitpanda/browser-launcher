@@ -24,8 +24,6 @@ SetCompressor /SOLID lzma
 !define REG_SZ 1
 !define REG_EXPAND_SZ 2
 !define SEMICOLON 59
-!define HWND_BROADCAST 0xFFFF
-!define WM_SETTINGCHANGE 0x001A
 !define SMTO_ABORTIFHUNG 0x0002
 !define BROADCAST_WAIT 5000
 

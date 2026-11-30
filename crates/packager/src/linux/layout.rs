@@ -4,9 +4,7 @@ use browser_launcher_core::identity::{APP_ID, CLI_PROGRAM, PROGRAM};
 
 use crate::launcher::{ICON_SIZES, LICENSE_FILE, LauncherFiles};
 use crate::linux::desktop_entry::desktop_entry;
-use crate::tools::{FILE_MODE, PROGRAM_MODE, ToolError, io_error, set_mode, write};
-
-pub const DIR_MODE: u32 = 0o755;
+use crate::tools::{FILE_MODE, PROGRAM_MODE, ToolError, io_error, set_dir_modes, set_mode, write};
 
 #[must_use]
 pub fn program_path() -> String {
@@ -131,17 +129,6 @@ pub fn stage_linux(launcher: &LauncherFiles, root: &Path) -> Result<(), ToolErro
         set_mode(&placed, item.mode)?;
     }
     set_dir_modes(root)
-}
-
-fn set_dir_modes(dir: &Path) -> Result<(), ToolError> {
-    set_mode(dir, DIR_MODE)?;
-    for entry in std::fs::read_dir(dir).map_err(io_error(dir))? {
-        let path = entry.map_err(io_error(dir))?.path();
-        if path.is_dir() {
-            set_dir_modes(&path)?;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

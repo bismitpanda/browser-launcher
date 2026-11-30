@@ -10,7 +10,8 @@ use crate::linux::desktop_entry::desktop_entry;
 use crate::linux::layout::{cli_program_path, program_path, stage_linux};
 use crate::target::{Os, Target};
 use crate::tools::{
-    FILE_MODE, PROGRAM_MODE, ToolError, build_into, copy, output, run, set_mode, symlink, write,
+    FILE_MODE, PROGRAM_MODE, ToolError, build_into, copy, output, run, set_dir_modes, set_mode,
+    symlink, write,
 };
 
 pub const FORMAT: Format = Format {
@@ -156,7 +157,9 @@ fn appimage(
         set_runpath(&installed, "$ORIGIN/../lib")?;
         set_mode(&installed, PROGRAM_MODE)?;
     }
-    write(&appdir.join(format!("{APP_ID}.desktop")), desktop_entry())?;
+    let entry = appdir.join(format!("{APP_ID}.desktop"));
+    write(&entry, desktop_entry())?;
+    set_mode(&entry, FILE_MODE)?;
     copy(
         &launcher.icon(ICON_SIZE),
         &appdir.join(format!("{APP_ID}.png")),
@@ -166,6 +169,7 @@ fn appimage(
     write(&app_run_path, app_run())?;
     set_mode(&app_run_path, PROGRAM_MODE)?;
     symlink(&format!("{APP_ID}.png"), &appdir.join(".DirIcon"))?;
+    set_dir_modes(&appdir)?;
     run(Command::new(&tools.appimagetool)
         .arg("--runtime-file")
         .arg(&tools.runtime)

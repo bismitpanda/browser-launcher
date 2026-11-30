@@ -12,7 +12,7 @@ The everyday commands and the dependency rules are in [AGENTS.md](../AGENTS.md);
 | Formatting              | `rustfmt.toml` → `group_imports`, `imports_granularity`, `use_field_init_shorthand`                                                                                         |
 | Comment gate in CI      | `.github/workflows/ci.yml` → `Check the comment policy`                                                                                                                     |
 | UI library pin          | `crates/app/Cargo.toml` → `gpui-kit`                                                                                                                                        |
-| Build packages          | `.github/workflows/ci.yml` and `.github/workflows/release.yml` → `Install the system libraries of the window and the packaging tools`; `README.md` → `Building and running` |
+| Build packages          | `.github/workflows/ci.yml` and `.github/workflows/release.yml` → `Install the system libraries of the window and the packaging tools`; `.github/actions/packaging-tools/action.yml`; `README.md` → `Building and running` |
 | Licences and advisories | `deny.toml` → `[graph]`, `[advisories]`, `[licenses]`                                                                                                                       |
 | CI                      | `.github/workflows/ci.yml` → `check`                                                                                                                                        |
 
@@ -43,10 +43,13 @@ The everyday commands and the dependency rules are in [AGENTS.md](../AGENTS.md);
 
 - **CI's `check` job runs on Linux, macOS and Windows** (`ci.yml`), on a push to `main`, on a pull request and by hand.
   - Clippy and the tests run on all three, because each system compiles only its own `cfg(target_os)` modules.
+  - Clippy's size lints differ by system too: a path or an `OsString` takes 32 bytes on Windows and 24 elsewhere, so `large_enum_variant` can fire on Windows alone.
   - Formatting, the comment gate and `cargo deny` run on Linux only, since their result is the same on every system.
-  - The ignored packager tests run on Linux only, because they read the rpm and the pacman package back with Linux tools.
   - Every step after setup runs even when one before it fails (`!cancelled()`), and the tests run with `--no-fail-fast`, so one run shows every failure.
-  - The Linux job also installs `rpm`, `bsdtar` and `pacman`, which read those packages back, for `cargo test -p browser-launcher-packager -- --ignored` ([packaging.md](packaging.md)).
+  - The ignored packager tests run on all three, each building its own system's packages and reading them back with its own tools (`cargo test -p browser-launcher-packager -- --ignored`, [packaging.md](packaging.md)).
+  - For them the Linux job also installs `rpm`, `bsdtar`, `pacman`, `patchelf` and `unzip`, each job runs `.github/actions/packaging-tools`, which downloads NSIS on Windows and the AppImage tools on Linux, and the Windows job puts the newest Windows SDK's `makeappx` on the `PATH`.
+  - The Linux job runs on Ubuntu 26.04, whose rpm is 6.0.1: the rpm test reads the header's `RPMFORMAT`, a tag rpm 4.18 does not know, and an unknown tag leaves the whole query empty.
+  - Every file is checked out with LF line ends on every system (`.gitattributes`), because the tests read the Windows installer script, which `include_str!` takes as it lies on disk, line by line.
   - `cargo-deny` is installed at a pinned version, every action is pinned by commit, and the Rust cache is shared per system and processor and saved on failure.
 
 ## Deliberate limits

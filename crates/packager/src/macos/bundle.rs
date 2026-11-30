@@ -8,7 +8,10 @@ use crate::macos::MacosError;
 use crate::macos::iconset::icns;
 use crate::macos::plist::info_plist;
 use crate::macos::version::{MacosVersion, minimum_needed};
-use crate::tools::{FILE_MODE, PROGRAM_MODE, ToolError, copy, fresh_dir, remove_dir, run, write};
+use crate::tools::{
+    FILE_MODE, PROGRAM_MODE, ToolError, copy, fresh_dir, remove_dir, run, set_dir_modes, set_mode,
+    write,
+};
 
 const AD_HOC: &str = "-";
 
@@ -74,11 +77,19 @@ pub fn bundle(
     info_plist(&minimum)
         .to_file_xml(&property_list)
         .map_err(|source| MacosError::InfoPlist {
-            path: property_list,
+            path: property_list.clone(),
             source,
         })?;
-    write(&contents.join("PkgInfo"), "APPL????")?;
+    set_mode(&property_list, FILE_MODE)?;
+    let package_info = contents.join("PkgInfo");
+    write(&package_info, "APPL????")?;
+    set_mode(&package_info, FILE_MODE)?;
     codesign(&bundle, identity)?;
+    set_mode(
+        &contents.join("_CodeSignature").join("CodeResources"),
+        FILE_MODE,
+    )?;
+    set_dir_modes(&bundle)?;
     remove_dir(&icons)?;
     Ok(bundle)
 }

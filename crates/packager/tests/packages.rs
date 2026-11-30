@@ -1,16 +1,19 @@
 #![cfg(target_os = "linux")]
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use browser_launcher_packager::formats::{deb, msix, nsis, pacman};
-use browser_launcher_packager::launcher::{self, ICON_SIZES, LauncherError};
+use browser_launcher_packager::launcher::{self, LauncherError};
 use browser_launcher_packager::linux::desktop_entry::desktop_entry;
 use browser_launcher_packager::linux::elf::ElfError;
 use browser_launcher_packager::target::Os;
 use browser_launcher_packager::tools::ToolError;
 use browser_launcher_packager::{Bundle, Kind, LauncherFiles, PackagerError, package};
+use common::{copied, files_with_modes, launcher_root, one_ending, output};
 
 const FILES: [&str; 16] = [
     "-rwxr-xr-x usr/bin/blauncher",
@@ -35,40 +38,16 @@ const PACKAGER: &str = "Wren Halloway <wren@kestrel.example>";
 const URL: &str = "https://kestrel.example/launcher";
 const RPM_URL: &str = "https://kestrel.example/launcher?q=%7Bnil%7D";
 
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
 fn triple() -> String {
     format!("{}-unknown-linux-gnu", std::env::consts::ARCH)
 }
 
-fn copied(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-    std::fs::copy(from, to).unwrap();
-}
-
-fn fixture(dir: &Path) -> LauncherFiles {
-    let root = dir.join("root");
-    copied(&repo().join("LICENSE"), &root.join("LICENSE"));
-    for licence in [
-        "brand/fonts/noto-sans/OFL.txt",
-        "brand/avatars/chromium/LICENSE",
-        "brand/avatars/firefox/LICENSE",
-    ] {
-        copied(&repo().join(licence), &root.join(licence));
-    }
-    copied(&repo().join("brand/logo.svg"), &root.join("brand/logo.svg"));
-    for size in ICON_SIZES {
-        let name = format!("brand/icons/{size}.png");
-        copied(&repo().join(&name), &root.join(&name));
-    }
-    let windows_icon = "brand/icons/browser-launcher.ico";
-    copied(&repo().join(windows_icon), &root.join(windows_icon));
+fn fixture_with(dir: &Path, program_source: &str, cli_program_source: &str) -> LauncherFiles {
+    let root = launcher_root(dir);
     let program = dir.join("bin").join("stand-in");
-    copied(Path::new("/usr/bin/true"), &program);
+    copied(Path::new(program_source), &program);
     let cli_program = dir.join("bin").join("cli-stand-in");
-    copied(Path::new("/usr/bin/false"), &cli_program);
+    copied(Path::new(cli_program_source), &cli_program);
     LauncherFiles {
         program,
         cli_program,
@@ -77,8 +56,11 @@ fn fixture(dir: &Path) -> LauncherFiles {
     }
 }
 
-fn packaged_from_relative_paths(dir: &Path, format: &[&str]) -> Vec<PathBuf> {
-    fixture(dir);
+fn fixture(dir: &Path) -> LauncherFiles {
+    fixture_with(dir, "/usr/bin/true", "/usr/bin/false")
+}
+
+fn bundled_from_relative_paths(dir: &Path, format: &[&str]) -> Vec<PathBuf> {
     let printed = output(
         Command::new(env!("CARGO_BIN_EXE_browser-launcher-packager"))
             .current_dir(dir)
@@ -91,6 +73,11 @@ fn packaged_from_relative_paths(dir: &Path, format: &[&str]) -> Vec<PathBuf> {
     printed.lines().map(PathBuf::from).collect()
 }
 
+fn packaged_from_relative_paths(dir: &Path, format: &[&str]) -> Vec<PathBuf> {
+    fixture(dir);
+    bundled_from_relative_paths(dir, format)
+}
+
 fn deb_options() -> Bundle {
     Bundle::Deb(deb::Options {
         packager: PACKAGER.parse().unwrap(),
@@ -100,24 +87,6 @@ fn deb_options() -> Bundle {
 
 fn expected_files() -> BTreeSet<String> {
     FILES.iter().map(|line| (*line).to_owned()).collect()
-}
-
-fn output(command: &mut Command) -> String {
-    let out = command.output().unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
-
-fn one_ending(paths: &[PathBuf], suffix: &str) -> PathBuf {
-    paths
-        .iter()
-        .find(|path| path.to_string_lossy().ends_with(suffix))
-        .unwrap_or_else(|| panic!("no {suffix} in {paths:?}"))
-        .clone()
 }
 
 fn files_of(listing: &str, mode: usize, path: usize) -> BTreeSet<String> {
@@ -883,4 +852,100 @@ fn a_build_failing_at_any_step_leaves_no_package_and_drops_an_earlier_one() {
             "{format:?}"
         );
     }
+}
+
+fn appimage_tools() -> [String; 2] {
+    [
+        std::env::var("APPIMAGETOOL").expect("APPIMAGETOOL names appimagetool"),
+        std::env::var("APPIMAGE_RUNTIME").expect("APPIMAGE_RUNTIME names the runtime"),
+    ]
+}
+
+fn bundled_appimage(dir: &Path) -> Vec<PathBuf> {
+    let [appimagetool, runtime] = appimage_tools();
+    bundled_from_relative_paths(
+        dir,
+        &[
+            "appimage",
+            "--appimagetool",
+            &appimagetool,
+            "--runtime",
+            &runtime,
+        ],
+    )
+}
+
+fn extracted_appimage(dir: &Path, made: &[PathBuf]) -> PathBuf {
+    let image = one_ending(made, &format!("_{}.AppImage", std::env::consts::ARCH));
+    let unpacked = dir.join("unpacked");
+    std::fs::create_dir_all(&unpacked).unwrap();
+    output(
+        Command::new(&image)
+            .arg("--appimage-extract")
+            .current_dir(&unpacked),
+    );
+    unpacked.join("squashfs-root")
+}
+
+#[test]
+#[ignore = "needs patchelf and the appimagetool and runtime named by APPIMAGETOOL and APPIMAGE_RUNTIME; CI's Linux job provides them and runs the ignored packager tests"]
+fn the_appimage_unpacked_by_its_own_runtime_holds_the_linux_tree_beside_its_entry_icon_and_app_run()
+{
+    let dir = tempfile::tempdir().unwrap();
+    fixture_with(dir.path(), "/bin/dash", "/usr/bin/patchelf");
+    let made = bundled_appimage(dir.path());
+    let root = extracted_appimage(dir.path(), &made);
+
+    let mut expected = expected_files();
+    expected.extend(
+        [
+            "-rwxr-xr-x AppRun",
+            "-rw-r--r-- browser-launcher.desktop",
+            "-rw-r--r-- browser-launcher.png",
+            "l .DirIcon -> browser-launcher.png",
+        ]
+        .map(str::to_owned),
+    );
+    assert_eq!(files_with_modes(&root), expected);
+    assert_eq!(
+        std::fs::read(root.join("browser-launcher.desktop")).unwrap(),
+        std::fs::read(root.join("usr/share/applications/browser-launcher.desktop")).unwrap()
+    );
+}
+
+#[test]
+#[ignore = "needs unzip to read the archive back; CI's Linux job installs it and runs the ignored packager tests"]
+fn the_windows_archive_unpacked_by_unzip_holds_the_two_programs_as_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = LauncherFiles {
+        target_triple: "x86_64-pc-windows-msvc".to_owned(),
+        ..fixture(dir.path())
+    };
+    let made = package(&launcher, &Bundle::Archive, &dir.path().join("out")).unwrap();
+    let archive = one_ending(&made, "_windows_x64.zip");
+    let unpacked = dir.path().join("unpacked");
+
+    output(
+        Command::new("unzip")
+            .arg("-q")
+            .arg(&archive)
+            .arg("-d")
+            .arg(&unpacked),
+    );
+
+    assert_eq!(
+        files_with_modes(&unpacked)
+            .into_iter()
+            .map(|line| line.split_once(' ').unwrap().1.to_owned())
+            .collect::<Vec<_>>(),
+        ["blauncher.exe", "browser-launcher.exe"]
+    );
+    assert_eq!(
+        std::fs::read(unpacked.join("browser-launcher.exe")).unwrap(),
+        std::fs::read("/usr/bin/true").unwrap()
+    );
+    assert_eq!(
+        std::fs::read(unpacked.join("blauncher.exe")).unwrap(),
+        std::fs::read("/usr/bin/false").unwrap()
+    );
 }

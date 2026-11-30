@@ -7,7 +7,7 @@ use crate::formats::{Format, Kind, PackagerError};
 use crate::launcher::{LauncherFiles, VERSION};
 use crate::macos::bundle::{self, bundle, codesign};
 use crate::target::{Os, Target};
-use crate::tools::{build_into, fresh_dir, run, symlink};
+use crate::tools::{DIR_MODE, build_into, fresh_dir, run, set_mode, symlink};
 
 pub const FORMAT: Format = Format {
     kind: Kind::Dmg,
@@ -29,6 +29,7 @@ pub fn build(
         let stage = fresh_dir(&work.join("stage"))?;
         bundle(launcher, options, &stage, &work)?;
         symlink("/Applications", &stage.join("Applications"))?;
+        set_mode(&stage, DIR_MODE)?;
         run(Command::new("hdiutil")
             .args(["create", "-volname", PRODUCT, "-srcfolder"])
             .arg(&stage)

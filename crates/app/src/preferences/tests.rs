@@ -15,6 +15,10 @@ use super::{
     Refusal, RefusalLines, ToAdd, browser_refusal, browser_to_add, data_folder_line, refusal_lines,
 };
 
+const FULL_PATH_ON_EVERY_SYSTEM: &str = "//wren-desk/opt/ospreyton/ospreyton";
+const LONG_FULL_PATH_ON_EVERY_SYSTEM: &str =
+    "//wren-desk/home/wren/.local/opt/browsers/kestrel-nightly/2026-11-24/bin/kestrel";
+
 fn said(error: &SessionError) -> String {
     browser_refusal(error).line
 }
@@ -83,9 +87,9 @@ fn a_browser_with_both_paths_given_is_sent_as_those_paths() {
 fn a_full_path_with_no_program_is_refused_by_naming_the_path_last() {
     assert_eq!(
         said(&refused(SettingsError::NotAnExecutable {
-            executable: PathBuf::from("/opt/ospreyton/ospreyton"),
+            executable: PathBuf::from(FULL_PATH_ON_EVERY_SYSTEM),
         })),
-        "No program at /opt/ospreyton/ospreyton."
+        "No program at //wren-desk/opt/ospreyton/ospreyton."
     );
 }
 
@@ -236,16 +240,14 @@ fn a_refusal_naming_a_path_knows_where_the_path_is_in_its_line() {
 #[test]
 fn a_refusal_too_long_for_its_line_drops_whole_folder_names_from_its_path() {
     let refusal = browser_refusal(&refused(SettingsError::NotAnExecutable {
-        executable: PathBuf::from(
-            "/home/wren/.local/opt/browsers/kestrel-nightly/2026-11-24/bin/kestrel",
-        ),
+        executable: PathBuf::from(LONG_FULL_PATH_ON_EVERY_SYSTEM),
     }));
     assert_eq!(
-        refusal_lines(&refusal, slash, px(60.), one_per_letter),
+        refusal_lines(&refusal, slash, px(56.), one_per_letter),
         Some(RefusalLines {
             above: None,
             before: "No program at ".to_owned(),
-            path: "/home/wren/.local/…/2026-11-24/bin/kestrel".to_owned(),
+            path: "//wren-desk/home/…/2026-11-24/bin/kestrel".to_owned(),
             after: ".".to_owned(),
             below: None,
             cut: true,

@@ -7,6 +7,7 @@ use crate::formats::nsis::Options;
 use crate::launcher::{LICENSE_FILE, LauncherFiles, WINDOWS_ICON};
 
 const NSIS_MACROS: [&str; 6] = ["GetSize", "If", "ElseIf", "AndIf", "OrIf", "EndIf"];
+const NSIS_WINDOW_MESSAGES: [&str; 2] = ["HWND_BROADCAST", "WM_SETTINGCHANGE"];
 
 fn target() -> Target {
     Target::parse("x86_64-pc-windows-msvc").unwrap()
@@ -212,12 +213,14 @@ fn the_uninstaller_removes_every_file_the_installer_places() {
 }
 
 #[test]
-fn every_name_the_script_uses_is_defined_by_the_script_or_the_packager() {
+fn every_name_the_script_uses_is_defined_by_the_script_the_packager_or_nsis() {
     let known = all_defines();
     for used in NSIS_SCRIPT.split("${").skip(1) {
         let name = used.split('}').next().unwrap();
         assert!(
-            known.contains_key(name) || NSIS_MACROS.contains(&name),
+            known.contains_key(name)
+                || NSIS_MACROS.contains(&name)
+                || NSIS_WINDOW_MESSAGES.contains(&name),
             "{name} is never defined"
         );
     }

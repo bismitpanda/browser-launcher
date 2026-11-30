@@ -43,7 +43,7 @@ pub struct Finding {
 
 #[derive(Debug)]
 pub(super) enum Answer {
-    Browser(Got),
+    Browser(Box<Got>),
     Listed(Listed),
 }
 

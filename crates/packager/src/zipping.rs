@@ -7,6 +7,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
 const BEST: i64 = 9;
+const LINK_MODE: u32 = 0o777;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ZippingError {
@@ -84,7 +85,7 @@ fn add<W: Write + Seek>(
     if meta.file_type().is_symlink() {
         let target = std::fs::read_link(path).map_err(io(path))?;
         let target = text(path, target.as_os_str())?;
-        zip.add_symlink(name, target, deflated(mode_of(&meta), mtime))?;
+        zip.add_symlink(name, target, deflated(LINK_MODE, mtime))?;
     } else if meta.is_dir() {
         zip.add_directory(format!("{name}/"), deflated(mode_of(&meta), mtime))?;
         let mut children = std::fs::read_dir(path)
