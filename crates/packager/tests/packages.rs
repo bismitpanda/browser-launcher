@@ -539,7 +539,11 @@ fn the_msix_holds_both_programs_the_notices_and_the_logos_beside_its_own_three_f
     )
     .unwrap();
     assert!(
-        manifest.contains("<Identity Name=\"KestrelWorks.Launcher\" Version=\"0.1.0.0\" Publisher=\"CN=Kestrel Works, O=Kestrel Works, C=PT\" ProcessorArchitecture=\"arm64\"/>"),
+        manifest.contains(concat!(
+            "<Identity Name=\"KestrelWorks.Launcher\" Version=\"",
+            env!("CARGO_PKG_VERSION"),
+            ".0\" Publisher=\"CN=Kestrel Works, O=Kestrel Works, C=PT\" ProcessorArchitecture=\"arm64\"/>"
+        )),
         "{manifest}"
     );
 }

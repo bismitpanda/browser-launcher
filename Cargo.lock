@@ -832,7 +832,7 @@ dependencies = [
 
 [[package]]
 name = "browser-launcher-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "browser-launcher-core",
  "browser-launcher-platform",
@@ -846,7 +846,7 @@ dependencies = [
 
 [[package]]
 name = "browser-launcher-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "browser-launcher-core",
  "browser-launcher-platform",
@@ -858,7 +858,7 @@ dependencies = [
 
 [[package]]
 name = "browser-launcher-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "getrandom 0.4.4",
  "png",
@@ -876,7 +876,7 @@ dependencies = [
 
 [[package]]
 name = "browser-launcher-packager"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "browser-launcher-core",
@@ -896,7 +896,7 @@ dependencies = [
 
 [[package]]
 name = "browser-launcher-platform"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "browser-launcher-core",
  "known-folders",

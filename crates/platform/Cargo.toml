@@ -9,7 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-browser-launcher-core = { version = "0.1.0", path = "../core" }
+browser-launcher-core = { version = "0.1.1", path = "../core" }
 thiserror = "2.0.26"
 
 [target.'cfg(target_os = "windows")'.dependencies]
