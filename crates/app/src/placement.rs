@@ -53,7 +53,7 @@ pub fn opening(
 ) -> (WindowBounds, Option<DisplayId>) {
     let drawn = controls == Controls::Acted && cx.compositor_name() == WAYLAND;
     recorded.map_or_else(
-        || (WindowBounds::centered(default_size(), cx), None),
+        || (WindowBounds::centered(None, default_size(), cx), None),
         |recorded| {
             let (ids, displays): (Vec<DisplayId>, Vec<Geometry>) = cx
                 .displays()

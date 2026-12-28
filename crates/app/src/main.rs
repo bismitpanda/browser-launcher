@@ -290,14 +290,17 @@ impl Starting {
         } = self;
         let opened = Opened::new(opening, arrival, awaits_callback);
         let role = (Rc::clone(holder), Arc::clone(&requests));
-        match open(session, setbacks, opened, (role, reading, asked), cx) {
-            Ok((window, picker)) => answer(window, &picker, requests, cx),
+        let holder = Rc::clone(holder);
+        let window = open(session, setbacks, opened, (role, reading, asked), cx);
+        cx.spawn(async move |cx| match window.await {
+            Ok((window, picker)) => cx.update(|cx| answer(window, &picker, requests, cx)),
             Err(error) => {
                 release(holder.as_ref().as_ref());
                 eprintln!("The window cannot be opened: {error:#}");
                 process::exit(1);
             }
-        }
+        })
+        .detach();
     }
 }
 
@@ -334,7 +337,7 @@ fn open(
     opened: Opened,
     (role, reading, asked): Reading,
     cx: &mut App,
-) -> gpui_kit::Result<(AnyWindowHandle, Entity<Picker>)> {
+) -> Task<gpui_kit::Result<(AnyWindowHandle, Entity<Picker>)>> {
     let controls = controls();
     let (window_bounds, display_id) = placement::opening(session.settings().geometry, controls, cx);
     let options = WindowOptions {
@@ -355,7 +358,7 @@ fn open(
         icon: icon::window_icon().ok().map(Arc::new),
         ..WindowOptions::default()
     };
-    gpui_kit::open_window(options, cx, |window, cx| {
+    gpui_kit::open_window(options, cx, move |window, cx| {
         placement::draw_frame_around(window, cx);
         cx.new(|cx| {
             Picker::new(

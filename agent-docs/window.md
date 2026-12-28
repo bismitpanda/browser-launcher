@@ -175,6 +175,7 @@ The session it holds is in [session.md](session.md), links and the single instan
 - **Every field the person types into holds a bounded text, and stops taking characters at its bound** (`Bound`, `bounded`): the search at `LONGEST_QUERY` characters, a folder name at `LONGEST_FOLDER_NAME`, a path of the add form at the system's bound on a path ([launch.md](launch.md)).
   - A character is a code point, as every cap counts it (`characters`), and a cut keeps whole grapheme clusters ([catalog.md](catalog.md)); a path counts in the system's own unit.
   - The kit's validator refuses an edit past the bound whole, so a paste goes through the field's paste hook (`pasting`, the kit's `Input::on_paste`), which keeps the start of the clipboard's text that fits the room the rest of the field leaves.
+  - A paste holding a line break goes through that hook too, which drops the break: the kit's own paste puts a space there, which the count of what fits would miss.
   - The search stops silently. A folder name and a profile's name of its own show a counter, `52/64` in the secondary colour at the field's right, from 48 characters on (`name_count`); a stored name longer than the bound enters the rename field cut to it.
   - A path field stops silently too, its bound being the system's ([launch.md](launch.md)).
   - The search field carries the kit's clear cross while it holds text (`Input::cleanable`): a click empties the query, which restores the grid, and leaves the focus in the field; the cross is not a Tab stop.

@@ -12,14 +12,12 @@ targets = [
 version = 2
 yanked = "deny"
 ignore = [
-  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained with no upgrade; gpui-pre, gpui-base and gpui-component pull it in" },
-  { id = "RUSTSEC-2024-0384", reason = "instant is unmaintained with no upgrade; gpui-base and gpui-component pull it in" },
   { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained with no upgrade; gpui-component pulls it in" },
-  { id = "RUSTSEC-2026-0206", reason = "rustybuzz is unmaintained with no upgrade; usvg pulls it in for gpui-pre and resvg" },
-  { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained with no upgrade; gpui-pre and fontdb pull it in" },
-  { id = "RUSTSEC-2026-0371", reason = "zbus_names is unmaintained with no upgrade; zbus and atspi-common pull it in for accesskit, ashpd and oo7" },
+  { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained with no upgrade; gpui, gpui_renderer_wgpu and fontdb pull it in" },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names is unmaintained with no upgrade; zbus and atspi-common pull it in for accesskit and ashpd" },
   { id = "RUSTSEC-2026-0370", reason = "zvariant is unmaintained with no upgrade; zbus, atspi-common and accesskit_atspi_common pull it in" },
   { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is unmaintained with no upgrade; zvariant pulls it in" },
+  { id = "RUSTSEC-2026-0724", reason = "zbus 5.19.1 holds the fix, which the advisory lists only from 6.9.0; accesskit_unix, atspi and ashpd pull it in for gpui_platform_linux" },
 ]
 
 [licenses]
@@ -29,6 +27,7 @@ allow = [
   "Apache-2.0",
   "BSD-2-Clause",
   "BSD-3-Clause",
+  "BSL-1.0",
   "CC0-1.0",
   "GPL-3.0-or-later",
   "ISC",

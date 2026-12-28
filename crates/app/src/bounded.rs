@@ -81,15 +81,16 @@ fn cut_paste(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let Some(pasted) = clipboard.text().map(|text| text.replace(['\n', '\r'], "")) else {
+    let Some(copied) = clipboard.text() else {
         return false;
     };
+    let pasted = copied.replace(['\n', '\r'], "");
     let (value, selected) = {
         let input = state.read(cx);
         (input.value().to_string(), input.selected_range())
     };
     let kept = bound.kept(&value, selected, &pasted);
-    if kept.len() == pasted.len() {
+    if kept.len() == copied.len() {
         return false;
     }
     let kept = kept.to_owned();
